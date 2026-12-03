@@ -1,3 +1,4 @@
+import Link from "next/link";
 import * as core from "@atlas/core";
 import { pauseAllAction, workspaceSettingsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
@@ -13,6 +14,7 @@ export default async function Settings() {
   return (
     <>
       <PageHeader title="Settings" />
+      <div className="mb-4 flex flex-wrap gap-4 text-xs text-accent"><Link href="/profile">Edit personal profile</Link><Link href="/agents">Worker diagnostics</Link><Link href="/automations">Background jobs</Link><Link href="/analytics">Detailed analytics</Link><Link href="/onboarding">Setup checklist</Link></div>
       <div className="mx-auto max-w-3xl space-y-4">
         <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div><div className="text-[13px] font-semibold">Stop everything</div><div className="text-xs text-muted">Pauses all projects and cancels emails that haven't sent.</div></div>
