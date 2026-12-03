@@ -36,26 +36,19 @@ Atlas supports one owner per installation, not multiple users sharing a server. 
 
 ## 2. Gmail (Google OAuth client)
 
-Google does not let tools create Gmail OAuth clients automatically, so this is a one-time manual step (about 5 minutes, free):
+Each person uses their own Google app, so nobody's mail goes through anyone else's. Google doesn't let tools create Gmail OAuth clients automatically, so this is a one-time manual step (about 5 minutes, free). Integrations → Gmail shows the same steps with links:
 
-1. Open https://console.cloud.google.com/ and create a project (e.g. "Atlas").
-2. **APIs & Services → Library →** enable **Gmail API**.
-3. **APIs & Services → OAuth consent screen (Google Auth Platform):**
-   - User type **External**, app name "Atlas", your email as support and developer contact.
-   - **Data access / Scopes:** add `.../auth/gmail.readonly` and `.../auth/gmail.compose` (plus `openid`, `email`).
-   - **Audience → Test users:** add your own Gmail address.
-   - Leave publishing status as **Testing**.
-4. **Clients → Create client →** type **Web application**.
-   - Authorized redirect URI: `http://localhost:3000/api/oauth/google/callback` (add your deployed URL's equivalent too, if you deploy).
-5. Copy the client ID and secret into `.env`:
-   ```
-   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=...
-   ```
-6. Run `./atlas restart`, open **Integrations → Connect Gmail**, and approve the consent screen.
+1. Open https://console.cloud.google.com/ and create a project (any name).
+2. Enable the **Gmail API** (APIs & Services → Library).
+3. **Google Auth Platform → Get started:** app name "Atlas", your email, audience **External**. Leave publishing status as **Testing**.
+4. **Audience → Test users:** add your own Gmail address.
+5. **Clients → Create client →** type **Desktop app** → **Download JSON**.
+6. In Atlas: **Integrations → Gmail →** choose that file → **Save client** → **Connect Gmail**, and approve every permission on Google's screen.
+
+The client is stored encrypted in your Atlas database; there's nothing to put in `.env`. A Desktop app client uses a `http://127.0.0.1` redirect, so there is no redirect URL to register. (A **Web application** client also works if it lists `http://localhost:3000/api/oauth/google/callback`; `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` in `.env` still work as a fallback.)
 
 Notes:
-- In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "reconnect required" when that happens; click Connect Gmail again. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
+- In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "Reconnect needed", pauses projects that use it (it never switches to another mailbox), and shows a **Reconnect** button. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
 - Scopes: `gmail.readonly` lets Atlas find relevant mail (replies, prior contact with a recipient). `gmail.compose` lets it create drafts and send the emails you approve. Atlas never deletes, archives or relabels your messages. The only thing it deletes is an older Gmail draft it created itself, and only if you haven't edited it.
 
 ## 3. ChatGPT (default AI, uses your own ChatGPT plan)

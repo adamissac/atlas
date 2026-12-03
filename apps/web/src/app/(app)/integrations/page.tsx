@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import * as core from "@atlas/core";
-import { chatGPTAction, checkCodexAction, emailAccountAction, openAIKeyAction } from "@/app/actions";
+import { chatGPTAction, checkCodexAction, emailAccountAction, googleClientAction, openAIKeyAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, ButtonLink, Card, Input, Notice, PageHeader } from "@/components/ui";
+import { Badge, ButtonLink, Card, Input, Notice, PageHeader, Textarea } from "@/components/ui";
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -19,14 +19,6 @@ function Service({ name, what, status, children }: { name: string; what: string;
     </Card>
   );
 }
-function HowTo({ children }: { children: ReactNode }) {
-  return (
-    <details>
-      <summary className="cursor-pointer text-muted hover:text-fg">How to connect</summary>
-      <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted">{children}</ol>
-    </details>
-  );
-}
 const code = (s: string) => <code className="rounded bg-panel-2 px-1 font-mono">{s}</code>;
 
 export default async function Integrations({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
@@ -36,8 +28,14 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const [accounts, conns, worker] = await Promise.all([core.listEmailAccounts(sql, s.workspaceId), core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql)]);
   const codex = conns.find((c) => c.provider === "codex_local");
   const openai = conns.find((c) => c.provider === "openai_api");
-  const googleReady = !!(core.config.googleClientId && core.config.googleClientSecret);
+  const googleClient = await core.googleClientInfo(sql, s.workspaceId);
   const gmail = accounts.filter((a) => a.provider === "gmail");
+  const coverage = gmail.length
+    ? await sql<{ account_id: string; total: number; done: number; scanned: number; errors: number }[]>`
+        select account_id, count(*)::int as total, count(*) filter (where status = 'done')::int as done, coalesce(sum(scanned), 0)::int as scanned,
+          count(*) filter (where status = 'error')::int as errors
+        from mail_backfill where account_id in ${sql(gmail.map((a) => a.id))} group by account_id`
+    : [];
   const mock = accounts.filter((a) => a.provider === "mock");
   const gmailStatus: [string, "ok" | "warn" | "neutral"] = gmail.some((a) => a.status === "connected") ? ["Connected", "ok"] : gmail.some((a) => a.status === "reauth_required") ? ["Reconnect needed", "warn"] : ["Not connected", "neutral"];
   const own = conns.find((c) => c.provider === "chatgpt");
@@ -54,20 +52,33 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
       {sp.error && <div className="mb-4"><Notice tone="err">{sp.error}</Notice></div>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Service name="Gmail" what="Read replies, save drafts, send what you approve." status={gmailStatus}>
-          {gmail.map((a) => <Account key={a.id} a={a} />)}
-          {googleReady ? (
-            <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>
-              {gmail.some((a) => a.status === "reauth_required") ? "Reconnect Gmail" : gmail.length ? "Add another Gmail" : "Connect Gmail"}
-            </ButtonLink>
+          {gmail.map((a) => <Account key={a.id} a={a} coverage={coverage.find((c) => c.account_id === a.id)} />)}
+          {googleClient ? (
+            <>
+              <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>{gmail.length ? "Add another Gmail" : "Connect Gmail"}</ButtonLink>
+              <details>
+                <summary className="cursor-pointer text-muted hover:text-fg">
+                  Google OAuth client: {googleClient.kind === "installed" ? "Desktop app" : "Web application"}{googleClient.projectId ? ` in ${googleClient.projectId}` : ""}{googleClient.source === "env" ? " (from .env)" : ""}
+                </summary>
+                <div className="mt-2 space-y-2 text-muted">
+                  <p>While your Google app is in <b>Testing</b>, Google ends each Gmail sign-in after 7 days. Atlas then pauses outreach and shows <b>Reconnect</b>; nothing is sent from another mailbox.</p>
+                  <GoogleClientForm label="Replace client" />
+                  {googleClient.source === "imported" && <ActionButton action={googleClientAction} hidden={{ op: "remove" }} variant="ghost" confirm="Remove the Google OAuth client? Connected mailboxes will need to reconnect after you add a new one.">Remove client</ActionButton>}
+                </div>
+              </details>
+            </>
           ) : (
             <>
-              <p className="text-warn">One-time setup needed first.</p>
-              <HowTo>
-                <li>In Google Cloud Console, create a project and turn on the <b>Gmail API</b>.</li>
-                <li>Create an OAuth client (type: Web application) with redirect URL {code(`${core.config.appUrl}/api/oauth/google/callback`)}</li>
-                <li>Add yourself as a test user.</li>
-                <li>Put the client ID and secret in {code(".env")} and restart. Full steps: SETUP.md.</li>
-              </HowTo>
+              <p className="text-fg">One-time setup (about 5 minutes). You create your own Google app, so your mail never goes through anyone else&apos;s.</p>
+              <ol className="list-decimal space-y-1 pl-4 text-muted">
+                <li>Open <a className="text-accent hover:underline" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a> and create a project (any name).</li>
+                <li>Turn on the <a className="text-accent hover:underline" href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">Gmail API</a>.</li>
+                <li>In <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>, click Get started: app name <b>Atlas</b>, your email, audience <b>External</b>.</li>
+                <li>Under <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, add your Gmail address as a <b>test user</b>.</li>
+                <li>Under <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a client of type <b>Desktop app</b> and click <b>Download JSON</b>.</li>
+                <li>Upload that file here, then click Connect Gmail.</li>
+              </ol>
+              <GoogleClientForm label="Save client" />
             </>
           )}
         </Service>
@@ -137,7 +148,42 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   );
 }
 
-function Account({ a }: { a: Awaited<ReturnType<typeof core.listEmailAccounts>>[number] }) {
+function GoogleClientForm({ label }: { label: string }) {
+  return (
+    <ActionForm action={googleClientAction} resetOnSuccess className="space-y-2">
+      <input name="file" type="file" accept="application/json,.json" className="block w-full text-xs text-muted file:mr-2 file:rounded-md file:border file:border-line file:bg-panel-2 file:px-2 file:py-1 file:text-fg" />
+      <details>
+        <summary className="cursor-pointer text-muted hover:text-fg">Or paste the JSON</summary>
+        <Textarea name="json" rows={3} placeholder='{"installed":{"client_id":"…","client_secret":"…"}}' className="mt-1 font-mono text-[11px]" />
+      </details>
+      <Submit variant="secondary">{label}</Submit>
+    </ActionForm>
+  );
+}
+
+function Account({ a, coverage }: { a: Awaited<ReturnType<typeof core.listEmailAccounts>>[number]; coverage?: { total: number; done: number; scanned: number; errors: number } }) {
+  const missing = a.provider === "gmail" ? core.GMAIL_SCOPES.filter((sc) => sc.startsWith("https://") && !a.scopes.includes(sc)).map((sc) => sc.split("/").pop()) : [];
+  const state: [string, "ok" | "warn" | "err"] = a.status === "connected" ? ["Connected", "ok"] : a.status === "reauth_required" ? ["Reconnect needed", "warn"] : ["Error", "err"];
+  if (a.provider === "gmail") return (
+    <div className="space-y-1 rounded-md border border-line px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2"><span className="text-[13px] font-medium">{a.email}</span><Badge tone={state[1]}>{state[0]}</Badge></div>
+        <div className="flex gap-1">
+          {a.status !== "connected" && <ButtonLink href={`/api/oauth/google/start?reconnect=${encodeURIComponent(a.email)}`} variant="primary" prefetch={false}>Reconnect</ButtonLink>}
+          <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="ghost">Sync</ActionButton>
+          <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "test" }} variant="ghost">Test</ActionButton>
+          <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "disconnect" }} variant="ghost" confirm={`Disconnect ${a.email}? Queued sends from it are cancelled and go back to Approvals.`}>Disconnect</ActionButton>
+        </div>
+      </div>
+      {(a.last_error || a.sync_error) && <p className="text-err">{a.last_error ?? a.sync_error}</p>}
+      {a.status === "reauth_required" && <p className="text-muted">Google ended this sign-in (this happens every 7 days while your Google app is in Testing, or if access was removed). Projects using this mailbox are paused until you reconnect.</p>}
+      {missing.length > 0 && <p className="text-warn">Missing permission: {missing.join(", ")}. Click Reconnect and tick every box.</p>}
+      <p className="text-muted">
+        Connected {ago(a.created_at)} · last sync {a.last_incremental_at || a.last_full_sync_at ? ago(a.last_incremental_at ?? a.last_full_sync_at) : "not yet"}
+        {coverage ? ` · past-mail search: ${coverage.done} of ${coverage.total} project${coverage.total === 1 ? "" : "s"} done, ${coverage.scanned.toLocaleString()} messages checked${coverage.errors ? `, ${coverage.errors} failed` : ""}` : ""}
+      </p>
+    </div>
+  );
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
       <div>

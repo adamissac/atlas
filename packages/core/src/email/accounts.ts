@@ -3,6 +3,7 @@ import { config } from "../config";
 import { decrypt, encrypt, redact } from "../security/crypto";
 import { emitEvent } from "../domain/events";
 import { GmailProvider, refreshGoogleToken, revokeGoogleToken, type GoogleTokens } from "./gmail";
+import { getGoogleClient } from "./google-client";
 import { simulatedMailbox } from "./simulated";
 import { type EmailProvider, ProviderError } from "./types";
 
@@ -64,7 +65,9 @@ export function providerFor(sql: Db, account: EmailAccountRow): EmailProvider {
     return new GmailProvider(async () => {
       if (tokens.expires_at - Date.now() < 60_000) {
         try {
-          tokens = await refreshGoogleToken(tokens);
+          const client = await getGoogleClient(sql, account.workspace_id);
+          if (!client) throw new ProviderError("Google OAuth client was removed. Import it again in Integrations, then reconnect.", "auth");
+          tokens = await refreshGoogleToken(client, tokens);
         } catch (e) {
           await markAccountError(sql, account, e);
           throw e;

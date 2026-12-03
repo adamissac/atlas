@@ -357,6 +357,20 @@ export async function openAIKeyAction(_: ActionState, fd: FormData) {
     return done(r.detail);
   });
 }
+export async function googleClientAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    if (s(fd, "op") === "remove") { await core.removeGoogleClient(db(), ctx.workspaceId); return done("Google OAuth client removed. Connected mailboxes will ask to reconnect."); }
+    const file = fd.get("file");
+    let text = s(fd, "json");
+    if (file instanceof File && file.size) {
+      if (file.size > 64 * 1024) throw new Error("That file is too large to be a Google OAuth client JSON.");
+      text = await file.text();
+    }
+    if (!text) throw new Error("Choose the JSON file you downloaded from Google Cloud (or paste its contents).");
+    const r = await core.importGoogleClient(db(), ctx.workspaceId, text);
+    return done(`Google OAuth client saved (${r.kind === "installed" ? "Desktop app" : "Web application"}). Now click Connect Gmail.`);
+  }, ["/integrations", "/settings"]);
+}
 export async function chatGPTAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     if (s(fd, "op") === "welcomed") { await core.markChatGPTWelcomed(db(), ctx.workspaceId); return; }

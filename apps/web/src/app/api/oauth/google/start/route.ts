@@ -1,18 +1,17 @@
-import { createHash } from "node:crypto";
-import { config, db, googleAuthUrl, randomToken } from "@atlas/core";
+import { config, db, redact, startGmailConnect } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
-/** Begin Google OAuth (authorization code + PKCE + state). */
-export async function GET() {
+/** Begin Google OAuth (authorization code + PKCE + state). ?reconnect=<email> reconnects that mailbox only. */
+export async function GET(req: Request) {
   const s = await apiSession();
   if (!s) return Response.redirect(`${config.appUrl}/login`);
-  if (!config.googleClientId || !config.googleClientSecret) {
-    return Response.redirect(`${config.appUrl}/integrations?error=${encodeURIComponent("Google OAuth client is not configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET). See SETUP.md.")}`);
+  const url = new URL(req.url);
+  try {
+    const to = await startGmailConnect(db(), {
+      workspaceId: s.workspaceId, userId: s.userId, port: url.port || new URL(config.appUrl).port || "80", reconnect: url.searchParams.get("reconnect") ?? undefined,
+    });
+    return Response.redirect(to);
+  } catch (e) {
+    return Response.redirect(`${config.appUrl}/integrations?error=${encodeURIComponent(redact((e as Error).message))}`);
   }
-  const state = randomToken(24);
-  const verifier = randomToken(48);
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  await db()`delete from oauth_states where created_at < now() - interval '1 hour'`;
-  await db()`insert into oauth_states (state, workspace_id, user_id, provider, code_verifier) values (${state}, ${s.workspaceId}, ${s.userId}, 'google', ${verifier})`;
-  return Response.redirect(googleAuthUrl(state, challenge, `${config.appUrl}/api/oauth/google/callback`));
 }

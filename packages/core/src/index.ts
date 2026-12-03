@@ -23,6 +23,8 @@ export * from "./email/mime";
 export * from "./email/gmail";
 export * from "./email/simulated";
 export * from "./email/accounts";
+export * from "./email/google-client";
+export * from "./email/gmail-connect";
 export * from "./email/classify";
 export * from "./email/sync";
 export * from "./ai/types";

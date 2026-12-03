@@ -1,6 +1,6 @@
-import { config } from "../config";
 import { redact } from "../security/crypto";
 import { atlasIdOf, buildMime, toBase64Url } from "./mime";
+import type { GoogleClient } from "./google-client";
 import type { EmailProvider, HistoryResult, OutgoingMessage, ProviderMessage, SendResult } from "./types";
 import { ProviderError } from "./types";
 
@@ -22,11 +22,15 @@ export interface GoogleTokens {
   refresh_token?: string;
   expires_at: number; // epoch ms
   scope?: string;
+  /** The OAuth client that issued these tokens; a refresh must use the same one. */
+  client_id?: string;
 }
 
-export function googleAuthUrl(state: string, codeChallenge: string, redirectUri: string) {
+type ClientCreds = Pick<GoogleClient, "clientId" | "clientSecret">;
+
+export function googleAuthUrl(client: ClientCreds, state: string, codeChallenge: string, redirectUri: string, loginHint?: string) {
   const p = new URLSearchParams({
-    client_id: config.googleClientId,
+    client_id: client.clientId,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: GMAIL_SCOPES.join(" "),
@@ -37,6 +41,7 @@ export function googleAuthUrl(state: string, codeChallenge: string, redirectUri:
     code_challenge: codeChallenge,
     code_challenge_method: "S256",
   });
+  if (loginHint) p.set("login_hint", loginHint);
   return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
 }
 
@@ -46,28 +51,29 @@ export function basicClientAuth(id: string, secret: string) {
   return `Basic ${Buffer.from(`${enc(id)}:${enc(secret)}`).toString("base64")}`;
 }
 
-async function tokenRequest(body: Record<string, string>): Promise<GoogleTokens & { id_token?: string }> {
+async function tokenRequest(client: ClientCreds, body: Record<string, string>): Promise<GoogleTokens & { id_token?: string }> {
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     // Client authentication via HTTP Basic (RFC 6749 §2.3.1, supported by Google), so the secret never sits in the body.
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: basicClientAuth(config.googleClientId, config.googleClientSecret) },
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: basicClientAuth(client.clientId, client.clientSecret) },
     body: new URLSearchParams(body),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const kind = j.error === "invalid_grant" ? "auth" : "other";
+    const kind = ["invalid_grant", "invalid_client", "unauthorized_client"].includes(j.error) ? "auth" : "other";
     throw new ProviderError(`Google token error: ${j.error ?? r.status} ${j.error_description ?? ""}`.trim(), kind, r.status);
   }
-  return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in ?? 3600) * 1000, scope: j.scope, id_token: j.id_token };
+  return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in ?? 3600) * 1000, scope: j.scope, id_token: j.id_token, client_id: client.clientId };
 }
 
-export const exchangeGoogleCode = (code: string, verifier: string, redirectUri: string) =>
-  tokenRequest({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
+export const exchangeGoogleCode = (client: ClientCreds, code: string, verifier: string, redirectUri: string) =>
+  tokenRequest(client, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
 
-export async function refreshGoogleToken(t: GoogleTokens): Promise<GoogleTokens> {
+export async function refreshGoogleToken(client: ClientCreds, t: GoogleTokens): Promise<GoogleTokens> {
   if (!t.refresh_token) throw new ProviderError("No refresh token; reauthorization required", "auth");
-  const n = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh_token });
-  return { ...t, access_token: n.access_token, expires_at: n.expires_at, scope: n.scope ?? t.scope };
+  if (t.client_id && t.client_id !== client.clientId) throw new ProviderError("This mailbox was connected with a different Google OAuth client. Reconnect it.", "auth");
+  const n = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: t.refresh_token });
+  return { ...t, access_token: n.access_token, expires_at: n.expires_at, scope: n.scope ?? t.scope, client_id: client.clientId };
 }
 
 export async function revokeGoogleToken(token: string) {

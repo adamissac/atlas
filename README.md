@@ -21,7 +21,7 @@ Open http://localhost:3000, create your owner account, then follow **Settings �
 
 | | How | Cost |
 |---|---|---|
-| **Gmail** | Create a Google OAuth client (SETUP.md §2), put it in `.env`, then Integrations › Connect Gmail | Free |
+| **Gmail** | Create your own Google OAuth client (Desktop app, SETUP.md §2), upload its JSON in Integrations, then Connect Gmail | Free |
 | **ChatGPT**, the default AI | Integrations › Continue with ChatGPT (open Atlas on this computer) | Your ChatGPT plan's usage |
 | **OpenAI API** (optional) | Integrations › paste a key; each project needs a spending limit | Paid per token |
 

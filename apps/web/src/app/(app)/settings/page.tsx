@@ -41,13 +41,14 @@ export default async function Settings() {
     [worker.online, "Worker running", worker.online ? "" : "Start it with ./atlas start", "#diagnostics"],
     [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
   ];
+  const googleClient = await core.googleClientInfo(sql, s.workspaceId);
   let storageOk = true;
   try { await core.storage().put(`healthcheck/${s.workspaceId}`, Buffer.from("ok"), "text/plain"); await core.storage().remove(`healthcheck/${s.workspaceId}`); } catch { storageOk = false; }
   const checks: [string, boolean, string][] = [
     ["Database", true, "Connected"],
     ["Encryption key", (() => { try { return !!core.config.encryptionKey; } catch { return false; } })(), "ATLAS_ENCRYPTION_KEY"],
     ["File storage", storageOk, `${core.config.storageDriver} storage writable`],
-    ["Google OAuth client", !!(core.config.googleClientId && core.config.googleClientSecret), core.config.googleClientId ? "Configured" : "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set"],
+    ["Google OAuth client", !!googleClient, googleClient ? `${googleClient.kind === "installed" ? "Desktop app" : "Web application"} client (${googleClient.source === "imported" ? "imported in Integrations" : "from .env"})` : "Not set up yet (Integrations → Gmail)"],
     ["Test mode", !core.config.simulatedProviders, core.config.simulatedProviders ? "ON: simulated mail and AI, fictional data" : "Off"],
   ];
 
