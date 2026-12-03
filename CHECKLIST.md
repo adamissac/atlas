@@ -52,7 +52,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Editable memory of facts, preferences, links, exclusions | Done | Library › Memory |
 | Kinds: fact, preference, example, instruction, exclusion, project-only | Done | "Assumption" is not a stored kind; assumptions live in each project's understanding |
 | Source, date, confirmed or not, scope | Part | No confidence value, no document version pinned |
-| Import résumé, paste notes; nothing taken from ChatGPT automatically | Done | "Bring it in from ChatGPT": paste saved memories or a chat and Atlas extracts facts and preferences to check. No parser for the ChatGPT export file |
+| Import résumé, paste notes; nothing taken from ChatGPT automatically | Done | "Bring it in from ChatGPT": paste saved memories or a chat, or pick chats from the export file (read in the browser), and Atlas extracts facts and preferences to check. Not tried with a real export |
 | User chooses what becomes memory | Done | |
 | "Remember this", "for this project only", "don't mention that" | Done | Tests and real run |
 | Inspect, edit, pause, delete, export; removed items stop being used | Done | |

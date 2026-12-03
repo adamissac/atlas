@@ -72,6 +72,20 @@ async function main() {
   await main.getByText(/things to check/).first().waitFor({ state: "detached" });
   await main.getByText("Prefers short emails").first().waitFor(); // now listed under "How you like things"
 
+  say("memory: pick a chat from a ChatGPT export file");
+  const exportFile = JSON.stringify([
+    { title: "Help with outreach", create_time: 1790000000, mapping: { a: { message: { author: { role: "user" }, create_time: 1, content: { parts: ["im a junior studying physics and i like blunt emails"] } } }, b: { message: { author: { role: "assistant" }, create_time: 2, content: { parts: ["Understood, I will keep that in mind."] } } }, c: { message: { author: { role: "system" }, create_time: 0, content: { parts: ["hidden system text that must not be listed"] } } } } },
+    { title: "Empty one", create_time: 1790000001, mapping: {} },
+  ]);
+  await main.locator('input[type="file"][accept*="json"]').setInputFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from(exportFile) });
+  await main.getByText("Help with outreach").first().waitFor();
+  ok((await main.getByText("Empty one").count()) === 0, "a chat with no text should not be offered");
+  await main.locator("label", { hasText: "Help with outreach" }).locator("input").check();
+  await main.getByRole("button", { name: /Read 1 selected/ }).click();
+  await main.getByText(/Atlas is reading 1 chat/).first().waitFor();
+  await main.locator('input[type="file"][accept*="json"]').setInputFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from("{not json") });
+  await main.getByText(/isn't valid JSON/).first().waitFor();
+
   say("Home: one rough sentence becomes a draft project");
   await page.goto(URL_);
   await main.getByRole("heading", { name: "What do you want to do?" }).waitFor();

@@ -34,6 +34,11 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `57ea7f5` ChatGPT export file: on Memory, choose `conversations.json` from your export. It is parsed in the browser and never
+  uploaded; you tick up to 5 chats and only those are sent for extraction. End-to-end stage added (lists chats with text, skips
+  empty ones and system messages, refuses a broken file, both jobs ran and cleared their text). Tested with a made-up export in
+  the documented shape, **not with a real export from your account**.
+
 - `0108742` Self-review of the import: the pasted text stayed in the job record after use. It is now removed once read, or when
   the last attempt fails. Test added.
 
@@ -139,7 +144,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 17 stages passed on the final code (the new stage pastes a chat into Memory, waits for the two things to check,
+- `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 18 stages passed on the final code (the new stage pastes a chat into Memory, waits for the two things to check,
   confirms them and sees the preference listed).
 - Scoped-write audit of tonight's SQL (by reading the diff): every new write either names the workspace in its `where`, or uses
   an id that the same function has just looked up with the workspace in the `where` (the repository's existing pattern).
