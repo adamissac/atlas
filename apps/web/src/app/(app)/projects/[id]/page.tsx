@@ -84,7 +84,15 @@ function RunControls({ id, status, runStatus }: { id: string; status: string; ru
 
 type Counts = Record<string, number>;
 async function Overview({ s, p, counts, run }: { s: { workspaceId: string }; p: core.ProjectRow; counts: Counts; run?: Record<string, any> }) {
-  const events = await core.listEvents(core.db(), s.workspaceId, { projectId: p.id, limit: 40 });
+  const sql = core.db();
+  const [events, coverage, stages, [frontier]] = await Promise.all([
+    core.listEvents(sql, s.workspaceId, { projectId: p.id, limit: 40 }),
+    core.mailCoverage(sql, p.id),
+    sql`select stage, count(*)::int as n from project_candidates where project_id = ${p.id} and workspace_id = ${s.workspaceId} group by 1`,
+    sql`select count(*)::int as total, count(*) filter (where status = 'pending')::int as open from discovery_frontier where project_id = ${p.id} and workspace_id = ${s.workspaceId}`,
+  ]);
+  const stage = Object.fromEntries(stages.map((r) => [r.stage, r.n])) as Record<string, number>;
+  const candidates = stages.reduce((a, r) => a + r.n, 0);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -100,6 +108,16 @@ async function Overview({ s, p, counts, run }: { s: { workspaceId: string }; p: 
             <p>{p.objective || <span className="text-muted">No goal set.</span>}</p>
             {run?.stop_reason && run.status !== "running" && <Notice tone={run.status === "failed" ? "err" : "neutral"} title={run.status === "failed" ? "Stopped with a problem" : "Stopped"}>{run.stop_reason}</Notice>}
             {!run && <p className="text-xs text-muted">Not started yet. Press <b>Start</b> to begin.</p>}
+            {candidates > 0 && (
+              <p className="text-xs text-muted">
+                Research: {candidates} candidate{candidates === 1 ? "" : "s"} considered ({stage.drafted ?? 0} with a draft, {stage.ready ?? 0} ready, {stage.needs_review ?? 0} to check, {(stage.rejected ?? 0) + (stage.skipped ?? 0)} skipped{stage.failed ? `, ${stage.failed} failed` : ""}) · {frontier.total} source{frontier.total === 1 ? "" : "s"} found, {frontier.open} still to explore
+              </p>
+            )}
+            {coverage.map((c) => (
+              <p key={c.email} className="text-xs text-muted">
+                Past emails in {c.email}: {c.status === "done" ? `searched (${c.scanned} checked, ${c.stored} new)` : c.status === "error" ? <span className="text-err">search stopped: {c.error}</span> : `searching… ${c.scanned} checked so far`}
+              </p>
+            ))}
           </div>
         </Card>
         <Card className="max-h-[520px] overflow-y-auto">

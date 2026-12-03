@@ -238,13 +238,6 @@ export async function verifyPublication(p: { title: string; url: string }, autho
 }
 
 /** Kept for callers that only need a name check. */
-export async function verifyNameOnPage(fullName: string, url: string): Promise<VerificationResult> {
-  const p = await fetchPublicPage(url);
-  if (!p.text) return { status: "unverified", detail: `Could not fetch (${p.error}).` };
-  const m = textMentionsPerson(pageText(p.text), fullName);
-  return m.full ? { status: "verified", detail: "Full name appears on the page." } : m.lastOnly ? { status: "partially_verified", detail: "Only the last name appears." } : { status: "unverified", detail: "Name not found on the page." };
-}
-
 /** Test helpers. */
 export function clearPageCache() {
   cache.clear();

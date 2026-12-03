@@ -1,27 +1,88 @@
 import Link from "next/link";
+import { CheckCircle2, Circle } from "lucide-react";
 import * as core from "@atlas/core";
-import { pauseAllAction, workspaceSettingsAction } from "@/app/actions";
+import { checkCodexAction, pauseAllAction, resumeAllAction, workspaceSettingsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Card, CardHeader, Field, Input, PageHeader, Table, td, th } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, Table, td, th } from "@/components/ui";
+import { ago, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Settings" };
+const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
+/** Everything that isn't day-to-day work: setup status, the global stop, workspace limits, and (folded) diagnostics. */
 export default async function Settings() {
   const s = await requireSession();
-  const [w] = await core.db()`select * from workspaces where id = ${s.workspaceId}`;
+  const sql = core.db();
+  const [[w], profile, docs, accounts, conns, worker, projects, jobs, usage] = await Promise.all([
+    sql`select * from workspaces where id = ${s.workspaceId}`,
+    core.getProfile(sql, s.workspaceId), core.listDocuments(sql, s.workspaceId), core.listEmailAccounts(sql, s.workspaceId),
+    core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql), core.listProjects(sql, s.workspaceId, { includeArchived: true }),
+    sql`select type, count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
+      max(updated_at) filter (where status = 'succeeded') as last_ok, max(updated_at) filter (where status = 'failed') as last_fail,
+      (array_agg(last_error order by updated_at desc) filter (where status = 'failed'))[1] as last_error
+      from workflow_jobs where workspace_id = ${s.workspaceId} group by type order by type`,
+    sql`select provider, count(*)::int as calls, coalesce(sum(input_tokens),0)::bigint as input, coalesce(sum(output_tokens),0)::bigint as output,
+      coalesce(sum(estimated_cost_usd),0)::float as cost, bool_or(usage_source = 'unavailable') as partial
+      from usage_records where workspace_id = ${s.workspaceId} and created_at > now() - interval '30 days' group by 1 order by 1`,
+  ]);
   const st = (w.settings ?? {}) as { daily_budget_usd?: number; monthly_budget_usd?: number; retention_days?: number };
+  const name = (profile.profile as { full_name?: string }).full_name;
+  const resume = docs.find((d) => d.is_default_resume) ?? docs.find((d) => d.category === "resume");
+  const ai = conns.filter((c) => c.status === "connected" && c.provider !== "simulated");
+  const mail = accounts.filter((a) => a.provider !== "mock" && a.status === "connected");
+  const codex = conns.find((c) => c.provider === "codex_local");
+  const steps: [boolean, string, string, string][] = [
+    [!!name, "Your name", name ?? "Used to sign emails", "/profile"],
+    [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
+    [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
+    [ai.length > 0, "AI connected", ai.map((c) => AI_NAME[c.provider] ?? c.provider).join(", "), "/integrations"],
+    [worker.online, "Worker running", worker.online ? "" : "Start it with ./atlas start", "#diagnostics"],
+    [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
+  ];
+  let storageOk = true;
+  try { await core.storage().put(`healthcheck/${s.workspaceId}`, Buffer.from("ok"), "text/plain"); await core.storage().remove(`healthcheck/${s.workspaceId}`); } catch { storageOk = false; }
+  const checks: [string, boolean, string][] = [
+    ["Database", true, "Connected"],
+    ["Encryption key", (() => { try { return !!core.config.encryptionKey; } catch { return false; } })(), "ATLAS_ENCRYPTION_KEY"],
+    ["File storage", storageOk, `${core.config.storageDriver} storage writable`],
+    ["Google OAuth client", !!(core.config.googleClientId && core.config.googleClientSecret), core.config.googleClientId ? "Configured" : "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set"],
+    ["Test mode", !core.config.simulatedProviders, core.config.simulatedProviders ? "ON: simulated mail and AI, fictional data" : "Off"],
+  ];
+
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="mb-4 flex flex-wrap gap-4 text-xs text-accent"><Link href="/profile">Edit personal profile</Link><Link href="/agents">Worker diagnostics</Link><Link href="/automations">Background jobs</Link><Link href="/analytics">Detailed analytics</Link><Link href="/onboarding">Setup checklist</Link></div>
       <div className="mx-auto max-w-3xl space-y-4">
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div><div className="text-[13px] font-semibold">Stop everything</div><div className="text-xs text-muted">Pauses all projects and cancels emails that haven't sent.</div></div>
-          <ActionButton action={pauseAllAction} variant="danger" confirm="Pause all projects and cancel pending sends?">Pause all</ActionButton>
-        </Card>
         <Card>
-          <CardHeader title="General" />
+          <CardHeader title="Setup" sub={`${steps.filter((x) => x[0]).length} of ${steps.length} done`} />
+          <ul className="grid gap-x-4 px-4 py-2 sm:grid-cols-2">
+            {steps.map(([done, title, detail, href]) => (
+              <li key={title} className="flex items-center gap-2 py-1.5 text-[13px]">
+                {done ? <CheckCircle2 size={15} className="text-ok" /> : <Circle size={15} className="text-muted" />}
+                {done ? <span>{title}</span> : <Link href={href} className="text-accent hover:underline">{title}</Link>}
+                {detail && <span className="truncate text-xs text-muted">{detail}</span>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+          {w.outreach_paused ? (
+            <>
+              <div><div className="text-[13px] font-semibold text-warn">Everything is paused</div><div className="text-xs text-muted">Nothing is sent or drafted. Projects stay paused until you start them.</div></div>
+              <ActionButton action={resumeAllAction} variant="primary">Resume</ActionButton>
+            </>
+          ) : (
+            <>
+              <div><div className="text-[13px] font-semibold">Stop everything</div><div className="text-xs text-muted">Pauses every project and cancels emails that haven&apos;t gone out.</div></div>
+              <ActionButton action={pauseAllAction} variant="danger" confirm="Pause all projects and cancel pending sends?">Pause all</ActionButton>
+            </>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader title="General" action={<Link href="/profile" className="text-xs text-accent hover:underline">Your profile</Link>} />
           <ActionForm action={workspaceSettingsAction} className="space-y-3 p-4">
             <Field label="Workspace name"><Input name="name" defaultValue={w.name} /></Field>
             <div className="grid grid-cols-2 gap-3">
@@ -32,21 +93,75 @@ export default async function Settings() {
             <Submit>Save</Submit>
           </ActionForm>
         </Card>
-        <details>
-          <summary className="cursor-pointer text-xs text-muted hover:text-fg">Technical details</summary>
+
+        <details id="diagnostics" className="group">
+          <summary className="cursor-pointer text-xs text-muted hover:text-fg">Diagnostics</summary>
           <div className="mt-3 space-y-4">
+            {!worker.online && <Notice tone="warn">The worker is off, so research, sending and mail sync are paused until it starts.</Notice>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Card className="p-4">
+                <div className="text-xs text-muted">Worker</div>
+                <div className="mt-1 flex items-center gap-2 text-[14px] font-semibold"><Dot tone={worker.online ? "ok" : "err"} pulse={worker.online} />{worker.online ? "Running" : "Not running"}</div>
+                <div className="mt-1 text-xs text-muted">{worker.queue.queued} queued · {worker.queue.running} running · {worker.queue.failed_24h} failed in 24h</div>
+              </Card>
+              <Card className="p-4">
+                <div className="text-xs text-muted">ChatGPT (Codex)</div>
+                <div className="mt-1 text-[14px] font-semibold">{codex?.status === "connected" ? "Signed in" : codex?.status === "error" ? "Not signed in" : "Not checked"}</div>
+                <div className="mt-1 flex items-center gap-2 text-xs text-muted">{codex?.last_verified_at && <span>Checked {ago(codex.last_verified_at)}</span>}<ActionButton action={checkCodexAction} variant="ghost">Check</ActionButton></div>
+              </Card>
+            </div>
             <Card>
-              <CardHeader title="OpenAI price estimates (USD per 1M tokens)" />
+              <CardHeader title="System check" />
+              <ul className="space-y-1.5 px-4 py-3 text-xs">
+                {checks.map(([k, ok, d]) => <li key={k} className="flex items-center gap-2">{ok ? <CheckCircle2 size={13} className="text-ok" /> : <Circle size={13} className="text-warn" />}<span className="font-medium">{k}</span><span className="text-muted">{d}</span></li>)}
+              </ul>
+            </Card>
+            <Card>
+              <CardHeader title="Background jobs" />
+              {!jobs.length ? <p className="px-4 py-3 text-xs text-muted">Nothing has run yet.</p> : (
+                <Table className="text-xs">
+                  <thead><tr>{["Job", "Queue", "Last success", "Last failure"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                  <tbody>{jobs.map((j) => (
+                    <tr key={j.type}>
+                      <td className={`${td} font-mono`}>{j.type}</td>
+                      <td className={td}>{j.queued} queued · {j.running} running</td>
+                      <td className={td}>{j.last_ok ? ago(j.last_ok) : "never"}</td>
+                      <td className={cn(td, "max-w-64")}>{j.last_fail ? <><Badge tone="err">{ago(j.last_fail)}</Badge><div className="mt-1 truncate text-muted">{j.last_error}</div></> : "—"}</td>
+                    </tr>
+                  ))}</tbody>
+                </Table>
+              )}
+            </Card>
+            <Card>
+              <CardHeader title="Workers" />
+              {!worker.workers.length ? <p className="px-4 py-3 text-xs text-muted">No worker has connected yet.</p> : (
+                <ul className="divide-y divide-line text-xs">
+                  {worker.workers.map((x) => (
+                    <li key={x.worker_id} className="flex items-center gap-2 px-4 py-2"><Dot tone={x.online ? "ok" : "err"} /><span className="font-medium">{x.worker_id}</span><span className="text-muted">last seen {ago(x.last_seen_at)} · {x.active_jobs} active</span></li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+            <Card>
+              <CardHeader title="AI usage, last 30 days" />
+              {!usage.length ? <p className="px-4 py-3 text-xs text-muted">No AI calls yet.</p> : (
+                <Table className="text-xs"><thead><tr>{["AI", "Calls", "Tokens", "Cost"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                  <tbody>{usage.map((u, i) => <tr key={i} className="tabular-nums"><td className={td}>{AI_NAME[u.provider] ?? u.provider}</td><td className={td}>{u.calls}</td><td className={td}>{(Number(u.input) + Number(u.output)).toLocaleString()}{u.partial ? " (some calls didn't report usage)" : ""}</td><td className={td}>{u.provider === "openai_api" ? `${usd(u.cost)} est.` : u.provider === "codex_local" ? "Part of your ChatGPT plan" : "—"}</td></tr>)}</tbody>
+                </Table>
+              )}
+              <p className="px-4 pb-3 text-xs text-muted">Atlas doesn&apos;t know your ChatGPT plan&apos;s remaining limits, so it doesn&apos;t show them.</p>
+            </Card>
+            <Card>
+              <CardHeader title="OpenAI API price estimates (USD per 1M tokens)" />
               <Table className="text-xs">
                 <thead><tr>{["Model", "Input", "Cached", "Output"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
                 <tbody>{Object.entries(core.DEFAULT_PRICES).map(([m, p]) => <tr key={m}><td className={`${td} font-mono`}>{m}</td><td className={td}>{p.input}</td><td className={td}>{p.cached_input}</td><td className={td}>{p.output}</td></tr>)}</tbody>
               </Table>
-              <p className="p-4 text-xs text-muted">Web search ≈ ${core.WEB_SEARCH_CALL_USD} per call. Estimates only; OpenAI's billing page is the real number. ChatGPT (Codex) use is covered by your plan.</p>
+              <p className="p-4 text-xs text-muted">Web search ≈ ${core.WEB_SEARCH_CALL_USD} per call. Estimates only; OpenAI&apos;s billing page is the real number.</p>
             </Card>
-            <Card className="space-y-2 p-4 text-xs text-muted">
+            <Card className="space-y-1.5 p-4 text-xs text-muted">
               <p>Signed in as {s.email}. Sessions last {core.SESSION_TTL_DAYS} days.</p>
-              <p>Tokens and API keys are encrypted with ATLAS_ENCRYPTION_KEY. If you change that key, reconnect your accounts.</p>
-              <p>To stop the worker: Ctrl-C in its terminal, or <code className="font-mono">scripts/launchd.sh uninstall</code> if it runs in the background.</p>
+              <p>Tokens and keys are encrypted with ATLAS_ENCRYPTION_KEY. If you change that key, reconnect your accounts.</p>
             </Card>
           </div>
         </details>

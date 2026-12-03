@@ -44,7 +44,7 @@ Statuses:
 | 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | fixed | `domain/policy.ts` on agent drafts, edits, regeneration, follow-ups, mailbox drafts, sends; tests in `remediation.test.ts` › F17/F18 |
 | 18 | High | Pause-all leaves drafts queued, follow-up scanner running | fixed | `workspaces.outreach_paused` checked before every send, follow-up and step; queued sends return to approved; `remediation.test.ts` › F18 |
 | 19 | High | Gmail and Codex never verified live | blocked | Needs Google OAuth client + sign-in, Codex sign-in |
-| 20 | High | Outlook and Sheets missing | open | State clearly in the UI; Outlook only if the university allows Graph |
+| 20 | High | Outlook and Sheets missing | fixed (honest UI) | Integrations says plainly that Outlook and Sheets sync are not implemented and why (school Outlook needs IT approval of a Graph app). Unused Microsoft config removed. Duplicate check already warns that Outlook wasn't searched. No Outlook connector was built. |
 
 ## Maintainability
 
@@ -63,10 +63,14 @@ Statuses:
 
 | Item | Status |
 |---|---|
-| Nav: Overview, Projects, Inbox, Contacts, Files, Approvals, Activity, Integrations, Settings | open |
-| Diagnostics and advanced config moved into Settings | open |
-| Single-page project creation (wizard removed) | open |
-| Dead code, unused deps, duplicate docs removed | open |
+| Nav: Overview, Projects, Inbox, Contacts, Files, Approvals, Activity, Integrations, Settings | done: one flat list of exactly these nine (`components/shell.tsx`) |
+| Diagnostics and advanced config moved into Settings | done: `/agents`, `/automations`, `/analytics`, `/onboarding` removed; Settings has Setup checklist, Pause all / Resume, General, and a folded Diagnostics section (worker, Codex, system check, background jobs, AI usage, prices) |
+| Outbox folded into Approvals | done: `/outbox` removed; Approvals › Sent lists sends and upcoming follow-ups; an unconfirmed send shows "It was sent / It wasn't sent" (`resolveSendAction` → `resolveUncertainSend`) |
+| Unlinked `/research` page | removed (each project has its own Research tab) |
+| Single-page project creation (wizard removed) | done: `projects/new/project-form.tsx`; required: title, objective, who to find, master prompt, documents, AI, email account; everything else under "Advanced" with defaults. Required fields are also enforced in `createProjectAction`. |
+| Project page shows research queue and past-email search coverage | done |
+| Dead code removed | `analytics()`, `verifyNameOnPage`, `overrideProvider`, `PROVIDER_LABEL`, `setProjectContactStatus`, `emailDomain`, `JobTransitions`, Microsoft config. No unused runtime dependencies found. |
+| Duplicate docs | open (see Maintainability) |
 
 ## Live verification (Phase 6)
 

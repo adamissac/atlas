@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, ExternalLink, Paperclip, X } from "lucide-react";
 import { db, getDraft, listEmailAccounts } from "@atlas/core";
-import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
+import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
 import { dateTime, label, statusTone } from "@/lib/format";
@@ -68,6 +68,18 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
           </span>
         )}
       </div>
+      {lastSend?.status === "uncertain" && (
+        <div className="border-t border-line px-4 py-3">
+          <Notice tone="warn">
+            Gmail didn't confirm this send, and Atlas hasn't found it in your Sent folder yet. It won't resend on its own.
+            Check Gmail's Sent folder, then tell Atlas what happened.
+          </Notice>
+          <div className="mt-2 flex gap-2">
+            <ActionButton action={resolveSendAction} hidden={{ outboxId: lastSend.id, resolution: "confirmed_sent" }} variant="secondary">It was sent</ActionButton>
+            <ActionButton action={resolveSendAction} hidden={{ outboxId: lastSend.id, resolution: "confirmed_not_sent" }} variant="ghost" confirm="Only choose this if the email is NOT in your Gmail Sent folder. It will be ready to send again.">It wasn't sent</ActionButton>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-3 border-t border-line px-4 py-4">
         <div className="text-[13px] font-medium">{d.current.subject}</div>

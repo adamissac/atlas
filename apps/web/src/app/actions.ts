@@ -48,7 +48,7 @@ export async function setupAction(_: ActionState, fd: FormData): Promise<ActionS
   } catch (e) {
     return fail(e);
   }
-  redirect("/onboarding");
+  redirect("/settings");
 }
 
 const attempts = new Map<string, { n: number; at: number }>();
@@ -79,6 +79,15 @@ export async function logoutAction() {
 export async function createProjectAction(input: core.ProjectInput & { start?: boolean }): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {
+    // The project form's required fields, enforced here too (the form is only a convenience).
+    const drafts = input.execution_config?.mode !== "research_only";
+    const missing = [
+      !input.title?.trim() && "title", !input.objective?.trim() && "objective", !input.master_prompt?.trim() && "master prompt",
+      !Object.entries(input.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) && "who to find",
+      drafts && !input.documents?.length && "a document",
+      drafts && !input.email_config?.account_id && "an email account",
+    ].filter(Boolean);
+    if (missing.length) throw new Error(`Missing: ${missing.join(", ")}.`);
     const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, input);
     if (input.start) await core.startProject(db(), ctx.workspaceId, id);
     revalidatePath("/", "layout");
@@ -392,5 +401,13 @@ export async function resumeAllAction() {
   return guarded(async (ctx) => {
     await core.resumeAllOutreach(db(), ctx.workspaceId);
     return done("Outreach resumed. Projects stay paused until you start them.");
+  });
+}
+export async function resolveSendAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const r = s(fd, "resolution");
+    if (r !== "confirmed_sent" && r !== "confirmed_not_sent") throw new Error("Pick sent or not sent.");
+    await core.resolveUncertainSend(db(), ctx.workspaceId, ctx.userId, s(fd, "outboxId"), r);
+    return done(r === "confirmed_sent" ? "Marked as sent" : "Marked as not sent. You can send it again.");
   });
 }

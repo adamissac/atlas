@@ -71,7 +71,3 @@ export function normalizeOrg(name: string): string {
 }
 
 /** Domain of an email, used for organization-level outreach checks. */
-export function emailDomain(email: string) {
-  const n = normalizeEmail(email);
-  return n.slice(n.lastIndexOf("@") + 1);
-}

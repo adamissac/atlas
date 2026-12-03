@@ -87,11 +87,6 @@ export async function linkProjectContact(sql: Db, projectId: string, contactId: 
       next_action = coalesce(excluded.next_action, project_contacts.next_action), updated_at = now()`;
 }
 
-export async function setProjectContactStatus(sql: Db, projectId: string, contactId: string, status: string, nextAction?: string | null) {
-  await sql`update project_contacts set status = ${status}, next_action = coalesce(${nextAction ?? null}, next_action), updated_at = now()
-    where project_id = ${projectId} and contact_id = ${contactId}`;
-}
-
 export async function suppressEmail(sql: Db, workspaceId: string, email: string, reason: string) {
   await sql`insert into contact_suppressions (workspace_id, email_normalized, reason) values (${workspaceId}, ${normalizeEmail(email)}, ${reason})
     on conflict (workspace_id, email_normalized) do update set reason = excluded.reason`;

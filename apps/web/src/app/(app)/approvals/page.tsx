@@ -3,7 +3,7 @@ import { CheckCircle2 } from "lucide-react";
 import { db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
 import { Badge, Card, cn, Empty, PageHeader } from "@/components/ui";
-import { ago } from "@/lib/format";
+import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Approval queue" };
@@ -22,7 +22,14 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const s = await requireSession();
   const sp = await searchParams;
   const view = (sp.view && sp.view in VIEWS ? sp.view : "todo") as keyof typeof VIEWS;
-  const drafts = await listDrafts(db(), s.workspaceId, { status: [...VIEWS[view].status] });
+  const sql = db();
+  const [drafts, followups] = await Promise.all([
+    listDrafts(sql, s.workspaceId, { status: [...VIEWS[view].status] }),
+    view === "sent"
+      ? sql`select f.id, f.due_at, c.full_name, p.title as project_title from follow_up_tasks f left join contacts c on c.id = f.contact_id join projects p on p.id = f.project_id
+          where f.workspace_id = ${s.workspaceId} and f.status = 'pending' order by f.due_at limit 50`
+      : Promise.resolve([]),
+  ]);
   const selected = sp.draft ?? drafts[0]?.id;
   return (
     <>
@@ -53,6 +60,14 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           </Card>
           {selected && <DraftReview workspaceId={s.workspaceId} draftId={selected} />}
         </div>
+      )}
+      {followups.length > 0 && (
+        <Card className="mt-4">
+          <div className="border-b border-line px-4 py-2.5 text-[13px] font-medium">Follow-ups coming up</div>
+          <ul className="divide-y divide-line text-xs">
+            {followups.map((f) => <li key={f.id} className="flex justify-between gap-2 px-4 py-2"><span className="truncate">{f.full_name ?? "—"} <span className="text-muted">· {f.project_title}</span></span><span className="text-muted">drafted for your OK on {date(f.due_at)}</span></li>)}
+          </ul>
+        </Card>
       )}
     </>
   );

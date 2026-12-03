@@ -23,12 +23,12 @@ export default async function Overview() {
       {needsSetup && (
         <Card className="mb-5 flex items-center justify-between gap-4 px-4 py-3">
           <span className="text-[13px]">{!worker.online ? "The worker isn't running, so agents are paused." : "Connect your email to send and get replies."}</span>
-          <ButtonLink href="/onboarding" variant="secondary">Finish setup</ButtonLink>
+          <ButtonLink href="/settings" variant="secondary">Finish setup</ButtonLink>
         </Card>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Need your OK" value={st.awaiting_approval} href="/approvals" />
-        <Stat label="Emails sent" value={st.sent} href="/outbox" />
+        <Stat label="Emails sent" value={st.sent} href="/approvals?view=sent" />
         <Stat label="Replies" value={st.replies} sub={st.positive_replies ? `${st.positive_replies} positive` : undefined} href="/inbox" />
         <Stat label="People found" value={st.contacts} href="/contacts" />
       </div>

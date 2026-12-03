@@ -39,14 +39,6 @@ export const OutboxTransitions = {
   cancelled: [],
 } as const;
 
-export const JobTransitions = {
-  queued: ["running", "cancelled"],
-  running: ["succeeded", "failed", "queued", "cancelled"],
-  succeeded: [],
-  failed: ["queued"],
-  cancelled: [],
-} as const;
-
 type Machine = Record<string, readonly string[]>;
 
 export class InvalidTransitionError extends Error {

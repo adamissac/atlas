@@ -10,31 +10,17 @@ import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
 import { CommandPalette } from "./command-palette";
 
-const NAV: { section: string; items: { href: string; label: string; icon: ReactNode; countKey?: string }[] }[] = [
-  {
-    section: "Workspace",
-    items: [
-      { href: "/", label: "Overview", icon: <LayoutDashboard size={15} /> },
-      { href: "/projects", label: "Projects", icon: <FolderKanban size={15} /> },
-      { href: "/inbox", label: "Inbox", icon: <Inbox size={15} />, countKey: "unassigned_threads" },
-      { href: "/contacts", label: "Contacts", icon: <Users size={15} /> },
-      { href: "/files", label: "Files", icon: <FileText size={15} /> },
-    ],
-  },
-  {
-    section: "Operations",
-    items: [
-      { href: "/approvals", label: "Approvals", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
-      { href: "/activity", label: "Activity Log", icon: <Activity size={15} /> },
-    ],
-  },
-  {
-    section: "Configuration",
-    items: [
-      { href: "/integrations", label: "Integrations", icon: <Plug size={15} /> },
-      { href: "/settings", label: "Settings", icon: <Settings size={15} /> },
-    ],
-  },
+/** The whole app: nine places, nothing else. Diagnostics and advanced configuration live inside Settings. */
+const NAV: { href: string; label: string; icon: ReactNode; countKey?: string }[] = [
+  { href: "/", label: "Overview", icon: <LayoutDashboard size={15} /> },
+  { href: "/projects", label: "Projects", icon: <FolderKanban size={15} /> },
+  { href: "/inbox", label: "Inbox", icon: <Inbox size={15} />, countKey: "unassigned_threads" },
+  { href: "/contacts", label: "Contacts", icon: <Users size={15} /> },
+  { href: "/files", label: "Files", icon: <FileText size={15} /> },
+  { href: "/approvals", label: "Approvals", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
+  { href: "/activity", label: "Activity", icon: <Activity size={15} /> },
+  { href: "/integrations", label: "Integrations", icon: <Plug size={15} /> },
+  { href: "/settings", label: "Settings", icon: <Settings size={15} /> },
 ];
 
 export interface ShellStatus {
@@ -81,26 +67,21 @@ export function Shell({ children, productName, workspace, status }: { children: 
           </button>
           <Link href="/projects/new" title="New project (N)" className="grid size-7 place-items-center rounded-md bg-accent text-accent-fg hover:opacity-90"><Plus size={15} /></Link>
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 pb-3">
-          {NAV.map((g) => (
-            <div key={g.section} className="mt-3">
-              <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted/80">{g.section}</div>
-              {g.items.map((it) => {
-                const active = it.href === "/" ? path === "/" : path.startsWith(it.href);
-                const count = it.countKey ? status.counts[it.countKey] : 0;
-                return (
-                  <Link key={it.href} href={it.href} className={cn("flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px]", active ? "bg-accent-soft font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
-                    <span className={active ? "text-accent" : ""}>{it.icon}</span>
-                    {it.label}
-                    {count > 0 && <span className="ml-auto rounded bg-panel-2 px-1.5 text-[10px] tabular-nums text-fg">{count}</span>}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+        <nav className="flex-1 overflow-y-auto px-2 pt-2 pb-3">
+          {NAV.map((it) => {
+            const active = it.href === "/" ? path === "/" : path.startsWith(it.href);
+            const count = it.countKey ? status.counts[it.countKey] : 0;
+            return (
+              <Link key={it.href} href={it.href} className={cn("mt-0.5 flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px]", active ? "bg-accent-soft font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
+                <span className={active ? "text-accent" : ""}>{it.icon}</span>
+                {it.label}
+                {count > 0 && <span className="ml-auto rounded bg-panel-2 px-1.5 text-[10px] tabular-nums text-fg">{count}</span>}
+              </Link>
+            );
+          })}
         </nav>
         <div className="space-y-1.5 border-t border-line px-4 py-3 text-[11px]">
-          <Link href="/agents" className="flex items-center gap-2 text-muted hover:text-fg">
+          <Link href="/settings#diagnostics" className="flex items-center gap-2 text-muted hover:text-fg">
             <Dot tone={status.workerOnline ? "ok" : "err"} pulse={status.workerOnline} />
             {status.workerOnline ? "Worker running" : "Worker off"}
           </Link>
@@ -120,7 +101,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
       <main className="min-w-0 flex-1">
         <div className="mx-auto max-w-[1280px] px-8 py-7">{children}</div>
       </main>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} projects={status.projects} nav={NAV.flatMap((g) => g.items.map((i) => ({ href: i.href, label: i.label })))} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} projects={status.projects} nav={NAV.map((i) => ({ href: i.href, label: i.label }))} />
     </div>
   );
 }

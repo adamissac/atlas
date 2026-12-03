@@ -7,21 +7,11 @@ import { OpenAIResponsesProvider } from "./openai";
 import { SimulatedProvider } from "./simulated";
 import type { AIProvider, ProviderId } from "./types";
 
-const g = globalThis as unknown as { __atlasSimProvider?: SimulatedProvider; __atlasProviderOverride?: AIProvider };
+const g = globalThis as unknown as { __atlasSimProvider?: SimulatedProvider };
 export function simulatedProvider() {
   return (g.__atlasSimProvider ??= new SimulatedProvider());
 }
 /** Tests can inject a provider. */
-export function overrideProvider(p: AIProvider | undefined) {
-  g.__atlasProviderOverride = p;
-}
-
-export const PROVIDER_LABEL: Record<ProviderId, string> = {
-  codex_local: "Codex (local worker, your ChatGPT/Codex login)",
-  openai_api: "OpenAI API (paid, per-token)",
-  simulated: "Simulated (tests only)",
-};
-
 export async function listAIConnections(sql: Db, workspaceId: string) {
   return sql<{ provider: ProviderId; status: string; last_verified_at: Date | null; last_error: string | null; config: Record<string, unknown>; has_secret: boolean }[]>`
     select provider, status, last_verified_at, last_error, config, encrypted_secret is not null as has_secret
@@ -53,7 +43,6 @@ export async function recordCodexStatus(sql: Db, workspaceId: string, ok: boolea
 }
 
 export async function getProvider(sql: Db, workspaceId: string, id: ProviderId): Promise<AIProvider> {
-  if (g.__atlasProviderOverride) return g.__atlasProviderOverride;
   if (id === "simulated") {
     if (!config.simulatedProviders) throw new Error("Simulated provider is disabled (set ATLAS_ENABLE_SIMULATED_PROVIDERS=1 for tests/demos).");
     return simulatedProvider();
