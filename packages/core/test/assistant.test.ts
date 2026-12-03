@@ -288,6 +288,25 @@ describe("rough requests", () => {
     expect((await getCurrentPrompt(sql, id)).content).toBe("My own instructions: only theory people."); // their wording is never replaced
     await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
   });
+  it("lets a second reading replace Atlas's own earlier values, but not what the user changed in between", async () => {
+    const { answerProjectQuestion } = await import("../src/domain/interpret");
+    const { updateProject } = await import("../src/domain/projects");
+    const { simulatedProvider } = await import("../src/ai/registry");
+    const id = await createProjectFromBrief(sql, ws, user, "email professors about databases");
+    await interpretProject(sql, ws, id); // first reading: Atlas sets title and who to find
+    expect((await getProject(sql, ws, id)).targets.target_roles).toBe("professors");
+    await updateProject(sql, ws, id, { title: "Database people" }); // the user renames it
+    await sql`update projects set understanding = understanding || '{"question": "Which area of databases?"}'::jsonb where id = ${id}`;
+    await answerProjectQuestion(sql, ws, id, "query optimizers");
+    const real = simulatedProvider().execute.bind(simulatedProvider());
+    simulatedProvider().execute = async (req) => { const r = await real(req); return { ...r, output: { ...(r.output as object), title: "Second title", looking_for: "query optimizer researchers" } }; };
+    await interpretProject(sql, ws, id);
+    simulatedProvider().execute = real;
+    const p = await getProject(sql, ws, id);
+    expect(p.title).toBe("Database people"); // theirs
+    expect(p.targets.target_roles).toBe("query optimizer researchers"); // Atlas's own earlier value, replaced by the better reading
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
+  });
   it("refuses to start a project that says nothing", async () => {
     const id = await createProject(sql, ws, user, { title: "Later" });
     await expect(startProject(sql, ws, id)).rejects.toThrow(/Describe what you want/);

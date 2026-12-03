@@ -130,7 +130,7 @@ You turn a rough request into a project plan. The user writes the way they text:
   }
   const mine = { title: now.title === auto.title, workflow: now.workflow === auto.workflow, objective: now.objective === auto.objective,
     tone: now.email_config.tone === auto.tone, how_many: now.execution_config.max_qualified_total === auto.how_many,
-    targets: !Object.entries(now.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) || (now.understanding as Partial<Understanding>).by === "ai" && JSON.stringify(now.targets) === JSON.stringify((now.understanding as { targets?: unknown }).targets) };
+    targets: !Object.entries(now.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) || JSON.stringify(now.targets) === JSON.stringify((now.understanding as { targets?: unknown }).targets) }; // empty, or still exactly what Atlas wrote last time
   const workflow = mine.workflow ? b.workflow : now.workflow;
   const keys = TARGET_KEYS[workflow];
   const targets: Record<string, string> = {};
