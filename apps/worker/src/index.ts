@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import {
   claimJob, CodexLocalProvider, completeJob, config, createSql, deferJob, emitEvent, extendLease, failJob, handleJob, heartbeat,
-  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
+  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
 
 /**
@@ -111,6 +111,12 @@ async function loop(slot: number) {
 async function main() {
   const applied = await migrate(sql);
   if (applied.length) log(`Applied migrations: ${applied.join(", ")}`);
+  try {
+    await bindInstallation(sql);
+  } catch (e) {
+    log(`✗ ${(e as Error).message}`);
+    process.exit(2);
+  }
   log(`Atlas worker ${WORKER_ID} starting (mode=${MODE}, concurrency=${CONCURRENCY})`);
   await detectCapabilities().catch((e) => log("capability detection failed", e.message));
   await beat();

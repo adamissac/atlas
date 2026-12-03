@@ -10,6 +10,7 @@ export const TEST_DB = process.env.TEST_DATABASE_URL || "postgres://postgres@loc
 export function testEnv() {
   process.env.ATLAS_ENCRYPTION_KEY ||= randomBytes(32).toString("base64");
   process.env.ATLAS_STORAGE_DIR = mkdtempSync(join(tmpdir(), "atlas-test-storage-"));
+  process.env.ATLAS_DATA_DIR ??= mkdtempSync(join(tmpdir(), "atlas-test-data-"));
   process.env.ATLAS_ENABLE_SIMULATED_PROVIDERS = "1";
   process.env.DATABASE_URL = TEST_DB;
 }

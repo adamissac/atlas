@@ -1,38 +1,37 @@
 # Setup
 
-## 1. Local installation (MacBook)
+## 1. Install on your Mac
 
 ```bash
-brew install node@22 pnpm postgresql@16   # or use Postgres.app
-brew services start postgresql@16
-git clone --branch remediation https://github.com/adamissac/atlas && cd atlas
-./atlas start                             # first run: installs, writes .env (0600), creates the "atlas" database, migrates, builds
+git clone --branch remediation https://github.com/adamissac/atlas
+cd atlas
+./atlas setup
 ```
 
-Setup never overwrites existing `.env` values. Back up `ATLAS_ENCRYPTION_KEY`; without it, stored OAuth tokens and API keys cannot be decrypted (you would just reconnect them).
+`./atlas setup` checks for Homebrew, Node 22, pnpm and Postgres 16, offers to install what's missing (it asks first), starts Postgres, then does everything else: installs dependencies, gives this folder its own installation id, writes `.env` (owner-only, with a new encryption key and a database name of its own, like `atlas_1a2b3c4d`), creates and migrates that database, builds the app, starts the web app and the worker, and opens Atlas in your browser. You never edit `.env`.
 
-Run:
+If Homebrew isn't installed, setup prints the one command from https://brew.sh to install it.
 
-```bash
-./atlas start       # web app (127.0.0.1:3000) + worker in the background
-./atlas stop
-```
+Everyday use, all from the `atlas` folder:
 
-For development with reload, use `pnpm dev` and `pnpm worker:dev` in two terminals instead.
+| Command | What it does |
+|---|---|
+| `./atlas start` / `stop` / `restart` | start or stop the web app and the worker (one command, no extra terminals) |
+| `./atlas status`, `./atlas doctor`, `./atlas logs` | what's running, a dependency check, live logs |
+| `./atlas app` | creates **Atlas.app** in `~/Applications`; double-click it to start Atlas and open it |
+| `./atlas autostart on` / `off` | start Atlas when you log in (a launch agent for this folder only) |
+| `./atlas backup` | saves a compressed copy of the database in `.atlas/backups` |
+| `./atlas update` | backs up, pulls the latest code, reinstalls, migrates and restarts (refuses if you changed code locally) |
+| `./atlas uninstall` | stops Atlas and removes autostart and Atlas.app; **keeps your data** |
+| `./atlas uninstall --delete-data` | also deletes the database, uploads and `.env`, after you type the database name; saves a final backup in your home folder first |
 
-To keep both running in the background on macOS (they restart at login and on crash):
+The web app listens on 127.0.0.1 only, so nothing outside your computer can reach it. Back up `.env` along with any database backup: without its `ATLAS_ENCRYPTION_KEY`, saved sign-ins can't be read (you would reconnect them).
 
-```bash
-scripts/launchd.sh install     # builds, then installs com.atlas.web and com.atlas.worker
-scripts/launchd.sh status
-scripts/launchd.sh uninstall
-```
-
-Logs: `~/Library/Logs/Atlas/`.
+For development with reload, use `pnpm dev` and `pnpm worker:dev` instead.
 
 ## Separate installations
 
-Atlas supports one owner per installation, not multiple users sharing a server. Each person must use their own OS account, independent database, .env, encryption key, file storage and Codex sign-in. Never share another person's .env, database dump, .atlas directory or Codex credentials. On separate computers the default database name is fine; on the same machine use distinct database names and ports and matching OAuth redirect URLs. The repository is private until the owner grants access.
+Atlas is one owner per installation, not a shared server. Each person installs their own copy (their own folder, database, encryption key, files, Gmail and ChatGPT sign-ins) and never needs anyone else's credentials, Google Cloud project or data. Atlas enforces this: each database is bound to the folder that created it, and Atlas refuses to start against a database that belongs to another installation, or with a different encryption key. Two installations on one computer get different database names automatically; give the second one another port (`ATLAS_PORT=3001 ./atlas setup`).
 
 ## 2. Gmail (Google OAuth client)
 

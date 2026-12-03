@@ -1,6 +1,7 @@
 export * from "./config";
 export * from "./db/client";
 export * from "./db/migrate";
+export * from "./db/installation";
 export * from "./security/crypto";
 export * from "./storage";
 export * from "./domain/normalize";

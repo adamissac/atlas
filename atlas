@@ -1,45 +1,118 @@
 #!/usr/bin/env bash
-# Atlas launcher. Runs the web app and the worker on this computer.
-#   ./atlas start    set up if needed, migrate, build if needed, start both, print the URL
-#   ./atlas stop     stop both
-#   ./atlas status   show what's running
-#   ./atlas logs     follow both logs
-# The web app listens on 127.0.0.1 only, so nothing outside this computer can reach it.
+# Atlas launcher: runs the web app and the worker on this computer. The web app listens on 127.0.0.1 only.
+#   ./atlas setup       install what's missing (macOS: Homebrew packages, after asking), then start
+#   ./atlas start       set up if needed, check this installation's database, build if needed, start, open the browser
+#   ./atlas stop | restart | status | logs | doctor
+#   ./atlas update      back up the database, pull the latest code, reinstall, migrate, restart
+#   ./atlas backup      save a compressed copy of this installation's database in .atlas/backups
+#   ./atlas autostart on|off   start Atlas when you log in to this Mac (a launch agent for this folder only)
+#   ./atlas app         create Atlas.app in ~/Applications (double-click to start and open Atlas)
+#   ./atlas uninstall [--delete-data]   remove autostart and Atlas.app; keeps your data unless asked
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-RUN="$ROOT/.atlas/run"
-LOGS="$ROOT/.atlas/logs"
-PORT="${ATLAS_PORT:-3000}"
-mkdir -p "$RUN" "$LOGS"
+DATA="$ROOT/.atlas"
+RUN="$DATA/run"
+LOGS="$DATA/logs"
 cd "$ROOT"
 
-alive() { [[ -f "$RUN/$1.pid" ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+# Apps and launch agents start with a minimal PATH: add Homebrew and its keg-only Node 22 and Postgres 16.
+for d in /opt/homebrew/bin /usr/local/bin; do [[ -d "$d" ]] && PATH="$d:$PATH"; done
+if command -v brew >/dev/null 2>&1; then
+  BREW_PREFIX="$(brew --prefix)"
+  for k in postgresql@16 node@22; do [[ -d "$BREW_PREFIX/opt/$k/bin" ]] && PATH="$BREW_PREFIX/opt/$k/bin:$PATH"; done
+fi
+export PATH
+export NEXT_TELEMETRY_DISABLED=1 # Atlas is local-first: no build/usage telemetry
 
-need() { command -v "$1" >/dev/null || { echo "✗ $1 is not installed. $2"; exit 1; }; }
+envval() { [[ -f .env ]] && grep -E "^$1=" .env | tail -1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
+PORT="${ATLAS_PORT:-$(envval ATLAS_PORT)}"; PORT="${PORT:-3000}"
+URL="http://localhost:$PORT"
+die() { echo "✗ $*" >&2; exit 1; }
+alive() { [[ -f "$RUN/$1.pid" ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+install_id() { [[ -f "$DATA/install.json" ]] && sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' "$DATA/install.json" | head -1 || true; }
+label() { local id; id="$(install_id)"; echo "com.atlas.${id:0:8}"; }
+node_major() { command -v node >/dev/null 2>&1 && node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo none; }
+db_url() { envval DATABASE_URL; }
+db_is_local() { [[ "$(db_url)" =~ @(localhost|127\.0\.0\.1)[:/] ]]; }
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+
+check_deps() {
+  [[ "$(node_major)" == "22" ]] || die "Atlas needs Node 22 (found: $(node -v 2>/dev/null || echo none)). Run ./atlas setup, or: brew install node@22"
+  command -v pnpm >/dev/null 2>&1 || die "pnpm is not installed. Run ./atlas setup, or: brew install pnpm"
+  if [[ -f .env ]] && db_is_local && command -v pg_isready >/dev/null 2>&1 && ! pg_isready -q -h localhost; then
+    die "Postgres isn't running. Start it with: brew services start postgresql@16"
+  fi
+}
+
+setup() {
+  if [[ "$(uname)" == "Darwin" ]]; then
+    if ! command -v brew >/dev/null 2>&1; then
+      echo "Atlas uses Homebrew to install Node, pnpm and Postgres. Install Homebrew first (https://brew.sh):"
+      echo '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+      echo "Then run ./atlas setup again."
+      exit 1
+    fi
+    local want=()
+    [[ "$(node_major)" == "22" ]] || want+=(node@22)
+    command -v pnpm >/dev/null 2>&1 || want+=(pnpm)
+    command -v pg_isready >/dev/null 2>&1 || want+=(postgresql@16)
+    if ((${#want[@]})); then
+      read -r -p "Install with Homebrew: ${want[*]}? [y/N] " ok
+      [[ "$ok" =~ ^[Yy] ]] || die "Nothing installed."
+      brew install "${want[@]}"
+      exec "$0" setup # pick up the new PATH entries
+    fi
+    if ! pg_isready -q -h localhost; then
+      if brew list postgresql@16 >/dev/null 2>&1; then brew services start postgresql@16; for _ in $(seq 1 20); do pg_isready -q -h localhost && break; sleep 1; done
+      else die "A Postgres server is installed but not running. Start it, then run ./atlas start."; fi
+    fi
+  else
+    echo "On Linux, install Node 22, pnpm and PostgreSQL 16 with your package manager, start Postgres, then run ./atlas start."
+    check_deps
+  fi
+  start "$@"
+}
 
 start() {
-  need node "Install Node 22 (see .nvmrc)."
-  need pnpm "Run: brew install pnpm (or: corepack enable)"
-  [[ -d node_modules ]] || pnpm install --frozen-lockfile
+  local adopt="" open=1
+  for a in "$@"; do case "$a" in --adopt) adopt="--adopt" ;; --no-open) open=0 ;; esac; done
+  mkdir -p "$RUN" "$LOGS"; chmod 700 "$DATA"
+  check_deps
+  if [[ ! -d node_modules ]] || [[ pnpm-lock.yaml -nt node_modules/.modules.yaml ]]; then
+    echo "Installing dependencies…"; pnpm install --frozen-lockfile >"$LOGS/install.log" 2>&1 || die "Installing dependencies failed; see .atlas/logs/install.log"
+  fi
   [[ -f .env ]] || node scripts/setup.mjs
-  # Create the local database on first run (no-op if it exists or Postgres isn't local).
-  db_url="$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- || true)"
-  if [[ "$db_url" == *"@localhost"* ]] && command -v createdb >/dev/null; then createdb "${db_url##*/}" 2>/dev/null || true; fi
-  pnpm -s db:migrate >/dev/null || { echo "✗ Can't reach the database. Is Postgres running? Check DATABASE_URL in .env."; exit 1; }
-  # Rebuild when the source is newer than the last build.
+  if db_is_local && command -v createdb >/dev/null 2>&1; then # first run: create this installation's database
+    local url name; url="$(db_url)"; name="${url##*/}"; name="${name%%\?*}"
+    [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] && createdb --maintenance-db "${url%/*}/postgres" -- "$name" 2>/dev/null || true
+  fi
+  # Migrate, then refuse to run against a database that belongs to another installation or another key.
+  set +e; (cd packages/core && node --import tsx src/db/migrate-cli.ts $adopt) >"$LOGS/migrate.log" 2>&1; local rc=$?; set -e
+  if ((rc == 2)); then grep '✗' "$LOGS/migrate.log" >&2; exit 2; fi
+  ((rc == 0)) || die "Can't set up the database (is Postgres running? is DATABASE_URL in .env right?). Details: .atlas/logs/migrate.log"
   if [[ ! -f apps/web/.next/BUILD_ID ]] || [[ -n "$(find apps/web/src packages/core/src -newer apps/web/.next/BUILD_ID -type f -print -quit)" ]]; then
-    echo "Building the web app…"; pnpm -s build >"$LOGS/build.log" 2>&1 || { echo "✗ Build failed; see .atlas/logs/build.log"; exit 1; }
+    echo "Building the web app (first time takes a minute)…"; pnpm -s build >"$LOGS/build.log" 2>&1 || die "Build failed; see .atlas/logs/build.log"
   fi
-  if alive web; then echo "• Web app already running"; else
-    (cd apps/web; nohup node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT" >>"$LOGS/web.log" 2>&1 & echo $! >"$RUN/web.pid")
+  if alive web; then echo "• Web app already running"
+  else
+    port_busy && die "Port $PORT is used by another program. Use another port: add ATLAS_PORT=3001 and ATLAS_APP_URL=http://localhost:3001 to .env, then ./atlas start"
+    (cd apps/web; ATLAS_APP_URL="${ATLAS_APP_URL:-$(envval ATLAS_APP_URL)}" nohup node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT" >>"$LOGS/web.log" 2>&1 & echo $! >"$RUN/web.pid")
   fi
-  if alive worker; then echo "• Worker already running"; else
-    (cd apps/worker; nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid")
-  fi
-  for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done
-  curl -fs "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 || { echo "✗ The web app didn't start; see .atlas/logs/web.log"; exit 1; }
-  echo "✓ Atlas is running: http://localhost:$PORT"
+  if alive worker; then echo "• Worker already running"
+  else (cd apps/worker; nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid"); fi
+  local h=""
+  for _ in $(seq 1 45); do
+    h="$(curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
+    [[ "$h" == *'"worker":"online"'* ]] && break
+    alive worker || break
+    sleep 1
+  done
+  [[ "$h" == *'"ok":true'* ]] || die "The web app didn't start; see .atlas/logs/web.log"
+  if ! alive worker; then echo "✗ The worker stopped:" >&2; tail -n 5 "$LOGS/worker.log" >&2; exit 1; fi
+  [[ "$h" == *'"worker":"online"'* ]] || echo "• The worker is still starting (see ./atlas logs)"
+  echo "✓ Atlas is running: $URL"
   echo "  Stop it with: ./atlas stop"
+  if ((open)) && [[ "$(uname)" == "Darwin" ]] && [[ -z "${ATLAS_NO_OPEN:-}" ]]; then open "$URL"; fi
 }
 
 stop() {
@@ -47,7 +120,8 @@ stop() {
     if alive "$n"; then
       pid="$(cat "$RUN/$n.pid")"
       kill -TERM "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+      for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+      kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
       echo "✓ Stopped $n"
     fi
     rm -f "$RUN/$n.pid"
@@ -55,15 +129,146 @@ stop() {
 }
 
 status() {
+  echo "Installation: $(install_id || true)  ·  folder: $ROOT"
   for n in web worker; do alive "$n" && echo "• $n: running (pid $(cat "$RUN/$n.pid"))" || echo "• $n: stopped"; done
   curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null && echo || true
 }
 
-case "${1:-}" in
-  start) start ;;
+doctor() {
+  local ok=1
+  chk() { if eval "$2"; then echo "✓ $1"; else echo "✗ $1 — $3"; ok=0; fi; }
+  chk "Node 22 ($(node -v 2>/dev/null || echo none))" '[[ "$(node_major)" == 22 ]]' "brew install node@22"
+  chk "pnpm" 'command -v pnpm >/dev/null' "brew install pnpm"
+  chk ".env present" '[[ -f .env ]]' "run ./atlas start once"
+  chk "Installation id ($(install_id || true))" '[[ -n "$(install_id)" ]]' "run ./atlas start"
+  if db_is_local; then chk "Postgres running" 'pg_isready -q -h localhost 2>/dev/null' "brew services start postgresql@16"; fi
+  chk "Port $PORT available or used by Atlas" 'alive web || ! port_busy' "set ATLAS_PORT in .env"
+  chk "Dependencies installed" '[[ -d node_modules ]]' "pnpm install"
+  ((ok)) && echo "All good." || exit 1
+}
+
+backup() {
+  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found (it comes with Postgres: brew install postgresql@16)"
+  mkdir -p "$DATA/backups"; chmod 700 "$DATA/backups"
+  local f; f="$DATA/backups/atlas-$(date +%Y%m%d-%H%M%S).sql.gz"
+  (umask 077; pg_dump --no-owner "$(db_url)" | gzip >"$f") || die "Backup failed"
+  echo "✓ Database backed up to $f"
+  echo "  Keep your .env too: the backup's saved sign-ins can only be read with its ATLAS_ENCRYPTION_KEY."
+}
+
+update() {
+  git diff --quiet && git diff --cached --quiet || die "This folder has local code changes; update would overwrite them. Commit or stash them first."
+  [[ -f .env ]] && backup
+  git pull --ff-only || die "Couldn't update (git pull --ff-only failed). Nothing was changed."
+  pnpm install --frozen-lockfile >"$LOGS/install.log" 2>&1 || die "Installing dependencies failed; see .atlas/logs/install.log"
+  stop
+  rm -f apps/web/.next/BUILD_ID # force a rebuild
+  start --no-open
+}
+
+plist_path() { echo "$HOME/Library/LaunchAgents/$(label).plist"; }
+autostart() {
+  [[ "$(uname)" == "Darwin" ]] || die "Autostart uses macOS launch agents."
+  [[ -n "$(install_id)" ]] || die "Run ./atlas start once first."
+  local p; p="$(plist_path)"
+  case "${1:-}" in
+    on)
+      mkdir -p "$(dirname "$p")" "$LOGS"
+      cat >"$p" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$(label)</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/atlas</string><string>start</string><string>--no-open</string></array>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$LOGS/autostart.log</string>
+  <key>StandardErrorPath</key><string>$LOGS/autostart.log</string>
+</dict></plist>
+PLIST
+      launchctl bootout "gui/$(id -u)/$(label)" 2>/dev/null || true
+      launchctl bootstrap "gui/$(id -u)" "$p"
+      echo "✓ Atlas will start when you log in (this folder only). Turn off: ./atlas autostart off" ;;
+    off)
+      launchctl bootout "gui/$(id -u)/$(label)" 2>/dev/null || true
+      rm -f "$p"; echo "✓ Autostart off" ;;
+    *) die "Usage: ./atlas autostart on|off" ;;
+  esac
+}
+
+app_path() { echo "$HOME/Applications/Atlas${ATLAS_APP_SUFFIX:-}.app"; }
+make_app() {
+  [[ "$(uname)" == "Darwin" ]] || die "Atlas.app is for macOS."
+  [[ -n "$(install_id)" ]] || die "Run ./atlas start once first."
+  local a; a="$(app_path)"
+  if [[ -d "$a" ]] && ! grep -q "$ROOT/atlas" "$a/Contents/MacOS/Atlas" 2>/dev/null; then
+    die "$a already exists for another Atlas folder. Use ATLAS_APP_SUFFIX=' 2' ./atlas app"
+  fi
+  mkdir -p "$a/Contents/MacOS"
+  cat >"$a/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Atlas</string>
+  <key>CFBundleIdentifier</key><string>$(label).app</string>
+  <key>CFBundleExecutable</key><string>Atlas</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+  cat >"$a/Contents/MacOS/Atlas" <<SCRIPT
+#!/bin/bash
+# Starts this Atlas installation ($ROOT) and opens it in the browser.
+if ! /bin/bash "$ROOT/atlas" start >>"$LOGS/app.log" 2>&1; then
+  msg="\$(grep '✗' "$LOGS/app.log" | tail -1 | sed 's/"/\\\\"/g')"
+  osascript -e "display alert \"Atlas couldn't start\" message \"\${msg:-See $LOGS/app.log}\""
+fi
+SCRIPT
+  chmod +x "$a/Contents/MacOS/Atlas"
+  echo "✓ Created $a — double-click it to start Atlas and open it in your browser."
+}
+
+uninstall() {
+  stop
+  if [[ "$(uname)" == "Darwin" ]]; then
+    [[ -n "$(install_id)" ]] && { launchctl bootout "gui/$(id -u)/$(label)" 2>/dev/null || true; rm -f "$(plist_path)"; }
+    local a; a="$(app_path)"
+    [[ -d "$a" ]] && grep -q "$ROOT/atlas" "$a/Contents/MacOS/Atlas" 2>/dev/null && rm -rf "$a" && echo "✓ Removed $a"
+  fi
+  if [[ "${1:-}" != "--delete-data" ]]; then
+    echo "✓ Atlas is stopped and won't start on its own."
+    echo "  Your data is kept: database $(db_url | sed 's#.*/##'), files in .atlas/, settings in .env."
+    echo "  To delete them too: ./atlas uninstall --delete-data"
+    return
+  fi
+  local name; name="$(db_url)"; name="${name##*/}"; name="${name%%\?*}"
+  echo "This permanently deletes database '$name', your uploaded files (.atlas/) and settings (.env)."
+  echo "Connected Gmail and ChatGPT sign-ins stop working on this computer; also remove Atlas's access in your Google and ChatGPT account settings."
+  read -r -p "Type the database name to confirm: " typed
+  [[ "$typed" == "$name" ]] || die "Not confirmed. Nothing was deleted."
+  local keep; keep="$HOME/atlas-final-backup-$(date +%Y%m%d-%H%M%S).sql.gz"
+  if command -v pg_dump >/dev/null 2>&1; then (umask 077; pg_dump --no-owner "$(db_url)" | gzip >"$keep") && echo "✓ Final backup: $keep (delete it yourself when you no longer need it)"; fi
+  if db_is_local; then
+    local url; url="$(db_url)"
+    dropdb --maintenance-db "${url%/*}/postgres" -- "$name" || die "Couldn't delete the database, so nothing else was deleted. Your files and settings are unchanged."
+    echo "✓ Database deleted"
+  else echo "• The database isn't on this computer; delete it at your provider."; fi
+  rm -rf "$DATA" .env && echo "✓ Files and settings deleted. You can now delete this folder."
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  setup) setup "$@" ;;
+  start) start "$@" ;;
   stop) stop ;;
-  restart) stop; start ;;
+  restart) stop; start --no-open "$@" ;;
   status) status ;;
+  doctor) doctor ;;
   logs) tail -n 50 -f "$LOGS/web.log" "$LOGS/worker.log" ;;
-  *) echo "Usage: ./atlas start | stop | restart | status | logs"; exit 1 ;;
+  backup) backup ;;
+  update) update ;;
+  autostart) autostart "$@" ;;
+  app) make_app ;;
+  uninstall) uninstall "$@" ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

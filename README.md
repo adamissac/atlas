@@ -2,20 +2,17 @@
 
 A personal outreach assistant. You create a **project** (an objective, a master prompt, who to find, which of your files to use). A **worker** on your computer researches people, verifies them against their own pages, and writes a personalized email for each, with your résumé attached. Every email waits in **Approvals**. Nothing is sent until you approve that exact version and press Send. Replies sync back and are filed under the right project.
 
-## Start and stop
-
-Requirements: Node 22 (`.nvmrc`), pnpm 10 (`corepack enable`), PostgreSQL 15+ running locally.
+## Install and run (macOS)
 
 ```bash
-./atlas start      # first run creates .env, migrates, builds; then prints http://localhost:3000
-./atlas stop
-./atlas status     # what's running
-./atlas logs       # follow web + worker logs
+git clone --branch remediation https://github.com/adamissac/atlas
+cd atlas
+./atlas setup      # installs what's missing (asks first), sets up this installation, starts it, opens your browser
 ```
 
-The web app listens on 127.0.0.1 only. Logs are in `.atlas/logs/`.
+Then create your owner account and follow **Settings › Setup**. Daily use: `./atlas start`, `./atlas stop`, or `./atlas app` for a double-clickable Atlas.app. All commands: SETUP.md §1.
 
-Open http://localhost:3000, create your owner account, then follow **Settings › Setup**.
+Everything stays on your computer: the web app listens on 127.0.0.1 only, and each installation has its own database, encryption key and files.
 
 ## Connect
 
