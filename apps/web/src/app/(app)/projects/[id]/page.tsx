@@ -327,7 +327,7 @@ async function AgentTab({ ws, id }: { ws: string; id: string }) {
       coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where project_id = ${id} group by 1,2,3 order by 1`,
     sql`select * from agent_messages where project_id = ${id} order by created_at desc limit 60`,
   ]);
-  const changeRequests = messages.filter((m) => m.kind === "permanent_change_request" && m.status === "new");
+  const changeRequests = messages.filter((m) => m.kind === "permanent_change_request" && ["new", "pending_answer"].includes(m.status));
   return (
     <div className="space-y-4">
       {changeRequests.map((m) => (
