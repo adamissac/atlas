@@ -1,0 +1,140 @@
+import Link from "next/link";
+import type { ComponentProps, ReactNode } from "react";
+
+export function cn(...c: (string | false | null | undefined)[]) {
+  return c.filter(Boolean).join(" ");
+}
+
+type Variant = "primary" | "secondary" | "ghost" | "danger";
+const variants: Record<Variant, string> = {
+  primary: "bg-accent text-accent-fg hover:opacity-90",
+  secondary: "bg-panel-2 text-fg border border-line hover:border-muted/50",
+  ghost: "text-muted hover:text-fg hover:bg-panel-2",
+  danger: "bg-err/10 text-err border border-err/30 hover:bg-err/20",
+};
+const btn = "inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium h-8 px-3 transition disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
+
+export function Button({ variant = "secondary", className, ...p }: ComponentProps<"button"> & { variant?: Variant }) {
+  return <button className={cn(btn, variants[variant], className)} {...p} />;
+}
+export function ButtonLink({ variant = "secondary", className, ...p }: ComponentProps<typeof Link> & { variant?: Variant }) {
+  return <Link className={cn(btn, variants[variant], className)} {...p} />;
+}
+
+export function Card({ className, ...p }: ComponentProps<"div">) {
+  return <div className={cn("rounded-lg border border-line bg-panel", className)} {...p} />;
+}
+export function CardHeader({ title, action, sub }: { title: ReactNode; action?: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
+      <div>
+        <h3 className="text-[13px] font-semibold">{title}</h3>
+        {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function PageHeader({ title, sub, actions, crumb }: { title: string; sub?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        {crumb && <div className="mb-1 text-xs text-muted">{crumb}</div>}
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        {sub && <p className="mt-1 text-[13px] text-muted">{sub}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+const tones = {
+  neutral: "bg-panel-2 text-muted border-line",
+  ok: "bg-ok/10 text-ok border-ok/25",
+  warn: "bg-warn/10 text-warn border-warn/25",
+  err: "bg-err/10 text-err border-err/25",
+  accent: "bg-accent-soft text-accent border-accent/25",
+};
+export type Tone = keyof typeof tones;
+export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
+}
+export function Dot({ tone = "neutral", pulse }: { tone?: Tone; pulse?: boolean }) {
+  const c = { neutral: "bg-muted", ok: "bg-ok", warn: "bg-warn", err: "bg-err", accent: "bg-accent" }[tone];
+  return <span className={cn("inline-block size-2 shrink-0 rounded-full", c, pulse && "pulse")} />;
+}
+
+export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-[13px] outline-none placeholder:text-muted/70 focus:border-accent";
+export function Input(p: ComponentProps<"input">) {
+  return <input {...p} className={cn(inputCls, "h-8", p.className)} />;
+}
+export function Textarea(p: ComponentProps<"textarea">) {
+  return <textarea {...p} className={cn(inputCls, "leading-relaxed", p.className)} />;
+}
+export function Select(p: ComponentProps<"select">) {
+  return <select {...p} className={cn(inputCls, "h-8 pr-6", p.className)} />;
+}
+export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <label className={cn("block", className)}>
+      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-muted">{hint}</span>}
+    </label>
+  );
+}
+
+export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      {icon && <div className="mb-3 text-muted">{icon}</div>}
+      <p className="text-[13px] font-medium">{title}</p>
+      {children && <div className="mt-1 max-w-md text-xs text-muted">{children}</div>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function Stat({ label, value, sub, href }: { label: string; value: ReactNode; sub?: ReactNode; href?: string }) {
+  const inner = (
+    <Card className={cn("px-4 py-3", href && "transition hover:border-muted/50")}>
+      <div className="text-xs text-muted">{label}</div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</div>
+      {sub && <div className="mt-0.5 text-[11px] text-muted">{sub}</div>}
+    </Card>
+  );
+  return href ? <Link href={href}>{inner}</Link> : inner;
+}
+
+export function Table({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("overflow-x-auto", className)}>
+      <table className="w-full border-collapse text-[13px]">{children}</table>
+    </div>
+  );
+}
+export const th = "border-b border-line px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted whitespace-nowrap";
+export const td = "border-b border-line px-3 py-2 align-top";
+
+export function Notice({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
+  return (
+    <div className={cn("rounded-md border px-3 py-2 text-xs", tones[tone])}>
+      {title && <div className="mb-0.5 font-semibold">{title}</div>}
+      <div className="text-fg/80">{children}</div>
+    </div>
+  );
+}
+
+export function Tabs({ tabs, active, base }: { tabs: { key: string; label: string; count?: number }[]; active: string; base: string }) {
+  return (
+    <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+      {tabs.map((t) => (
+        <Link key={t.key} href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", t.key === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
+          {t.label}
+          {t.count !== undefined && <span className="ml-1.5 text-[11px] text-muted tabular-nums">{t.count}</span>}
+        </Link>
+      ))}
+    </div>
+  );
+}

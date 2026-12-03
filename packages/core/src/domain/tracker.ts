@@ -1,0 +1,64 @@
+import type { Db } from "../db/client";
+
+/** Spreadsheet view of a project. The database stays authoritative; exports are snapshots. */
+export const TRACKER_COLUMNS = [
+  ["contact_name", "Contact name"], ["institution", "Institution"], ["department", "Department"], ["role", "Role"], ["email", "Email"],
+  ["email_verified", "Email verified"], ["research_interests", "Research interests"], ["publication", "Relevant publication"],
+  ["publication_url", "Publication link"], ["research_summary", "Research summary"], ["alignment_score", "Alignment score"],
+  ["verification_status", "Verification status"], ["eligibility", "Eligibility"], ["remote", "Remote availability"],
+  ["opportunity", "Opportunity type"], ["outreach_status", "Outreach status"], ["draft_date", "Draft date"], ["sent_date", "Sent date"],
+  ["subject", "Subject"], ["email_body", "Email body"], ["attachments", "Attachments"], ["email_account", "Email account"],
+  ["provider_message_id", "Provider message ID"], ["thread_link", "Thread link"], ["response_status", "Response status"],
+  ["follow_up_date", "Follow-up date"], ["next_action", "Next action"], ["notes", "Notes"],
+] as const;
+export type TrackerKey = (typeof TRACKER_COLUMNS)[number][0];
+
+export async function trackerRows(sql: Db, workspaceId: string, projectId: string) {
+  const rows = await sql`
+    select c.id as contact_id, c.full_name as contact_name, o.name as institution, c.department, c.role,
+      (select a.email from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email,
+      (select bool_or(a.verified) from contact_email_addresses a where a.contact_id = c.id) as email_verified,
+      array_to_string(c.research_interests, '; ') as research_interests,
+      pub.title as publication, pub.url as publication_url, person.summary as research_summary, pc.relevance_score as alignment_score,
+      person.verification_status, pc.eligibility, pc.remote_availability as remote, pc.opportunity_type as opportunity, pc.status as outreach_status,
+      d.created_at as draft_date, s.sent_at as sent_date, v.subject, v.body_text as email_body,
+      (select string_agg(filename, ', ') from draft_attachments da where da.draft_version_id = v.id) as attachments,
+      ea.email as email_account, s.provider_message_id, s.provider_thread_id,
+      (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
+      (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
+      pc.next_action, pc.notes
+    from project_contacts pc
+    join contacts c on c.id = pc.contact_id
+    left join organizations o on o.id = c.organization_id
+    left join lateral (select * from research_items r where r.project_id = pc.project_id and r.contact_id = c.id and r.kind = 'person' order by created_at limit 1) person on true
+    left join lateral (select * from research_items r where r.project_id = pc.project_id and r.contact_id = c.id and r.kind = 'publication' order by created_at limit 1) pub on true
+    left join lateral (select * from email_drafts d where d.project_id = pc.project_id and d.contact_id = c.id and d.kind = 'initial' order by created_at desc limit 1) d on true
+    left join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+    left join lateral (select * from sent_messages s where s.draft_id = d.id limit 1) s on true
+    left join email_accounts ea on ea.id = s.email_account_id
+    where pc.project_id = ${projectId} and c.workspace_id = ${workspaceId}
+    order by pc.relevance_score desc nulls last, c.full_name`;
+  return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/u/0/#all/${r.provider_thread_id}` : null }));
+}
+
+const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));
+
+export function toCsv(rows: Record<string, unknown>[]) {
+  const esc = (s: string) => {
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // prevent CSV formula injection
+    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const head = TRACKER_COLUMNS.map(([, l]) => esc(l)).join(",");
+  return [head, ...rows.map((r) => TRACKER_COLUMNS.map(([k]) => esc(cell(r[k]))).join(","))].join("\r\n");
+}
+
+export async function toXlsx(rows: Record<string, unknown>[], sheetName = "Tracker"): Promise<Buffer> {
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(sheetName.slice(0, 31).replace(/[\\/?*[\]:]/g, " "));
+  ws.columns = TRACKER_COLUMNS.map(([k, l]) => ({ header: l, key: k, width: Math.min(60, Math.max(12, l.length + 4)) }));
+  ws.getRow(1).font = { bold: true };
+  ws.views = [{ state: "frozen", ySplit: 1 }];
+  for (const r of rows) ws.addRow(Object.fromEntries(TRACKER_COLUMNS.map(([k]) => [k, r[k] instanceof Date ? r[k] : r[k] === null ? "" : String(r[k] ?? "")])));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}

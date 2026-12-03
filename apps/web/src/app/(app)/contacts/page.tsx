@@ -1,0 +1,128 @@
+import Link from "next/link";
+import { ExternalLink, Users } from "lucide-react";
+import * as core from "@atlas/core";
+import { markEmailVerifiedAction, mergeContactsAction, suppressContactAction, updateContactNoteAction } from "@/app/actions";
+import { ActionForm, Submit } from "@/components/action-form";
+import { Badge, Card, CardHeader, cn, Empty, Input, PageHeader, Select, Table, td, th } from "@/components/ui";
+import { ago, dateTime, label, statusTone } from "@/lib/format";
+import { requireSession } from "@/lib/session";
+
+export const metadata = { title: "Contacts" };
+
+export default async function Contacts({ searchParams }: { searchParams: Promise<{ q?: string; contact?: string; project?: string }> }) {
+  const s = await requireSession();
+  const sp = await searchParams;
+  const sql = core.db();
+  const [rows, projects] = await Promise.all([core.listContacts(sql, s.workspaceId, { q: sp.q?.trim(), projectId: sp.project || undefined }), core.listProjects(sql, s.workspaceId, { includeArchived: true })]);
+  return (
+    <>
+      <PageHeader crumb="Workspace / Contacts" title="Contacts" sub="One global contact database shared by every project, used to prevent duplicate outreach." />
+      <form className="mb-4 flex gap-2" action="/contacts">
+        <Input name="q" defaultValue={sp.q} placeholder="Search name, organization or email…" className="max-w-sm" />
+        <Select name="project" defaultValue={sp.project ?? ""} className="w-56"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
+        <Submit variant="secondary">Filter</Submit>
+      </form>
+      <div className={cn("grid gap-4", sp.contact && "xl:grid-cols-[1fr_480px]")}>
+        <Card>
+          {!rows.length ? <Empty icon={<Users size={22} />} title="No contacts">Contacts are added when an agent verifies a person, or when mail sync finds an existing relationship.</Empty> : (
+            <Table>
+              <thead><tr>{["Name", "Organization", "Email", "Projects", "Sent", "Verified"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {rows.map((c) => (
+                  <tr key={c.id} className={cn("hover:bg-panel-2/50", c.id === sp.contact && "bg-accent-soft")}>
+                    <td className={td}><Link href={`/contacts?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.project ? { project: sp.project } : {}), contact: c.id })}`} className="font-medium hover:text-accent">{c.full_name}</Link><div className="text-[11px] text-muted">{c.role ?? ""}</div></td>
+                    <td className={`${td} text-xs`}>{c.organization ?? "—"}</td>
+                    <td className={`${td} text-xs`}>{c.emails?.[0] ?? "—"}{c.suppressed && <Badge tone="err" className="ml-1">do not contact</Badge>}</td>
+                    <td className={`${td} text-xs text-muted`}>{(c.projects ?? []).join(", ") || "—"}</td>
+                    <td className={`${td} tabular-nums`}>{c.sent_count}</td>
+                    <td className={`${td} text-xs text-muted`}>{ago(c.last_verified_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+        {sp.contact && <ContactDetail ws={s.workspaceId} id={sp.contact} others={rows.filter((r) => r.id !== sp.contact).map((r) => ({ id: r.id, name: `${r.full_name}${r.organization ? ` (${r.organization})` : ""}` }))} />}
+      </div>
+    </>
+  );
+}
+
+async function ContactDetail({ ws, id, others }: { ws: string; id: string; others: { id: string; name: string }[] }) {
+  const sql = core.db();
+  const [c] = await sql`select c.*, o.name as organization from contacts c left join organizations o on o.id = c.organization_id where c.id = ${id} and c.workspace_id = ${ws}`;
+  if (!c) return <Card><Empty title="Contact not found" /></Card>;
+  const [emails, links, sent, claims, suppressions] = await Promise.all([
+    sql`select * from contact_email_addresses where contact_id = ${id} order by verified desc`,
+    sql`select pc.*, p.title from project_contacts pc join projects p on p.id = pc.project_id where pc.contact_id = ${id}`,
+    sql`select s.*, p.title from sent_messages s left join projects p on p.id = s.project_id where s.contact_id = ${id} order by sent_at desc`,
+    sql`select * from research_claims where contact_id = ${id} order by retrieved_at desc limit 30`,
+    sql`select s.* from contact_suppressions s join contact_email_addresses a on a.email_normalized = s.email_normalized where a.contact_id = ${id} and s.workspace_id = ${ws}`,
+  ]);
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader title={c.full_name} sub={[c.role, c.department, c.organization].filter(Boolean).join(" · ")} />
+        <div className="space-y-3 p-4 text-xs">
+          {c.profile_url && <a href={c.profile_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent">{c.profile_url}<ExternalLink size={10} /></a>}
+          {c.research_interests?.length > 0 && <p className="text-muted">Interests: {c.research_interests.join(", ")}</p>}
+          {c.aliases?.length > 0 && <p className="text-muted">Also known as: {c.aliases.join(", ")}</p>}
+          <div className="space-y-2">
+            {emails.map((e) => (
+              <div key={e.id} className="rounded-md border border-line p-2">
+                <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{e.email}</span><Badge tone={e.verified ? "ok" : "warn"}>{e.verified ? "verified" : "unverified"}</Badge>{suppressions.some((x) => x.email_normalized === e.email_normalized) && <Badge tone="err">do not contact</Badge>}</div>
+                {e.source_url && <a href={e.source_url} target="_blank" rel="noreferrer" className="mt-0.5 block truncate text-muted hover:text-accent">source: {e.source_url}</a>}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {!e.verified && (
+                    <ActionForm action={markEmailVerifiedAction} hidden={{ email: e.email }} className="flex gap-1">
+                      <Input name="sourceUrl" placeholder="Source URL where you confirmed it" className="w-56" />
+                      <Submit variant="secondary">Mark verified</Submit>
+                    </ActionForm>
+                  )}
+                  {!suppressions.some((x) => x.email_normalized === e.email_normalized) && (
+                    <ActionForm action={suppressContactAction} hidden={{ email: e.email }} confirm={`Never contact ${e.email} again from any project?`}>
+                      <Submit variant="ghost">Do not contact</Submit>
+                    </ActionForm>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Card>
+      {links.map((l) => (
+        <Card key={l.project_id} className="p-4 text-xs">
+          <div className="mb-2 flex items-center gap-2"><Link href={`/projects/${l.project_id}?tab=contacts`} className="text-[13px] font-medium hover:text-accent">{l.title}</Link><Badge tone={statusTone(l.status)}>{label(l.status)}</Badge>{l.relevance_score !== null && <span className="text-muted">relevance {l.relevance_score}</span>}</div>
+          {l.alignment && <p className="mb-2 text-muted">{l.alignment}</p>}
+          <ActionForm action={updateContactNoteAction} hidden={{ projectId: l.project_id, contactId: id }} className="space-y-1.5">
+            <Input name="nextAction" defaultValue={l.next_action ?? ""} placeholder="Next action" />
+            <Input name="notes" defaultValue={l.notes ?? ""} placeholder="Notes" />
+            <Submit variant="secondary">Save</Submit>
+          </ActionForm>
+        </Card>
+      ))}
+      <Card>
+        <CardHeader title="Outreach history" sub="Across all projects and historical mail" />
+        <ul className="divide-y divide-line text-xs">
+          {sent.map((m) => <li key={m.id} className="px-4 py-2">{dateTime(m.sent_at)} · {m.subject} <span className="text-muted">· {m.source === "historical" ? "found in mailbox history" : m.title ?? "Atlas"}</span></li>)}
+          {!sent.length && <li className="px-4 py-2 text-muted">No emails sent to this contact.</li>}
+        </ul>
+      </Card>
+      {claims.length > 0 && (
+        <Card>
+          <CardHeader title="Research claims" />
+          <ul className="space-y-2 p-4 text-xs">{claims.map((x) => <li key={x.id}><Badge tone={statusTone(x.verification_status)}>{label(x.verification_status)}</Badge> {x.claim} <a href={x.source_url} target="_blank" rel="noreferrer" className="text-muted hover:text-accent">[source]</a></li>)}</ul>
+        </Card>
+      )}
+      {others.length > 0 && (
+        <Card className="p-4">
+          <div className="mb-2 text-[13px] font-semibold">Merge a duplicate into this contact</div>
+          <ActionForm action={mergeContactsAction} hidden={{ into: id }} confirm="Merge the selected contact into this one? Its emails, projects and history move here." className="flex gap-2">
+            <Select name="from" className="flex-1">{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>
+            <Submit variant="secondary">Merge</Submit>
+          </ActionForm>
+        </Card>
+      )}
+    </div>
+  );
+}

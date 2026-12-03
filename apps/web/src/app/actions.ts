@@ -1,0 +1,385 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import * as core from "@atlas/core";
+import { db } from "@atlas/core";
+import { requireSession, SESSION_COOKIE } from "@/lib/session";
+
+export type ActionState = { ok?: string; error?: string; at?: number } | null;
+const done = (ok: string): ActionState => ({ ok, at: Date.now() });
+const fail = (e: unknown): ActionState => ({ error: e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : (e as Error).message, at: Date.now() });
+const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+
+async function guarded(fn: (ctx: core.SessionContext) => Promise<ActionState | void>, paths: string[] = ["/"]): Promise<ActionState> {
+  const ctx = await requireSession();
+  try {
+    const r = await fn(ctx);
+    paths.forEach((p) => revalidatePath(p, "layout"));
+    return r ?? done("Saved");
+  } catch (e) {
+    if ((e as { digest?: string })?.digest?.startsWith("NEXT_REDIRECT")) throw e;
+    return fail(e);
+  }
+}
+
+// ───────────── auth ─────────────
+async function setCookie(token: string) {
+  (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: core.SESSION_TTL_DAYS * 86400 });
+}
+
+export async function setupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const email = z.string().email().parse(s(fd, "email"));
+    if (s(fd, "password") !== s(fd, "confirm")) throw new Error("Passwords do not match.");
+    await core.createOwner(db(), { email, password: s(fd, "password"), name: s(fd, "name") || undefined, workspaceName: s(fd, "workspace") || undefined });
+    const token = await core.login(db(), email, s(fd, "password"));
+    await setCookie(token!);
+  } catch (e) {
+    return fail(e);
+  }
+  redirect("/onboarding");
+}
+
+const attempts = new Map<string, { n: number; at: number }>();
+export async function loginAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const email = s(fd, "email").toLowerCase();
+  const a = attempts.get(email) ?? { n: 0, at: Date.now() };
+  if (Date.now() - a.at > 15 * 60_000) Object.assign(a, { n: 0, at: Date.now() });
+  if (a.n >= 8) return { error: "Too many attempts. Try again in 15 minutes." };
+  const token = await core.login(db(), email, s(fd, "password"));
+  if (!token) {
+    attempts.set(email, { n: a.n + 1, at: a.at });
+    return { error: "Incorrect email or password." };
+  }
+  attempts.delete(email);
+  await setCookie(token);
+  redirect("/");
+}
+
+export async function logoutAction() {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (t) await core.logout(db(), t);
+  jar.delete(SESSION_COOKIE);
+  redirect("/login");
+}
+
+// ───────────── projects ─────────────
+export async function createProjectAction(input: core.ProjectInput & { start?: boolean }): Promise<{ id?: string; error?: string }> {
+  const ctx = await requireSession();
+  try {
+    const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, input);
+    if (input.start) await core.startProject(db(), ctx.workspaceId, id);
+    revalidatePath("/", "layout");
+    return { id };
+  } catch (e) {
+    return { error: fail(e)!.error };
+  }
+}
+
+export async function updateProjectAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "projectId");
+    const json = JSON.parse(s(fd, "patch") || "{}");
+    await core.updateProject(db(), ctx.workspaceId, id, json);
+    await core.emitEvent(db(), { workspaceId: ctx.workspaceId, projectId: id, type: "project.updated", message: "Project settings updated" });
+    return done("Settings saved");
+  });
+}
+
+export async function savePromptAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const v = await core.savePromptVersion(db(), ctx.workspaceId, s(fd, "projectId"), String(fd.get("content") ?? ""), s(fd, "note") || undefined);
+    return done(`Saved as version ${v}`);
+  });
+}
+
+export async function savePromptTemplateAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await db()`insert into prompt_templates (workspace_id, name, content) values (${ctx.workspaceId}, ${s(fd, "name") || "Untitled template"}, ${String(fd.get("content") ?? "")})`;
+    return done("Saved as reusable template");
+  });
+}
+
+export async function runControlAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "projectId");
+    const op = s(fd, "op");
+    if (op === "start") await core.startProject(db(), ctx.workspaceId, id);
+    else if (op === "pause") await core.pauseProject(db(), ctx.workspaceId, id);
+    else if (op === "cancel") await core.cancelRun(db(), ctx.workspaceId, id);
+    else if (op === "archive") { await core.pauseProject(db(), ctx.workspaceId, id).catch(() => {}); await db()`update projects set status = 'archived' where id = ${id} and workspace_id = ${ctx.workspaceId}`; }
+    else if (op === "unarchive") await db()`update projects set status = 'paused' where id = ${id} and workspace_id = ${ctx.workspaceId} and status = 'archived'`;
+    else throw new Error("Unknown operation");
+    return done(op === "start" ? "Agent started — the worker will pick it up" : `Project ${op}d`);
+  });
+}
+
+export async function deleteProjectAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const ctx = await requireSession();
+  const id = s(fd, "projectId");
+  if (s(fd, "confirm") !== "DELETE") return { error: 'Type DELETE to confirm.' };
+  await db()`delete from projects where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+  await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "project.deleted", entity: "project", entityId: id });
+  revalidatePath("/", "layout");
+  redirect("/projects");
+}
+
+export async function setProjectDocumentsAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const docs = JSON.parse(s(fd, "docs") || "[]");
+    await core.setProjectDocuments(db(), ctx.workspaceId, s(fd, "projectId"), docs);
+    return done("Project files updated");
+  });
+}
+
+// ───────────── chat ─────────────
+export async function sendChatAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const projectId = s(fd, "projectId");
+    const content = s(fd, "content");
+    const kind = s(fd, "kind") === "temporary_instruction" ? "temporary_instruction" : "chat";
+    if (!content) throw new Error("Message is empty");
+    await core.getProject(db(), ctx.workspaceId, projectId);
+    const [m] = await db()`insert into agent_messages (workspace_id, project_id, role, kind, content) values (${ctx.workspaceId}, ${projectId}, 'user', ${kind}, ${content}) returning id`;
+    if (kind === "chat") await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId, type: "agent.chat", payload: { messageId: m.id }, priority: 5 });
+    return done(kind === "chat" ? "Sent — the agent will reply when the worker picks it up" : "Instruction added for the current run");
+  });
+}
+
+export async function resolveChangeRequestAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const [m] = await db()`select * from agent_messages where id = ${s(fd, "messageId")} and workspace_id = ${ctx.workspaceId} and kind = 'permanent_change_request'`;
+    if (!m) throw new Error("Not found");
+    if (s(fd, "decision") === "confirm") {
+      const cur = await core.getCurrentPrompt(db(), m.project_id);
+      await core.savePromptVersion(db(), ctx.workspaceId, m.project_id, `${cur.content}\n\n## Update (confirmed ${new Date().toISOString().slice(0, 10)})\n${m.content}`, "Confirmed change from agent chat");
+      await db()`update agent_messages set status = 'confirmed' where id = ${m.id}`;
+      return done("Master prompt updated with a new version");
+    }
+    await db()`update agent_messages set status = 'declined' where id = ${m.id}`;
+    return done("Change declined");
+  });
+}
+
+// ───────────── drafts & outreach ─────────────
+export async function approveDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.approveDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), Number(s(fd, "version")));
+    return done("Approved");
+  });
+}
+export async function rejectDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.rejectDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "reason"));
+    return done("Rejected");
+  });
+}
+export async function editDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
+    const subject = s(fd, "subject");
+    const body = String(fd.get("body") ?? "").trim();
+    const problems = await core.verifyAttachments(db(), d.attachments);
+    const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
+    const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
+    const validation = core.validateDraftContent({
+      to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
+      requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
+      targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
+      duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
+    });
+    const v = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
+    return done(`Saved version ${v}${validation.passed ? "" : " — validation issues need attention"}`);
+  });
+}
+export async function regenerateDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
+    await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: s(fd, "instructions") }, priority: 5 });
+    return done("Regeneration queued");
+  });
+}
+export async function sendDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    if (s(fd, "confirm") !== "yes") throw new Error("Confirm that you want to send this email.");
+    await core.requestSend(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "accountId"));
+    return done("Queued for sending — the worker sends it and records the provider message ID");
+  });
+}
+export async function saveProviderDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const r = await core.requestProviderDraft(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "accountId"));
+    return done(r ? "Queued: saving to your mailbox drafts" : "This version was already saved to that mailbox");
+  });
+}
+export async function createReplyDraftAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const threadId = s(fd, "threadId");
+    const projectId = s(fd, "projectId");
+    const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
+    if (!last) throw new Error("No inbound message to reply to");
+    if (!projectId) throw new Error("Assign this conversation to a project first");
+    const body = String(fd.get("body") ?? "").trim();
+    const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
+    const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply" });
+    const [c] = await db()`select contact_id from contact_email_addresses where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(last.from_email)}`;
+    await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId });
+    return done("Reply saved to the approval queue");
+  });
+}
+
+// ───────────── contacts & inbox ─────────────
+export async function suppressContactAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.suppressEmail(db(), ctx.workspaceId, s(fd, "email"), s(fd, "reason") || "Marked do-not-contact by user");
+    return done("Marked as do not contact");
+  });
+}
+export async function markEmailVerifiedAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const r = await db()`update contact_email_addresses set verified = true, source_url = coalesce(nullif(${s(fd, "sourceUrl")}, ''), source_url)
+      where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(s(fd, "email"))} returning contact_id`;
+    if (!r.length) throw new Error("Address not found");
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "contact.email_manually_verified", entity: "contact", entityId: r[0].contact_id });
+    return done("Email marked as verified by you");
+  });
+}
+export async function mergeContactsAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.mergeContacts(db(), ctx.workspaceId, s(fd, "into"), s(fd, "from"));
+    return done("Contacts merged");
+  });
+}
+export async function updateContactNoteAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, updated_at = now()
+      from projects p where p.id = pc.project_id and p.workspace_id = ${ctx.workspaceId} and pc.project_id = ${s(fd, "projectId")} and pc.contact_id = ${s(fd, "contactId")}`;
+    return done("Saved");
+  });
+}
+export async function assignThreadAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.assignThread(db(), ctx.workspaceId, s(fd, "threadId"), fd.getAll("projectIds").map(String).filter(Boolean));
+    return done("Conversation assigned");
+  });
+}
+export async function markThreadReadAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await db()`update email_messages set is_unread = false where thread_id = ${s(fd, "threadId")} and workspace_id = ${ctx.workspaceId}`;
+    return done("Marked read");
+  });
+}
+
+// ───────────── files & profile ─────────────
+export async function documentAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "documentId");
+    const op = s(fd, "op");
+    const [d] = await db()`select id from documents where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    if (!d) throw new Error("Not found");
+    if (op === "default_resume" || op === "default_cv") {
+      const col = op === "default_resume" ? "is_default_resume" : "is_default_cv";
+      await db().begin(async (tx) => {
+        await tx`update documents set ${tx(col)} = false where workspace_id = ${ctx.workspaceId}`;
+        await tx`update documents set ${tx(col)} = true where id = ${id}`;
+      });
+      return done("Default updated");
+    }
+    if (op === "meta") {
+      await db()`update documents set title = ${s(fd, "title")}, category = ${s(fd, "category") || "other"}, tags = ${s(fd, "tags").split(",").map((t) => t.trim()).filter(Boolean)}, updated_at = now() where id = ${id}`;
+      return done("Saved");
+    }
+    if (op === "delete") {
+      const [used] = await db()`select count(*)::int as n from draft_attachments a join document_versions v on v.id = a.document_version_id where v.document_id = ${id}`;
+      if (used.n) throw new Error("This file is attached to drafts or sent messages and is kept for the record. Remove it from projects instead.");
+      const versions = await db()`select storage_key from document_versions where document_id = ${id}`;
+      await db()`delete from documents where id = ${id}`;
+      for (const v of versions) await core.storage().remove(v.storage_key);
+      return done("Deleted");
+    }
+    if (op === "import_profile") {
+      const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
+      if (!x?.text) throw new Error("No extracted text available for this file.");
+      const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
+      return done(`${n} facts extracted — review them in your profile before they are used`);
+    }
+    throw new Error("Unknown operation");
+  });
+}
+
+export async function updateProfileAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.updateProfile(db(), ctx.workspaceId, { full_name: s(fd, "full_name"), headline: s(fd, "headline"), signature: String(fd.get("signature") ?? "").trim(), writing_preferences: s(fd, "writing_preferences") });
+    return done("Profile saved");
+  });
+}
+export async function factAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const op = s(fd, "op");
+    const id = s(fd, "factId");
+    if (op === "add") await core.addFact(db(), ctx.workspaceId, { section: s(fd, "section") as core.ProfileSection, label: s(fd, "label"), value: s(fd, "value"), is_private: fd.get("is_private") === "on" });
+    else if (op === "confirm") await db()`update profile_facts set status = 'confirmed' where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "confirm_all") await db()`update profile_facts set status = 'confirmed' where workspace_id = ${ctx.workspaceId} and status = 'pending_review'`;
+    else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "toggle_private") await db()`update profile_facts set is_private = not is_private where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "edit") await db()`update profile_facts set label = ${s(fd, "label")}, value = ${String(fd.get("value") ?? "").trim()} where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    return done("Saved");
+  });
+}
+
+// ───────────── integrations & settings ─────────────
+export async function openAIKeyAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    if (s(fd, "op") === "remove") { await core.removeAIConnection(db(), ctx.workspaceId, "openai_api"); return done("OpenAI API disconnected"); }
+    const r = await core.saveOpenAIKey(db(), ctx.workspaceId, s(fd, "apiKey"));
+    if (!r.ok) throw new Error(r.detail);
+    return done(r.detail);
+  });
+}
+export async function checkCodexAction() {
+  return guarded(async (ctx) => {
+    await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "provider.check", priority: 1 });
+    return done("Check queued — the worker verifies Codex on its machine");
+  });
+}
+export async function emailAccountAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "accountId");
+    const op = s(fd, "op");
+    if (op === "test") { const r = await core.testEmailAccount(db(), ctx.workspaceId, id); if (!r.ok) throw new Error(r.error); return done(`Verified: ${r.email}`); }
+    if (op === "disconnect") { await core.disconnectEmailAccount(db(), ctx.workspaceId, id); return done("Disconnected and token revoked"); }
+    if (op === "sync") { await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "mail.sync", payload: { accountId: id }, priority: 5 }); return done("Sync queued"); }
+    if (op === "simulated") { await core.connectSimulatedAccount(db(), ctx.workspaceId); return done("Simulated mailbox connected (test data only)"); }
+    throw new Error("Unknown operation");
+  });
+}
+export async function workspaceSettingsAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const settings = {
+      daily_budget_usd: Number(s(fd, "daily_budget_usd")) || 0,
+      monthly_budget_usd: Number(s(fd, "monthly_budget_usd")) || 0,
+      retention_days: Number(s(fd, "retention_days")) || 0,
+    };
+    await db()`update workspaces set name = ${s(fd, "name") || "My workspace"}, settings = settings || ${db().json(settings)} where id = ${ctx.workspaceId}`;
+    return done("Settings saved");
+  });
+}
+export async function markNotificationsReadAction() {
+  return guarded(async (ctx) => {
+    await db()`update notifications set read_at = now() where workspace_id = ${ctx.workspaceId} and read_at is null`;
+    return done("All caught up");
+  });
+}
+export async function pauseAllAction() {
+  return guarded(async (ctx) => {
+    const ps = await db()`select id from projects where workspace_id = ${ctx.workspaceId} and status = 'active'`;
+    for (const p of ps) await core.pauseProject(db(), ctx.workspaceId, p.id, "Paused by “Pause all”");
+    await db()`update outbox_jobs set status = 'cancelled', last_error = 'Cancelled by Pause all' where workspace_id = ${ctx.workspaceId} and status = 'pending' and action = 'send'`;
+    await db()`update email_drafts d set status = 'approved' where workspace_id = ${ctx.workspaceId} and status = 'queued' and not exists (select 1 from outbox_jobs o where o.draft_id = d.id and o.status in ('pending','in_progress','uncertain'))`;
+    return done(`Paused ${ps.length} project(s) and cancelled pending sends`);
+  });
+}

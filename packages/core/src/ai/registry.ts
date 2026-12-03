@@ -1,0 +1,65 @@
+import type { Db } from "../db/client";
+import { config } from "../config";
+import { decrypt, encrypt, redact } from "../security/crypto";
+import { emitEvent } from "../domain/events";
+import { CodexLocalProvider } from "./codex";
+import { OpenAIResponsesProvider } from "./openai";
+import { SimulatedProvider } from "./simulated";
+import type { AIProvider, ProviderId } from "./types";
+
+const g = globalThis as unknown as { __atlasSimProvider?: SimulatedProvider; __atlasProviderOverride?: AIProvider };
+export function simulatedProvider() {
+  return (g.__atlasSimProvider ??= new SimulatedProvider());
+}
+/** Tests can inject a provider. */
+export function overrideProvider(p: AIProvider | undefined) {
+  g.__atlasProviderOverride = p;
+}
+
+export const PROVIDER_LABEL: Record<ProviderId, string> = {
+  codex_local: "Codex (local worker, your ChatGPT/Codex login)",
+  openai_api: "OpenAI API (paid, per-token)",
+  simulated: "Simulated (tests only)",
+};
+
+export async function listAIConnections(sql: Db, workspaceId: string) {
+  return sql<{ provider: ProviderId; status: string; last_verified_at: Date | null; last_error: string | null; config: Record<string, unknown>; has_secret: boolean }[]>`
+    select provider, status, last_verified_at, last_error, config, encrypted_secret is not null as has_secret
+    from ai_connections where workspace_id = ${workspaceId}`;
+}
+
+export async function saveOpenAIKey(sql: Db, workspaceId: string, apiKey: string) {
+  if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(apiKey.trim())) throw new Error("That does not look like an OpenAI API key.");
+  const check = await new OpenAIResponsesProvider(apiKey.trim()).validateConnection();
+  await sql`insert into ai_connections (workspace_id, provider, encrypted_secret, status, last_verified_at, last_error, config)
+    values (${workspaceId}, 'openai_api', ${encrypt(apiKey.trim())}, ${check.ok ? "connected" : "error"}, ${check.ok ? new Date() : null},
+      ${check.ok ? null : redact(check.detail)}, ${sql.json({ models: check.models ?? [] })})
+    on conflict (workspace_id, provider) do update set encrypted_secret = excluded.encrypted_secret, status = excluded.status,
+      last_verified_at = excluded.last_verified_at, last_error = excluded.last_error, config = excluded.config`;
+  await emitEvent(sql, { workspaceId, type: check.ok ? "integration.connected" : "integration.error", severity: check.ok ? "info" : "error", message: check.ok ? "OpenAI API key verified" : `OpenAI API key check failed: ${check.detail}` });
+  return check;
+}
+
+export async function removeAIConnection(sql: Db, workspaceId: string, provider: ProviderId) {
+  await sql`delete from ai_connections where workspace_id = ${workspaceId} and provider = ${provider}`;
+}
+
+/** Record the result of a real Codex check performed by the worker on the user's machine. */
+export async function recordCodexStatus(sql: Db, workspaceId: string, ok: boolean, detail: string, meta: Record<string, unknown>) {
+  await sql`insert into ai_connections (workspace_id, provider, status, last_verified_at, last_error, config)
+    values (${workspaceId}, 'codex_local', ${ok ? "connected" : "error"}, ${ok ? new Date() : null}, ${ok ? null : detail}, ${sql.json(meta as never)})
+    on conflict (workspace_id, provider) do update set status = excluded.status, last_verified_at = coalesce(excluded.last_verified_at, ai_connections.last_verified_at),
+      last_error = excluded.last_error, config = excluded.config`;
+}
+
+export async function getProvider(sql: Db, workspaceId: string, id: ProviderId): Promise<AIProvider> {
+  if (g.__atlasProviderOverride) return g.__atlasProviderOverride;
+  if (id === "simulated") {
+    if (!config.simulatedProviders) throw new Error("Simulated provider is disabled (set ATLAS_ENABLE_SIMULATED_PROVIDERS=1 for tests/demos).");
+    return simulatedProvider();
+  }
+  if (id === "codex_local") return new CodexLocalProvider();
+  const [c] = await sql`select encrypted_secret from ai_connections where workspace_id = ${workspaceId} and provider = 'openai_api'`;
+  if (!c?.encrypted_secret) throw new Error("OpenAI API is not connected. Add an API key in Integrations.");
+  return new OpenAIResponsesProvider(decrypt(c.encrypted_secret));
+}

@@ -1,0 +1,144 @@
+import type { Db, Sql } from "../db/client";
+import { emitEvent } from "./events";
+import { normalizeEmail, normalizeName, normalizeOrg } from "./normalize";
+
+export async function upsertOrganization(sql: Db, workspaceId: string, name: string, website?: string | null) {
+  const n = normalizeOrg(name);
+  const [o] = await sql`insert into organizations (workspace_id, name, normalized_name, website)
+    values (${workspaceId}, ${name}, ${n}, ${website ?? null})
+    on conflict (workspace_id, normalized_name) do update set website = coalesce(organizations.website, excluded.website)
+    returning id`;
+  return o.id as string;
+}
+
+export interface ContactInput {
+  fullName: string;
+  email?: string | null;
+  emailSourceUrl?: string | null;
+  emailVerified?: boolean;
+  organization?: string | null;
+  department?: string | null;
+  role?: string | null;
+  profileUrl?: string | null;
+  website?: string | null;
+  researchInterests?: string[];
+}
+
+/**
+ * Find-or-create a global contact identity. Identity resolution order:
+ * 1. any known email address (incl. aliases) → existing contact
+ * 2. same normalized name at the same organization → existing contact
+ * Otherwise a new contact is created. Never creates a second identity for a known address.
+ */
+export async function upsertContact(sql: Db, workspaceId: string, c: ContactInput) {
+  const orgId = c.organization ? await upsertOrganization(sql, workspaceId, c.organization) : null;
+  const nn = normalizeName(c.fullName);
+  let contactId: string | null = null;
+  let existed = false;
+  if (c.email) {
+    const [e] = await sql`select coalesce(k.merged_into, k.id) as id from contact_email_addresses a join contacts k on k.id = a.contact_id
+      where a.workspace_id = ${workspaceId} and a.email_normalized = ${normalizeEmail(c.email)}`;
+    if (e) { contactId = e.id; existed = true; }
+  }
+  if (!contactId && orgId) {
+    // Same name at the same organization is treated as the same person only when it doesn't conflict with a
+    // different known address (two people can share a name; one person rarely has two unrelated addresses).
+    const [m] = await sql`select id from contacts k where workspace_id = ${workspaceId} and normalized_name = ${nn}
+      and organization_id = ${orgId} and merged_into is null
+      and (${!c.email} or not exists (select 1 from contact_email_addresses a where a.contact_id = k.id))
+      limit 1`;
+    if (m) { contactId = m.id; existed = true; }
+  }
+  if (contactId) {
+    await sql`update contacts set
+      department = coalesce(department, ${c.department ?? null}), role = coalesce(role, ${c.role ?? null}),
+      profile_url = coalesce(profile_url, ${c.profileUrl ?? null}), website = coalesce(website, ${c.website ?? null}),
+      organization_id = coalesce(organization_id, ${orgId}),
+      research_interests = (select array(select distinct unnest(research_interests || ${c.researchInterests ?? []}::text[]))),
+      last_verified_at = case when ${!!c.emailVerified} then now() else last_verified_at end, updated_at = now()
+      where id = ${contactId}`;
+  } else {
+    const [k] = await sql`insert into contacts (workspace_id, full_name, normalized_name, organization_id, department, role, profile_url, website, research_interests, last_verified_at)
+      values (${workspaceId}, ${c.fullName}, ${nn}, ${orgId}, ${c.department ?? null}, ${c.role ?? null}, ${c.profileUrl ?? null},
+        ${c.website ?? null}, ${c.researchInterests ?? []}, ${c.emailVerified ? new Date() : null}) returning id`;
+    contactId = k.id;
+  }
+  if (c.email) {
+    await sql`insert into contact_email_addresses (workspace_id, contact_id, email, email_normalized, source_url, verified)
+      values (${workspaceId}, ${contactId}, ${c.email.trim()}, ${normalizeEmail(c.email)}, ${c.emailSourceUrl ?? null}, ${!!c.emailVerified})
+      on conflict (workspace_id, email_normalized) do update set
+        verified = contact_email_addresses.verified or excluded.verified,
+        source_url = coalesce(contact_email_addresses.source_url, excluded.source_url)`;
+  }
+  return { contactId: contactId!, existed, organizationId: orgId };
+}
+
+export async function linkProjectContact(sql: Db, projectId: string, contactId: string, f: { status?: string; relevance?: number | null; alignment?: string | null; eligibility?: string | null; remote?: string | null; opportunityType?: "confirmed" | "speculative" | null; nextAction?: string | null }) {
+  await sql`insert into project_contacts (project_id, contact_id, status, relevance_score, alignment, eligibility, remote_availability, opportunity_type, next_action)
+    values (${projectId}, ${contactId}, ${f.status ?? "discovered"}, ${f.relevance ?? null}, ${f.alignment ?? null}, ${f.eligibility ?? null},
+      ${f.remote ?? null}, ${f.opportunityType ?? null}, ${f.nextAction ?? null})
+    on conflict (project_id, contact_id) do update set
+      status = case when project_contacts.status in ('discovered') then excluded.status else project_contacts.status end,
+      relevance_score = coalesce(excluded.relevance_score, project_contacts.relevance_score),
+      alignment = coalesce(excluded.alignment, project_contacts.alignment),
+      eligibility = coalesce(excluded.eligibility, project_contacts.eligibility),
+      remote_availability = coalesce(excluded.remote_availability, project_contacts.remote_availability),
+      opportunity_type = coalesce(excluded.opportunity_type, project_contacts.opportunity_type),
+      next_action = coalesce(excluded.next_action, project_contacts.next_action), updated_at = now()`;
+}
+
+export async function setProjectContactStatus(sql: Db, projectId: string, contactId: string, status: string, nextAction?: string | null) {
+  await sql`update project_contacts set status = ${status}, next_action = coalesce(${nextAction ?? null}, next_action), updated_at = now()
+    where project_id = ${projectId} and contact_id = ${contactId}`;
+}
+
+export async function suppressEmail(sql: Db, workspaceId: string, email: string, reason: string) {
+  await sql`insert into contact_suppressions (workspace_id, email_normalized, reason) values (${workspaceId}, ${normalizeEmail(email)}, ${reason})
+    on conflict (workspace_id, email_normalized) do update set reason = excluded.reason`;
+  // Cancel pending follow-ups and pending drafts to this address.
+  await sql`update follow_up_tasks f set status = 'cancelled', cancel_reason = 'suppressed'
+    from contact_email_addresses a where a.contact_id = f.contact_id and a.email_normalized = ${normalizeEmail(email)}
+    and f.workspace_id = ${workspaceId} and f.status = 'pending'`;
+  await sql`update email_drafts set status = 'rejected', rejection_reason = 'Recipient suppressed', updated_at = now()
+    where workspace_id = ${workspaceId} and recipient_email_normalized = ${normalizeEmail(email)} and status in ('pending_approval','approved')`;
+  await emitEvent(sql, { workspaceId, type: "contact.suppressed", message: `Marked ${email} as do-not-contact`, metadata: { reason } });
+}
+
+/** Merge `fromId` into `intoId`: moves emails, project links and history; keeps an alias. */
+export async function mergeContacts(sql: Sql, workspaceId: string, intoId: string, fromId: string) {
+  if (intoId === fromId) throw new Error("Cannot merge a contact into itself");
+  await sql.begin(async (tx) => {
+    const [a] = await tx`select * from contacts where id = ${intoId} and workspace_id = ${workspaceId} for update`;
+    const [b] = await tx`select * from contacts where id = ${fromId} and workspace_id = ${workspaceId} for update`;
+    if (!a || !b) throw new Error("Contact not found");
+    await tx`update contact_email_addresses set contact_id = ${intoId} where contact_id = ${fromId}`;
+    await tx`insert into project_contacts (project_id, contact_id, status, relevance_score, alignment, notes)
+      select project_id, ${intoId}, status, relevance_score, alignment, notes from project_contacts where contact_id = ${fromId}
+      on conflict (project_id, contact_id) do nothing`;
+    await tx`delete from project_contacts where contact_id = ${fromId}`;
+    for (const t of ["research_items", "research_claims", "email_drafts", "sent_messages", "follow_up_tasks"]) {
+      await tx`update ${tx(t)} set contact_id = ${intoId} where contact_id = ${fromId}`;
+    }
+    await tx`update contacts set aliases = (select array(select distinct unnest(aliases || ${[b.full_name, ...b.aliases]}::text[]))), updated_at = now() where id = ${intoId}`;
+    await tx`update contacts set merged_into = ${intoId}, updated_at = now() where id = ${fromId}`;
+    await emitEvent(tx, { workspaceId, type: "contact.merged", message: `Merged ${b.full_name} into ${a.full_name}` });
+  });
+}
+
+export async function listContacts(sql: Db, workspaceId: string, opts: { projectId?: string; q?: string } = {}) {
+  return sql`
+    select c.id, c.full_name, c.department, c.role, c.profile_url, c.research_interests, c.last_verified_at, c.created_at,
+      o.name as organization,
+      (select array_agg(a.email order by a.verified desc) from contact_email_addresses a where a.contact_id = c.id) as emails,
+      (select bool_or(true) from contact_suppressions s join contact_email_addresses a on a.email_normalized = s.email_normalized
+         where a.contact_id = c.id and s.workspace_id = c.workspace_id) as suppressed,
+      (select count(*)::int from sent_messages s where s.contact_id = c.id) as sent_count,
+      (select array_agg(p.title) from project_contacts pc join projects p on p.id = pc.project_id where pc.contact_id = c.id) as projects
+      ${opts.projectId ? sql`, pc.status as project_status, pc.relevance_score, pc.alignment, pc.next_action` : sql``}
+    from contacts c
+    left join organizations o on o.id = c.organization_id
+    ${opts.projectId ? sql`join project_contacts pc on pc.contact_id = c.id and pc.project_id = ${opts.projectId}` : sql``}
+    where c.workspace_id = ${workspaceId} and c.merged_into is null
+      ${opts.q ? sql`and (c.full_name ilike ${"%" + opts.q + "%"} or o.name ilike ${"%" + opts.q + "%"} or exists (select 1 from contact_email_addresses a where a.contact_id = c.id and a.email ilike ${"%" + opts.q + "%"}))` : sql``}
+    order by c.created_at desc limit 500`;
+}

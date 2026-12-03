@@ -1,0 +1,84 @@
+import type { AIProvider, Capabilities, ExecuteRequest, ExecuteResult } from "./types";
+
+/**
+ * Deterministic provider for automated tests and offline demos. Output is obviously fictional
+ * (“Simulated University”, example.edu) and the provider is only available when
+ * ATLAS_ENABLE_SIMULATED_PROVIDERS=1. It is never used to present real research.
+ */
+const NAMES = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+
+export class SimulatedProvider implements AIProvider {
+  readonly id = "simulated" as const;
+  calls = 0;
+  failNext: null | "rate_limit" | "bad_output" = null;
+
+  getCapabilities(): Capabilities {
+    return { persistentSessions: true, resumeSessions: true, streamingEvents: true, structuredOutput: true, webSearch: false, interrupt: true, usageReporting: "none", costReporting: "none", subscriptionBased: false, unsupported: ["Produces fictional data for testing only"] };
+  }
+
+  async validateConnection() {
+    return { ok: true, detail: "Simulated provider (test data only)" };
+  }
+
+  async execute(req: ExecuteRequest): Promise<ExecuteResult> {
+    this.calls++;
+    const f = this.failNext;
+    this.failNext = null;
+    if (f === "rate_limit") {
+      const { AIProviderError } = await import("./types");
+      throw new AIProviderError("Simulated rate limit", "rate_limit", 60);
+    }
+    await req.onEvent?.({ type: "tool.web_search", message: "Simulated search (no network)" });
+    const session = req.sessionId ?? `sim-${Math.random().toString(36).slice(2, 10)}`;
+    let output: unknown;
+    if (req.schemaName === "research_candidates") {
+      const seen = Number(req.input.match(/ALREADY_SEEN_COUNT: (\d+)/)?.[1] ?? 0);
+      const max = Number(req.input.match(/MAX_CANDIDATES: (\d+)/)?.[1] ?? 2);
+      const total = 5;
+      const n = Math.max(0, Math.min(max, total - seen));
+      output = {
+        search_summary: `Simulated search returned ${n} candidates`,
+        exhausted: seen + n >= total,
+        candidates: Array.from({ length: n }, (_, i) => {
+          const k = seen + i + 1;
+          const nm = NAMES[(k - 1) % NAMES.length];
+          return {
+            full_name: `Simulated Researcher ${nm}`,
+            organization: "Simulated University",
+            department: "Department of Computer Science",
+            role: "Assistant Professor",
+            profile_url: `https://example.edu/people/researcher-${k}`,
+            email: `researcher${k}@example.edu`,
+            email_source_url: `https://example.edu/people/researcher-${k}`,
+            research_interests: ["optimization for deep learning", "distributed training"],
+            publications: [{ title: `Simulated Study ${k} of Adaptive Optimizers`, url: `https://example.edu/papers/${k}`, year: 2025, venue: "Simulated Conference", summary: "A fictional paper used for automated tests." }],
+            claims: [
+              { claim: `Simulated Researcher ${nm} is an Assistant Professor at Simulated University`, source_url: `https://example.edu/people/researcher-${k}`, source_title: "Faculty page", evidence: "Listed as Assistant Professor", confidence: 0.95 },
+              { claim: `Authored “Simulated Study ${k} of Adaptive Optimizers”`, source_url: `https://example.edu/papers/${k}`, source_title: "Paper", evidence: "Author list", confidence: 0.9 },
+            ],
+            relevance_score: 90 - k,
+            alignment_rationale: "Fictional alignment rationale for tests.",
+            eligibility_notes: "Lab page mentions undergraduate researchers (simulated).",
+            remote_notes: null,
+            opportunity_type: "speculative",
+          };
+        }),
+      };
+    } else if (req.schemaName === "personalized_email") {
+      const name = req.input.match(/RECIPIENT_NAME: (.+)/)?.[1] ?? "Professor";
+      const paper = req.input.match(/PAPER_TITLE: (.+)/)?.[1] ?? "your recent work";
+      const last = name.split(" ").pop();
+      output = {
+        subject: `Undergraduate research inquiry — ${paper}`.slice(0, 120),
+        body: `Dear Professor ${last},\n\nI am an undergraduate studying computer science and mathematics. I came across “${paper}” and was interested in how it approaches adaptive step sizes for large-scale training; the question of when those methods stay stable at scale is one I have been thinking about.\n\nIn a recent project I implemented and benchmarked several optimizers on small transformer models, which made me want to learn how these ideas are studied rigorously. I would be glad to help with implementations, experiments, benchmarking, or literature reviews.\n\nI understand you may not have openings, and if so I would still appreciate any advice on how an undergraduate could best contribute to this area. My résumé is attached.\n\nThank you for your time,`,
+        personalization_points: [`References ${paper}`],
+        profile_facts_used: ["Benchmarked optimizers on small transformer models (simulated)"],
+        rationale: "Simulated email for tests.",
+      };
+    } else {
+      output = { reply: "Simulated agent reply.", suggested_permanent_change: null };
+    }
+    if (f === "bad_output") output = { nonsense: true };
+    return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: 1, durationMs: 1 };
+  }
+}

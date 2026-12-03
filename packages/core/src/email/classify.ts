@@ -1,0 +1,51 @@
+/** Deterministic reply classification (rules first; the UI shows the source as "rules"). */
+
+export const CLASSIFICATIONS = [
+  "interested", "positive_response", "interview_invitation", "meeting_invitation", "request_for_resume", "request_for_information",
+  "referral", "application_instructions", "future_opportunity", "rejection", "no_positions", "delivery_failure",
+  "automatic_response", "unsubscribe", "unclassified",
+] as const;
+export type Classification = (typeof CLASSIFICATIONS)[number];
+
+export const CLASSIFICATION_LABEL: Record<Classification, string> = {
+  interested: "Interested", positive_response: "Positive response", interview_invitation: "Interview invitation",
+  meeting_invitation: "Meeting invitation", request_for_resume: "Requested résumé", request_for_information: "Requested information",
+  referral: "Referral", application_instructions: "Application instructions", future_opportunity: "Future opportunity",
+  rejection: "Rejection", no_positions: "No positions", delivery_failure: "Delivery failure", automatic_response: "Auto-reply",
+  unsubscribe: "Do not contact", unclassified: "Unclassified",
+};
+
+export const POSITIVE: Classification[] = ["interested", "positive_response", "interview_invitation", "meeting_invitation", "request_for_resume", "request_for_information", "referral", "application_instructions"];
+
+/** Remove quoted history so we classify only what the sender wrote. */
+export function stripQuoted(body: string) {
+  const lines = body.split(/\r?\n/);
+  const out: string[] = [];
+  for (const l of lines) {
+    if (/^On .{5,200}wrote:\s*$/i.test(l.trim()) || /^-{2,}\s*Original Message/i.test(l.trim()) || /^From: .+/i.test(l.trim())) break;
+    if (l.trim().startsWith(">")) continue;
+    out.push(l);
+  }
+  return out.join("\n");
+}
+
+export function classifyMessage(m: { from: string; subject: string; body: string }): Classification {
+  const from = m.from.toLowerCase();
+  const subject = m.subject.toLowerCase();
+  const body = stripQuoted(m.body).toLowerCase();
+  const all = `${subject}\n${body}`;
+  if (/mailer-daemon|postmaster/.test(from) || /undeliverable|delivery status notification|mail delivery (failed|subsystem)|returned mail|address not found/.test(subject)) return "delivery_failure";
+  if (/automatic reply|auto(matic)?[- ]?reply|out of (the )?office|on leave|away from (my )?email/.test(subject) || /^\s*i am (currently )?(out of the office|away)/.test(body)) return "automatic_response";
+  if (/\bunsubscribe\b|remove me from|do not (contact|email) me|stop (emailing|contacting)|please don'?t (contact|email)/.test(all)) return "unsubscribe";
+  if (/\binterview\b/.test(all) && !/no interview/.test(all)) return "interview_invitation";
+  if (/(schedule|set up|arrange|hop on|have) (a )?(quick )?(call|meeting|zoom|chat)|calendly\.com|when are you (free|available)|available (to|for) (meet|chat|a call)|let'?s (meet|chat|talk)/.test(all)) return "meeting_invitation";
+  if (/(send|share|attach|forward)( me)?( over)?( your)? .{0,20}(cv|resume|résumé|transcript)/.test(all)) return "request_for_resume";
+  if (/(apply|application)s? (through|via|at|on) |application portal|please (formally )?apply|submit an application/.test(all)) return "application_instructions";
+  if (/(reach out to|contact|cc'?ing|cc'd|connect you with|introduc(e|ing) you to).{0,60}(student|postdoc|colleague|phd|lab manager)/.test(all)) return "referral";
+  if (/(no|not have any|don'?t have any|do not have any) (open |available )?(positions|openings|spots|room|capacity)|lab is (currently )?full|not (currently )?(taking|accepting) (any )?(new )?(students|undergrad)/.test(all)) return "no_positions";
+  if (/unfortunately|regret to|i'?m afraid|not able to (take|offer)|unable to (take|offer)|cannot (take|offer)/.test(all)) return "rejection";
+  if (/(future|next (semester|term|year|summer)|check back|keep you in mind)/.test(all)) return "future_opportunity";
+  if (/(very )?interested|would (love|be happy|be glad) to|happy to (chat|talk|help)|glad to|sounds (great|good)|thanks for reaching out/.test(all)) return "positive_response";
+  if (/\?/.test(body) && /(could you|can you|would you|tell me more|what (are|is) your)/.test(body)) return "request_for_information";
+  return "unclassified";
+}

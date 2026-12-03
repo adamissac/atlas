@@ -1,0 +1,137 @@
+import { hostname } from "node:os";
+import {
+  claimJob, CodexLocalProvider, completeJob, config, createSql, deferJob, emitEvent, extendLease, failJob, handleJob, heartbeat,
+  applyRetention, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
+} from "@atlas/core";
+
+/**
+ * Atlas persistent worker. Runs on your Mac (local Codex) or on Railway (OpenAI API only).
+ * All state lives in Postgres: if this process dies, leases expire and another start resumes the work.
+ */
+loadEnv();
+const VERSION = "0.1.0";
+const LEASE_SECONDS = 120;
+const CONCURRENCY = Math.max(1, Number(process.env.ATLAS_WORKER_CONCURRENCY || 2));
+const MODE = process.env.ATLAS_WORKER_MODE || "local";
+const WORKER_ID = process.env.ATLAS_WORKER_ID || `${MODE}-${hostname()}`;
+const ALL_TYPES: JobType[] = ["project.step", "outbox.process", "mail.sync", "draft.regenerate", "followups.scan", "agent.chat", "provider.check"];
+
+const sql = createSql(config.databaseUrl, CONCURRENCY + 3);
+setDb(sql);
+let stopping = false;
+const active = new Map<string, AbortController>();
+let capabilities: Record<string, unknown> = {};
+
+function log(...a: unknown[]) {
+  console.log(new Date().toISOString(), ...a);
+}
+
+async function detectCapabilities() {
+  const codex = await new CodexLocalProvider().detect();
+  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, simulated: config.simulatedProviders };
+  const workspaces = await sql`select id from workspaces`;
+  for (const w of workspaces) {
+    await recordCodexStatus(sql, w.id, codex.installed && codex.loggedIn, codex.loggedIn ? `${codex.version} — ${codex.detail}` : codex.detail, { version: codex.version, authMode: codex.authMode, checkedBy: WORKER_ID });
+  }
+  log(`Codex: ${codex.installed ? codex.version : "not installed"}; ${codex.loggedIn ? `authenticated (${codex.authMode})` : "not authenticated — run `codex login`"}`);
+}
+
+async function beat() {
+  await heartbeat(sql, { workerId: WORKER_ID, hostname: hostname(), mode: MODE, version: VERSION, capabilities, activeJobs: active.size }).catch((e) => log("heartbeat failed", e.message));
+}
+
+async function runJob(job: Job) {
+  const ac = new AbortController();
+  active.set(job.id, ac);
+  const leaseTimer = setInterval(() => {
+    extendLease(sql, job.id, WORKER_ID, LEASE_SECONDS).then((ok) => { if (!ok) ac.abort(); }).catch(() => {});
+  }, (LEASE_SECONDS / 3) * 1000);
+  const started = Date.now();
+  try {
+    await handleJob(sql, job, {
+      shouldAbort: async () => {
+        if (ac.signal.aborted || stopping) return true;
+        if (job.type !== "project.step") return false;
+        const [r] = await sql`select status from ai_runs where id = ${job.payload.runId as string}`;
+        return !r || !["queued", "running"].includes(r.status);
+      },
+    });
+    await completeJob(sql, job.id, WORKER_ID);
+    log(`✓ ${job.type} ${job.id.slice(0, 8)} (${Date.now() - started} ms)`);
+  } catch (e) {
+    if (e instanceof RetryLater) {
+      await deferJob(sql, job, WORKER_ID, e.delaySeconds, e.message);
+      log(`↻ ${job.type} ${job.id.slice(0, 8)} deferred: ${e.message}`);
+    } else {
+      const retried = await failJob(sql, job, WORKER_ID, e);
+      log(`✗ ${job.type} ${job.id.slice(0, 8)}: ${redact((e as Error).message)}${retried ? " (will retry)" : " (giving up)"}`);
+      if (!retried && job.type === "project.step") {
+        const { stopRun } = await import("@atlas/core");
+        const [run] = await sql`select * from ai_runs where id = ${job.payload.runId as string}`;
+        if (run) await stopRun(sql, run, "paused", `Paused after repeated errors: ${redact((e as Error).message).slice(0, 200)}`, "run.error", "error");
+      }
+    }
+  } finally {
+    clearInterval(leaseTimer);
+    active.delete(job.id);
+  }
+}
+
+async function loop(slot: number) {
+  while (!stopping) {
+    let job: Job | null = null;
+    try {
+      job = await claimJob(sql, WORKER_ID, LEASE_SECONDS, ALL_TYPES);
+    } catch (e) {
+      log(`claim failed (database unreachable?): ${(e as Error).message}`);
+      await new Promise((r) => setTimeout(r, 5000));
+      continue;
+    }
+    if (!job) {
+      await new Promise((r) => setTimeout(r, 1500 + slot * 250));
+      continue;
+    }
+    await runJob(job);
+  }
+}
+
+async function main() {
+  const applied = await migrate(sql);
+  if (applied.length) log(`Applied migrations: ${applied.join(", ")}`);
+  log(`Atlas worker ${WORKER_ID} starting (mode=${MODE}, concurrency=${CONCURRENCY})`);
+  await detectCapabilities().catch((e) => log("capability detection failed", e.message));
+  await beat();
+  const workspaces = await sql`select id from workspaces`;
+  for (const w of workspaces) await emitEvent(sql, { workspaceId: w.id, type: "worker.connected", message: `Worker ${WORKER_ID} online` });
+
+  const timers = [
+    setInterval(beat, 10_000),
+    setInterval(() => scheduleRecurring(sql).catch((e) => log("scheduler", e.message)), 5 * 60_000),
+    setInterval(() => applyRetention(sql).catch((e) => log("retention", e.message)), 6 * 60 * 60_000),
+    setInterval(() => detectCapabilities().catch(() => {}), 10 * 60_000),
+  ];
+  await scheduleRecurring(sql).catch((e) => log("scheduler", e.message));
+
+  const shutdown = async (sig: string) => {
+    if (stopping) return;
+    stopping = true;
+    log(`${sig}: finishing ${active.size} active job(s)…`);
+    timers.forEach(clearInterval);
+    for (const ac of active.values()) ac.abort();
+    const deadline = Date.now() + 20_000;
+    while (active.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+    for (const w of workspaces) await emitEvent(sql, { workspaceId: w.id, type: "worker.disconnected", message: `Worker ${WORKER_ID} stopped` }).catch(() => {});
+    await sql`update worker_heartbeats set last_seen_at = now() - interval '1 hour' where worker_id = ${WORKER_ID}`.catch(() => {});
+    await sql.end({ timeout: 5 });
+    process.exit(0);
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+  await Promise.all(Array.from({ length: CONCURRENCY }, (_, i) => loop(i)));
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,18 @@
+{
+  "name": "atlas",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "bootstrap": "node scripts/setup.mjs",
+    "dev": "pnpm --filter @atlas/web dev",
+    "build": "pnpm --filter @atlas/web build",
+    "start": "pnpm --filter @atlas/web start",
+    "worker:dev": "pnpm --filter @atlas/worker dev",
+    "worker:start": "pnpm --filter @atlas/worker start",
+    "db:migrate": "pnpm --filter @atlas/core migrate",
+    "test": "pnpm --filter @atlas/core test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm --filter @atlas/web lint"
+  },
+  "engines": { "node": ">=20" }
+}

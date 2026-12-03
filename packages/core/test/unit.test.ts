@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { normalizeEmail, normalizeName, normalizeOrg, isValidEmail } from "../src/domain/normalize";
+import { assertTransition, canTransition, DraftTransitions, OutboxTransitions, ProjectTransitions } from "../src/domain/state";
+import { contentHash, validateDraftContent, parseLengthRange } from "../src/domain/drafts";
+import { classifyMessage, stripQuoted } from "../src/email/classify";
+import { buildMime } from "../src/email/mime";
+import { pageContainsEmail } from "../src/research/verify";
+import { toCsv } from "../src/domain/tracker";
+import { parseResumeText } from "../src/domain/profile";
+import { estimateCost } from "../src/ai/openai";
+import { decrypt, encrypt, redact } from "../src/security/crypto";
+import { detectMime } from "../src/domain/documents";
+import { parseJsonOutput, CandidateZ } from "../src/ai/schemas";
+import { parseGmailMessage } from "../src/email/gmail";
+import { makePdf } from "./helpers";
+
+describe("normalization", () => {
+  it("normalizes emails for duplicate detection", () => {
+    expect(normalizeEmail("  Prof. X <Jane.Doe@MIT.EDU> ")).toBe("jane.doe@mit.edu");
+    expect(normalizeEmail("j.o.h.n+atlas@googlemail.com")).toBe("john@gmail.com");
+    expect(normalizeEmail("john+lab@cs.stanford.edu")).toBe("john+lab@cs.stanford.edu"); // institutional +tags kept
+    expect(normalizeEmail("mailto:A@B.org")).toBe("a@b.org");
+    expect(isValidEmail("a@b.co")).toBe(true);
+    expect(isValidEmail("not an email")).toBe(false);
+  });
+  it("normalizes names and organizations", () => {
+    expect(normalizeName("Prof. José  Núñez, PhD")).toBe("jose nunez");
+    expect(normalizeName("Dr. Jane Doe")).toBe(normalizeName("jane doe"));
+    expect(normalizeOrg("MIT")).toBe(normalizeOrg("Massachusetts Institute of Technology"));
+    expect(normalizeOrg("Georgia Tech")).toBe("georgia institute of technology");
+  });
+});
+
+describe("state machines", () => {
+  it("enforces transitions", () => {
+    expect(canTransition(DraftTransitions, "pending_approval", "approved")).toBe(true);
+    expect(canTransition(DraftTransitions, "sent", "pending_approval")).toBe(false);
+    expect(canTransition(OutboxTransitions, "succeeded", "in_progress")).toBe(false);
+    expect(() => assertTransition("project", ProjectTransitions, "archived", "completed")).toThrow(/Invalid project transition/);
+  });
+});
+
+describe("draft validation", () => {
+  const base = {
+    to: "jane@mit.edu", subject: "Research inquiry", verifiedEmails: ["jane@mit.edu"], requiredAttachmentCount: 1, attachedCount: 1,
+    attachmentProblems: [], referenceTitles: ["Adaptive Methods for Large Models"], targetLength: "50-200 words", kind: "initial" as const,
+    body: "Dear Professor Doe,\n\n" + "I read about Adaptive Methods for Large Models and found the stability analysis interesting. ".repeat(4) + "\n\nThank you,",
+  };
+  it("passes a well-formed draft", () => {
+    const v = validateDraftContent(base);
+    expect(v.passed).toBe(true);
+  });
+  it("fails unverified recipients, placeholders, and missing attachments", () => {
+    expect(validateDraftContent({ ...base, to: "guess@mit.edu" }).passed).toBe(false);
+    expect(validateDraftContent({ ...base, body: base.body + " [Professor Name]" }).passed).toBe(false);
+    expect(validateDraftContent({ ...base, attachedCount: 0 }).passed).toBe(false);
+    expect(validateDraftContent({ ...base, attachmentProblems: ["resume.pdf: checksum mismatch"] }).passed).toBe(false);
+  });
+  it("fails on duplicate blockers for initial outreach", () => {
+    const dup = { allowed: false, blockers: ["Already emailed"], warnings: [], coverage: [], existingRelationship: true };
+    expect(validateDraftContent({ ...base, duplicate: dup }).passed).toBe(false);
+  });
+  it("warns about flattery and overclaiming", () => {
+    const v = validateDraftContent({ ...base, body: base.body + " Your groundbreaking work... I have read your entire paper." });
+    expect(v.checks.find((c) => c.name === "Tone")?.status).toBe("warn");
+    expect(v.checks.find((c) => c.name === "Claims")?.status).toBe("warn");
+  });
+  it("hash changes with content and attachments", () => {
+    const a = contentHash({ to: "a@b.edu", subject: "s", body: "b", attachmentShas: ["1"] });
+    expect(contentHash({ to: "A@B.edu", subject: "s", body: "b", attachmentShas: ["1"] })).toBe(a);
+    expect(contentHash({ to: "a@b.edu", subject: "s", body: "b.", attachmentShas: ["1"] })).not.toBe(a);
+    expect(contentHash({ to: "a@b.edu", subject: "s", body: "b", attachmentShas: ["2"] })).not.toBe(a);
+    expect(parseLengthRange("150-220 words")).toEqual([150, 220]);
+  });
+});
+
+describe("reply classification", () => {
+  const c = (subject: string, body: string, from = "prof@mit.edu") => classifyMessage({ from, subject, body });
+  it("classifies common replies", () => {
+    expect(c("Re: inquiry", "Happy to chat! Can we schedule a call next week?")).toBe("meeting_invitation");
+    expect(c("Re: inquiry", "Unfortunately I do not have any open positions this year.")).toBe("no_positions");
+    expect(c("Re: inquiry", "Could you send me your CV and transcript?")).toBe("request_for_resume");
+    expect(c("Automatic reply: inquiry", "I am out of the office")).toBe("automatic_response");
+    expect(c("Delivery Status Notification (Failure)", "Address not found", "mailer-daemon@googlemail.com")).toBe("delivery_failure");
+    expect(c("Re: inquiry", "Please remove me from your list.")).toBe("unsubscribe");
+    expect(c("Re: inquiry", "Thanks for reaching out, this sounds great.")).toBe("positive_response");
+    expect(c("Re: inquiry", "Unfortunately I can't take students.")).toBe("rejection");
+  });
+  it("ignores quoted text", () => {
+    expect(stripQuoted("Sounds good!\n\nOn Mon, Jan 1, 2026 at 9:00 AM Someone wrote:\n> unfortunately")).not.toContain("unfortunately");
+  });
+});
+
+describe("MIME and Gmail parsing", () => {
+  it("builds multipart messages with real attachment bytes", () => {
+    const pdf = makePdf(["Resume"]);
+    const raw = buildMime({ from: "me@x.com", fromName: "Zoë Q", to: "p@mit.edu", subject: "Hello — research", bodyText: "Hi\nthere", rfcMessageId: "<atlas.1@atlas.local>", attachments: [{ filename: "resume.pdf", mimeType: "application/pdf", data: pdf }] });
+    expect(raw).toContain("Message-ID: <atlas.1@atlas.local>");
+    expect(raw).toContain('Content-Disposition: attachment; filename="resume.pdf"');
+    expect(raw).toContain("=?UTF-8?B?");
+    const b64 = raw.split('filename="resume.pdf"')[1].split("\r\n\r\n")[1].split("\r\n--")[0].replace(/\r\n/g, "");
+    expect(Buffer.from(b64, "base64").equals(pdf)).toBe(true);
+    expect(() => buildMime({ from: "a@b.c", to: "x@y.z\r\nBcc: evil@x.com", subject: "s", bodyText: "b", rfcMessageId: "<1@a>", attachments: [] })).toThrow();
+  });
+  it("parses Gmail API messages", () => {
+    const m = parseGmailMessage({ id: "m1", threadId: "t1", labelIds: ["INBOX", "UNREAD"], internalDate: "1700000000000", payload: { mimeType: "multipart/mixed", headers: [{ name: "From", value: '"Jane Doe" <jane@mit.edu>' }, { name: "To", value: "me@x.com, other@y.com" }, { name: "Subject", value: "Re: hi" }, { name: "Message-ID", value: "<abc@mit.edu>" }, { name: "In-Reply-To", value: "<atlas.1@atlas.local>" }], parts: [{ mimeType: "text/plain", body: { data: Buffer.from("Hello!").toString("base64url") } }, { mimeType: "application/pdf", filename: "x.pdf", body: { attachmentId: "a1", size: 10 } }] } });
+    expect(m.from).toBe("jane@mit.edu");
+    expect(m.fromName).toBe("Jane Doe");
+    expect(m.to).toEqual(["me@x.com", "other@y.com"]);
+    expect(m.bodyText).toBe("Hello!");
+    expect(m.inReplyTo).toBe("<atlas.1@atlas.local>");
+    expect(m.attachments).toHaveLength(1);
+    expect(m.isUnread).toBe(true);
+  });
+});
+
+describe("source verification", () => {
+  it("finds plain and obfuscated emails", () => {
+    expect(pageContainsEmail("<a href='mailto:jdoe@cs.mit.edu'>email</a>", "jdoe@cs.mit.edu")).toBe(true);
+    expect(pageContainsEmail("jdoe [at] cs [dot] mit [dot] edu", "jdoe@cs.mit.edu")).toBe(true);
+    expect(pageContainsEmail("jdoe&#64;cs.mit.edu", "jdoe@cs.mit.edu")).toBe(true);
+    expect(pageContainsEmail("contact: someone@cs.mit.edu", "jdoe@cs.mit.edu")).toBe(false);
+  });
+});
+
+describe("misc", () => {
+  it("CSV export prevents formula injection", () => {
+    const csv = toCsv([{ contact_name: "=HYPERLINK(\"x\")", notes: 'a "quote", comma' }]);
+    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(csv).toContain('"a ""quote"", comma"');
+  });
+  it("parses résumé text without inventing facts", () => {
+    const facts = parseResumeText("Jane Doe\njane@gatech.edu | github.com/janedoe\nEDUCATION\nGeorgia Institute of Technology\nB.S. Computer Science, 2028\nSKILLS\nPython, PyTorch\nEXPERIENCE\nResearch Assistant, Lab X\n- Built a benchmark");
+    expect(facts.find((f) => f.label === "Name")?.value).toBe("Jane Doe");
+    expect(facts.some((f) => f.section === "education" && f.value.includes("Georgia Institute of Technology"))).toBe(true);
+    expect(facts.some((f) => f.section === "skills" && f.value.includes("PyTorch"))).toBe(true);
+    expect(facts.some((f) => f.section === "links" && f.value.includes("github.com/janedoe"))).toBe(true);
+    const text = facts.map((f) => f.value).join(" ");
+    expect(text).not.toMatch(/stanford|mit/i);
+  });
+  it("estimates cost only for known models", () => {
+    expect(estimateCost("gpt-5-mini-2025-08-07", { input_tokens: 1_000_000, output_tokens: 0, cached_tokens: 0 }, 0)).toBeCloseTo(0.25);
+    expect(estimateCost("unknown-model", { input_tokens: 1, output_tokens: 1, cached_tokens: 0 }, 0)).toBeNull();
+  });
+  it("encrypts secrets with authentication and redacts logs", () => {
+    const key = randomBytes(32);
+    const c = encrypt("refresh-token-123", key);
+    expect(c).not.toContain("refresh-token");
+    expect(decrypt(c, key)).toBe("refresh-token-123");
+    expect(() => decrypt(c.slice(0, -4) + "AAAA", key)).toThrow();
+    expect(redact("Authorization: Bearer ya29.abcdef sk-proj-1234567890abcdef")).not.toMatch(/abcdef/);
+  });
+  it("rejects files whose content does not match the extension", () => {
+    expect(detectMime("resume.pdf", makePdf(["x"]))).toBe("application/pdf");
+    expect(() => detectMime("resume.pdf", Buffer.from("MZ\x90\x00 not a pdf"))).toThrow();
+    expect(() => detectMime("tool.exe", Buffer.from("MZ"))).toThrow(/Unsupported/);
+  });
+  it("parses structured output and rejects unsourced candidates", () => {
+    expect(parseJsonOutput('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(CandidateZ.safeParse({ full_name: "X Y", organization: "O", department: null, role: null, profile_url: "not a url", email: null, email_source_url: null, research_interests: [], publications: [], claims: [], relevance_score: 50, alignment_rationale: "", eligibility_notes: null, remote_notes: null, opportunity_type: "speculative" }).success).toBe(false);
+  });
+});

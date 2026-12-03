@@ -1,0 +1,215 @@
+import type { Db, Sql } from "../db/client";
+import { sha256 } from "../security/crypto";
+import { verifyAttachments } from "./documents";
+import type { DuplicateCheck } from "./dedupe";
+import { audit, emitEvent } from "./events";
+import { isValidEmail, normalizeEmail } from "./normalize";
+import { assertTransition, DraftTransitions } from "./state";
+
+export interface Check { name: string; status: "pass" | "warn" | "fail"; detail: string }
+export interface Validation { passed: boolean; checks: Check[]; validated_at: string }
+
+export function contentHash(v: { to: string; subject: string; body: string; attachmentShas: string[] }) {
+  return sha256(JSON.stringify({ to: normalizeEmail(v.to), subject: v.subject, body: v.body, att: [...v.attachmentShas].sort() }));
+}
+
+const FLATTERY = [/\bgroundbreaking\b/i, /\brenowned\b/i, /\bworld[- ]class\b/i, /\bI(?:'| a)m a huge fan\b/i, /\bincredible work\b/i, /\bamazing research\b/i, /\bpioneer(ing)?\b/i, /\blegendary\b/i];
+const OVERCLAIM = [/\bI (?:have )?(?:thoroughly |carefully )?read your (?:entire |full )?paper\b/i, /\bexpert in\b/i, /\bextensive experience\b/i, /\bI (?:have )?mastered\b/i];
+
+export function parseLengthRange(s?: string): [number, number] {
+  const m = (s ?? "").match(/(\d+)\s*[-–]\s*(\d+)/);
+  return m ? [Number(m[1]), Number(m[2])] : [120, 250];
+}
+
+/** Deterministic validation run on every generated or edited version. */
+export function validateDraftContent(input: {
+  to: string;
+  subject: string;
+  body: string;
+  verifiedEmails: string[];
+  requiredAttachmentCount: number;
+  attachedCount: number;
+  attachmentProblems: string[];
+  referenceTitles: string[];
+  targetLength?: string;
+  duplicate?: DuplicateCheck;
+  kind: "initial" | "follow_up" | "reply";
+}): Validation {
+  const checks: Check[] = [];
+  const add = (name: string, status: Check["status"], detail: string) => checks.push({ name, status, detail });
+
+  if (!isValidEmail(input.to)) add("Recipient", "fail", `“${input.to}” is not a valid address.`);
+  else if (!input.verifiedEmails.map(normalizeEmail).includes(normalizeEmail(input.to))) add("Recipient", "fail", "Recipient address is not a verified, source-backed address for this contact.");
+  else add("Recipient", "pass", "Recipient matches a source-verified address.");
+
+  if (!input.subject.trim()) add("Subject", "fail", "Subject is empty.");
+  else if (input.subject.length > 120) add("Subject", "warn", "Subject is long.");
+  else add("Subject", "pass", "Subject present.");
+
+  if (/\[[A-Z][^\]]{0,40}\]|\{\{|\}\}|<insert|\bTODO\b|lorem ipsum/i.test(input.body + input.subject)) add("Placeholders", "fail", "Message contains unfilled placeholder text.");
+  else add("Placeholders", "pass", "No placeholder text.");
+
+  const words = input.body.trim().split(/\s+/).filter(Boolean).length;
+  const [lo, hi] = parseLengthRange(input.targetLength);
+  if (words < 30 || words > 450) add("Length", "fail", `${words} words — outside acceptable bounds.`);
+  else if (words < lo * 0.75 || words > hi * 1.25) add("Length", "warn", `${words} words (target ${lo}-${hi}).`);
+  else add("Length", "pass", `${words} words.`);
+
+  const flattery = FLATTERY.filter((re) => re.test(input.body));
+  add("Tone", flattery.length ? "warn" : "pass", flattery.length ? "Contains generic flattery; consider rewording." : "No generic flattery detected.");
+
+  const over = OVERCLAIM.filter((re) => re.test(input.body));
+  add("Claims", over.length ? "warn" : "pass", over.length ? "Possible overclaim (e.g. having read a full paper or expertise). Verify against your profile." : "No overclaiming phrases detected.");
+
+  if (input.kind === "initial" && input.referenceTitles.length) {
+    const lower = input.body.toLowerCase();
+    const hit = input.referenceTitles.some((t) => t && lower.includes(t.toLowerCase().slice(0, Math.min(40, t.length))));
+    add("Research reference", hit ? "pass" : "warn", hit ? "References a verified publication/project from research." : "Does not reference any verified publication title from the research record.");
+  }
+
+  if (input.requiredAttachmentCount > input.attachedCount) add("Attachments", "fail", "A required attachment is missing.");
+  else if (input.attachmentProblems.length) add("Attachments", "fail", input.attachmentProblems.join("; "));
+  else add("Attachments", "pass", input.attachedCount ? `${input.attachedCount} attachment(s) verified (exists, checksum).` : "No attachments required.");
+
+  if (input.duplicate) {
+    if (!input.duplicate.allowed && input.kind === "initial") add("Duplicate check", "fail", input.duplicate.blockers.join(" "));
+    else add("Duplicate check", input.duplicate.warnings.length ? "warn" : "pass", input.duplicate.warnings.join(" ") || `Checked: ${input.duplicate.coverage.join(", ")}.`);
+  }
+
+  return { passed: !checks.some((c) => c.status === "fail"), checks, validated_at: new Date().toISOString() };
+}
+
+export class DuplicateDraftError extends Error {}
+
+/**
+ * Create an initial-outreach draft. The partial unique index guarantees that two workers (or two projects)
+ * can never both hold a live initial draft for the same address.
+ */
+export async function createDraft(
+  sql: Sql,
+  d: {
+    workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply";
+    to: string; subject: string; body: string; attachments: { version_id: string; filename: string; mime_type: string; sha256: string }[];
+    validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null;
+  },
+) {
+  try {
+    return await sql.begin(async (tx) => {
+      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id)
+        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}) returning id`;
+      const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256) });
+      const [v] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
+        values (${draft.id}, 1, ${d.to}, ${d.subject}, ${d.body}, ${hash}, ${tx.json(d.validation as never)}, ${d.rationale ?? null},
+          ${d.supportingClaimIds ?? []}, ${d.promptVersion ?? null}, ${d.generatedBy}) returning id`;
+      for (const a of d.attachments) {
+        await tx`insert into draft_attachments (draft_version_id, document_version_id, filename, mime_type, sha256)
+          values (${v.id}, ${a.version_id}, ${a.filename}, ${a.mime_type}, ${a.sha256})`;
+      }
+      await emitEvent(tx, { workspaceId: d.workspaceId, projectId: d.projectId, type: "draft.created", message: `Personalized ${d.kind.replace("_", "-")} draft created for ${d.to}`, metadata: { draftId: draft.id, validation_passed: d.validation.passed } });
+      return { draftId: draft.id as string, versionId: v.id as string };
+    });
+  } catch (e) {
+    if ((e as { code?: string }).code === "23505" && String((e as Error).message).includes("email_drafts_one_initial_per_recipient")) {
+      throw new DuplicateDraftError(`A live initial draft for ${d.to} already exists.`);
+    }
+    throw e;
+  }
+}
+
+export async function getDraft(sql: Db, workspaceId: string, draftId: string) {
+  const [d] = await sql`select d.*, p.title as project_title, p.email_config, c.full_name as contact_name, o.name as organization
+    from email_drafts d join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
+    where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
+  if (!d) throw new Error("Draft not found");
+  const versions = await sql`select * from draft_versions where draft_id = ${draftId} order by version desc`;
+  const current = versions.find((v) => v.version === d.current_version)!;
+  const attachments = await sql`select * from draft_attachments where draft_version_id = ${current.id}`;
+  const approvals = await sql`select * from email_approvals where draft_id = ${draftId} order by created_at desc`;
+  const claims = current.supporting_claim_ids?.length
+    ? await sql`select * from research_claims where id in ${sql(current.supporting_claim_ids)}`
+    : d.contact_id ? await sql`select * from research_claims where contact_id = ${d.contact_id} and project_id = ${d.project_id} order by retrieved_at desc limit 20` : [];
+  const outbox = await sql`select * from outbox_jobs where draft_id = ${draftId} order by created_at desc`;
+  return { draft: d, current, versions, attachments, approvals, claims, outbox };
+}
+
+export async function listDrafts(sql: Db, workspaceId: string, opts: { projectId?: string; status?: string[] } = {}) {
+  return sql`select d.*, v.subject, v.to_email, v.body_text, v.validation, v.created_at as version_created_at, p.title as project_title,
+      c.full_name as contact_name, o.name as organization,
+      (select count(*)::int from draft_attachments a where a.draft_version_id = v.id) as attachment_count
+    from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+    join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
+    where d.workspace_id = ${workspaceId}
+      ${opts.projectId ? sql`and d.project_id = ${opts.projectId}` : sql``}
+      ${opts.status?.length ? sql`and d.status in ${sql(opts.status)}` : sql``}
+    order by d.updated_at desc limit 300`;
+}
+
+/** Approve the CURRENT immutable version. Approval is bound to its content hash. */
+export async function approveDraft(sql: Sql, workspaceId: string, userId: string, draftId: string, expectedVersion: number) {
+  return sql.begin(async (tx) => {
+    const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
+    if (!d) throw new Error("Draft not found");
+    if (d.current_version !== expectedVersion) throw new Error("The draft changed since you reviewed it. Review the latest version.");
+    assertTransition("draft", DraftTransitions, d.status, "approved");
+    const [v] = await tx`select * from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
+    const atts = await tx`select document_version_id from draft_attachments where draft_version_id = ${v.id}`;
+    const problems = await verifyAttachments(tx, atts);
+    if (problems.length) throw new Error(`Attachment problem: ${problems.join("; ")}`);
+    const validation = v.validation as Validation;
+    if (!validation?.passed) throw new Error("This version failed validation and cannot be approved. Edit or regenerate it.");
+    await tx`insert into email_approvals (draft_id, draft_version_id, content_hash, approved_by) values (${draftId}, ${v.id}, ${v.content_hash}, ${userId})`;
+    await tx`update email_drafts set status = 'approved', updated_at = now() where id = ${draftId}`;
+    if (d.contact_id) await tx`update project_contacts set status = 'approved', updated_at = now() where project_id = ${d.project_id} and contact_id = ${d.contact_id} and status in ('drafted','qualified')`;
+    await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.approved", message: `Draft to ${v.to_email} approved (v${v.version})`, metadata: { draftId } });
+    await audit(tx, { workspaceId, userId, action: "draft.approved", entity: "draft", entityId: draftId, metadata: { version: v.version, hash: v.content_hash } });
+  });
+}
+
+export async function rejectDraft(sql: Sql, workspaceId: string, userId: string, draftId: string, reason: string) {
+  await sql.begin(async (tx) => {
+    const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
+    if (!d) throw new Error("Draft not found");
+    assertTransition("draft", DraftTransitions, d.status, "rejected");
+    await tx`update email_drafts set status = 'rejected', rejection_reason = ${reason || null}, updated_at = now() where id = ${draftId}`;
+    await tx`update email_approvals set revoked_at = now() where draft_id = ${draftId} and revoked_at is null`;
+    if (d.contact_id) await tx`update project_contacts set status = 'skipped', next_action = 'Draft rejected' where project_id = ${d.project_id} and contact_id = ${d.contact_id}`;
+    await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.rejected", message: `Draft rejected${reason ? `: ${reason}` : ""}`, metadata: { draftId } });
+    await audit(tx, { workspaceId, userId, action: "draft.rejected", entity: "draft", entityId: draftId });
+  });
+}
+
+/**
+ * Store a new version (user edit or AI regeneration). Any approval of an earlier version is revoked,
+ * and the draft returns to pending_approval.
+ */
+export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: string, v: { subject: string; body: string; generatedBy: "ai" | "user"; validation: Validation; rationale?: string; promptVersion?: number }) {
+  return sql.begin(async (tx) => {
+    const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
+    if (!d) throw new Error("Draft not found");
+    if (!["pending_approval", "approved", "rejected", "failed"].includes(d.status)) throw new Error(`Cannot edit a draft that is ${d.status}.`);
+    const [cur] = await tx`select * from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
+    const atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
+    const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256) });
+    const next = d.current_version + 1;
+    const [nv] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
+      values (${draftId}, ${next}, ${cur.to_email}, ${v.subject}, ${v.body}, ${hash}, ${tx.json(v.validation as never)}, ${v.rationale ?? cur.rationale},
+        ${cur.supporting_claim_ids}, ${v.promptVersion ?? cur.prompt_version}, ${v.generatedBy}) returning id`;
+    for (const a of atts) {
+      await tx`insert into draft_attachments (draft_version_id, document_version_id, filename, mime_type, sha256) values (${nv.id}, ${a.document_version_id}, ${a.filename}, ${a.mime_type}, ${a.sha256})`;
+    }
+    await tx`update email_approvals set revoked_at = now() where draft_id = ${draftId} and revoked_at is null`;
+    await tx`update email_drafts set current_version = ${next}, status = 'pending_approval', updated_at = now() where id = ${draftId}`;
+    await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.revised", message: `Draft revised to v${next} by ${v.generatedBy === "ai" ? "agent" : "you"}; approval reset`, metadata: { draftId } });
+    return next;
+  });
+}
+
+/** The latest non-revoked approval must match the current version's content hash exactly. */
+export async function getValidApproval(sql: Db, draftId: string) {
+  const [r] = await sql`select a.*, v.content_hash as current_hash from email_drafts d
+    join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+    join email_approvals a on a.draft_id = d.id and a.draft_version_id = v.id and a.revoked_at is null
+    where d.id = ${draftId} order by a.created_at desc limit 1`;
+  if (!r || r.content_hash !== r.current_hash) return null;
+  return r;
+}
