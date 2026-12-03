@@ -38,7 +38,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Ask Atlas on every signed-in page, ⌘J, phone full screen | Done | Desktop resize: No |
 | General chat before any project, scoped context shown | Done | "Looking at: …" line |
 | Streaming or honest waiting states, retry | Part | No streaming (answers come from the job queue). Shows the real step (e.g. the web search in progress), waiting for Mac, and "Ask again" only when nobody is answering |
-| Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh; earlier chats are listed, searchable by content, open read-only, and can be deleted. No rename, edit or regenerate |
+| Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh; earlier chats are listed, searchable by content, open read-only, and can be renamed or deleted. No editing or regenerating a message |
 | One box for asking, editing and acting; no intent dropdown | Done | The old "Ask / Tell it what to do" switch is removed |
 | Project header with status and one next action | Done | |
 | Project tabs: Overview, results, Instructions | Done | Old tab links land on the right tab |
