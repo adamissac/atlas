@@ -5,6 +5,7 @@ import { db, getDraft, listEmailAccounts } from "@atlas/core";
 import { approveDraftAction, saveExampleAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
+import { wordDiff } from "@/lib/diff";
 import { dateTime, label, statusTone } from "@/lib/format";
 
 type Check_ = { name: string; status: "pass" | "warn" | "fail"; detail?: string };
@@ -144,6 +145,17 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
               </li>
             ))}
           </ul>
+        </Fold>
+      )}
+
+      {d.versions.length > 1 && (
+        <Fold title={`What changed from version ${d.versions[1].version} (${d.current.generated_by === "ai" ? "Atlas rewrote it" : "you edited it"})`}>
+          <p className="text-[13px] leading-relaxed whitespace-pre-wrap">
+            {wordDiff(d.versions[1].body_text, d.current.body_text).map((part, i) =>
+              part.kind === "same" ? <span key={i}>{part.text}</span>
+                : part.kind === "added" ? <ins key={i} className="rounded-sm bg-ok/15 no-underline">{part.text}</ins>
+                : <del key={i} className="text-muted">{part.text}</del>)}
+          </p>
         </Fold>
       )}
 

@@ -256,6 +256,24 @@ describe("Ask Atlas", () => {
     expect(p.status).toBe("draft");
     expect(p.brief).toMatch(/recruiters/);
   });
+  it("proposes a preference when the user edits a draft before approving, and remembers it only on yes", async () => {
+    const { addDraftVersion, getDraft: get } = await import("../src/domain/drafts");
+    const { learnFromEdit } = await import("../src/workflow/learn");
+    const [{ id: other }] = await sql`select id from email_drafts where project_id = ${project} and id <> ${draft} limit 1`;
+    await learnFromEdit(sql, ws, other); // untouched AI draft: nothing to learn
+    expect((await sql`select 1 from assistant_actions where type = 'remember_preference' and status = 'proposed'`).length).toBe(0);
+    const d = await get(sql, ws, other);
+    await addDraftVersion(sql, ws, other, { subject: d.current.subject, body: "Dear Professor,\n\nShort version that I wrote myself, with the same ask and nothing else.\n\nThanks", generatedBy: "user", validation: d.current.validation });
+    await learnFromEdit(sql, ws, other);
+    const [a] = await sql`select * from assistant_actions where type = 'remember_preference' and status = 'proposed'`;
+    expect(a.summary).toMatch(/under 120 words/);
+    const prefs = async () => (await retrieveMemory(sql, ws, {})).rules.map((r) => r.value);
+    expect(await prefs()).not.toContain("Keep emails under 120 words");
+    await resolveAssistantAction(sql, ws, user, a.id, true);
+    expect(await prefs()).toContain("Keep emails under 120 words");
+    await learnFromEdit(sql, ws, other); // already known: not proposed twice
+    expect((await sql`select 1 from assistant_actions where type = 'remember_preference' and status = 'proposed'`).length).toBe(0);
+  });
   it("cannot touch another workspace's records, and says so instead of claiming success", async () => {
     const [o] = await sql`insert into workspaces (name) values ('other') returning id`;
     const theirs = await createProject(sql, o.id, null, { title: "Secret", master_prompt: "x" });

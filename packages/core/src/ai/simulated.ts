@@ -116,6 +116,8 @@ export class SimulatedProvider implements AIProvider {
         tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
         assumptions: ["Simulated assumption"], question: null,
       };
+    } else if (req.schemaName === "edit_lesson") {
+      output = /SPECIFIC/.test(req.input) ? { preference: null, why: "specific" } : { preference: "Keep emails under 120 words", why: "simulated" };
     } else if (req.schemaName === "assistant_turn") {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";

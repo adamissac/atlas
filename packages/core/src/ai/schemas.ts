@@ -160,6 +160,10 @@ export const BriefZ = z.object({
   assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
 });
 
+/** What an edit before approval says about how the user writes: one rule, or nothing. */
+export const LessonSchemaJson = obj({ preference: { ...nstr, description: "one short general writing rule, or null if the edit was specific to this email" }, why: str });
+export const LessonZ = z.object({ preference: z.string().max(300).nullable(), why: z.string() });
+
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
   "add_note", "set_next_action", "pause_project", "resume_project", "create_project", "draft_reply"] as const;

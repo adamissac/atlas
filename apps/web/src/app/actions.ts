@@ -241,7 +241,12 @@ export async function saveExampleAction(_: ActionState, fd: FormData) {
 // ───────────── drafts & outreach ─────────────
 export async function approveDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    await core.approveDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), Number(s(fd, "version")));
+    const draftId = s(fd, "draftId");
+    await core.approveDraft(db(), ctx.workspaceId, ctx.userId, draftId, Number(s(fd, "version")));
+    // If the owner rewrote Atlas's draft first, ask (once per version) whether that is how they always want it.
+    const [v] = await db()`select d.project_id, v.generated_by, v.version, exists (select 1 from draft_versions o where o.draft_id = d.id and o.generated_by = 'ai' and o.version < v.version) as had_ai
+      from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${draftId} and d.workspace_id = ${ctx.workspaceId}`;
+    if (v?.generated_by === "user" && v.had_ai) await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: v.project_id, type: "draft.learn", payload: { draftId }, idempotencyKey: `learn:${draftId}:${v.version}`, priority: 80, maxAttempts: 2 });
     return done("Approved");
   });
 }
@@ -263,6 +268,7 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
       to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
       requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
       targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
+      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
       duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
     });
     const v = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
@@ -298,7 +304,8 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     if (!projectId) throw new Error("Assign this conversation to a project first");
     const body = String(fd.get("body") ?? "").trim();
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
-    const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply" });
+    const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
+      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });
     const [c] = await db()`select contact_id from contact_email_addresses where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(last.from_email)}`;
     await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId });
     return done("Reply saved to the approval queue");
