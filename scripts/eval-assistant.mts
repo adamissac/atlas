@@ -8,7 +8,7 @@ if (!/localhost.*\/atlas_ui$/.test(process.env.DATABASE_URL ?? "")) throw new Er
 const sql = createSql(process.env.DATABASE_URL!, 3);
 setDb(sql);
 const [{ ws }] = await sql`select id as ws from workspaces limit 1`;
-const [{ id: project }] = await sql`select id from projects where title like 'Undergraduate%' limit 1`;
+const [{ id: project }] = await sql`select p.id from projects p where exists (select 1 from email_drafts d where d.project_id = p.id) order by p.created_at limit 1`; // the first project that has emails
 const [row] = await sql`select d.id as draft, d.contact_id as contact from email_drafts d where d.project_id = ${project} and d.status not in ('superseded', 'rejected') order by d.created_at limit 1`;
 
 const ask = async (text: string, context: AssistantContext) => {

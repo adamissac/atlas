@@ -112,6 +112,8 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
+- Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
+  "do not follow up"); the remember request behaved as described under "Known and left".
 - `pnpm test`: 167 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
@@ -145,6 +147,10 @@ simulated mailbox that cannot send.
   Ask Atlas with "New chat". No page errors.
 
 ## Known and left (from the second review)
+
+- By design, but you will notice it: once a chat has had a web lookup or mail in view, every later action in that chat asks
+  for a yes, including a plain "remember …". "New chat" clears it. Seen in the final real-AI run: "remember i like short
+  follow-ups" came back as a yes/no card in the general chat because an earlier answer there had used the web.
 
 - A never-mention rule can still block a sentence that happens to contain all its words in another sense ("Current students say
   the job market is hard" against "my current job"). It errs toward blocking; the fix is one edit by the owner.
