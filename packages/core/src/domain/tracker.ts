@@ -15,7 +15,7 @@ export type TrackerKey = (typeof TRACKER_COLUMNS)[number][0];
 
 /** One person in a project with everything that happened with them. The project page, the exports and Ask Atlas all read this. */
 export type TrackerRow = {
-  contact_id: string; contact_name: string; institution: string | null; department: string | null; role: string | null; email: string | null; email_verified: boolean | null;
+  contact_id: string; contact_name: string; institution: string | null; department: string | null; role: string | null; email: string | null; email_verified: boolean | null; email_source: string | null;
   research_interests: string | null; publication: string | null; publication_url: string | null; research_summary: string | null; alignment_score: number | null; alignment: string | null;
   verification_status: string | null; eligibility: string | null; remote: string | null; opportunity: string | null; outreach_status: string; updated_at: Date;
   draft_id: string | null; draft_status: string | null; thread_id: string | null; draft_date: Date | null; sent_date: Date | null; subject: string | null; email_body: string | null;
@@ -28,6 +28,7 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     select c.id as contact_id, c.full_name as contact_name, o.name as institution, c.department, c.role,
       (select a.email from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email,
       (select bool_or(a.verified) from contact_email_addresses a where a.contact_id = c.id) as email_verified,
+      (select a.source_url from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email_source,
       array_to_string(c.research_interests, '; ') as research_interests,
       pub.title as publication, pub.url as publication_url, person.summary as research_summary, pc.relevance_score as alignment_score,
       person.verification_status, pc.eligibility, pc.remote_availability as remote, pc.opportunity_type as opportunity, pc.status as outreach_status,

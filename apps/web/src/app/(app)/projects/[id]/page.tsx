@@ -261,7 +261,7 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
       <Card>
         <CardHeader title={r.contact_name} sub={[r.role, r.department, r.institution].filter(Boolean).join(" · ")} action={<Badge tone={st.tone}>{st.text}</Badge>} />
         <div className="space-y-3 p-4 text-[13px]">
-          <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (r.email_verified ? " · found on an official page" : " · not confirmed")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
+          <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (!r.email_verified ? " · not confirmed" : r.email_source ? " · found on an official page" : " · given by you")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
           {!r.email && (
             <ActionForm action={giveEmailAction} hidden={{ projectId: id, contactId: r.contact_id }} className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted">Atlas found no published address and never guesses one. Know it yourself?</span>
