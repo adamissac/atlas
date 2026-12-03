@@ -2,7 +2,7 @@ import Link from "next/link";
 import * as core from "@atlas/core";
 import { factAction, updateProfileAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
+import { Badge, Card, CardHeader, Field, Input, Notice, PageHeader, SettingsTabs, Select, Textarea } from "@/components/ui";
 import { label } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -17,7 +17,8 @@ export default async function Profile() {
   const bySection = core.PROFILE_SECTIONS.map((sec) => [sec, confirmed.filter((f) => f.section === sec)] as const).filter(([, fs]) => fs.length);
   return (
     <>
-      <PageHeader title="User profile" sub="What the AI may say about you." />
+      <PageHeader title="Settings" sub="Profile: what the AI may say about you" />
+      <SettingsTabs active="/profile" />
       <div className="grid gap-4 xl:grid-cols-[420px_1fr]">
         <div className="space-y-4">
           <Card>

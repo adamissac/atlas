@@ -4,7 +4,7 @@ import { config } from "@atlas/core";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
-  return { title: { default: config.productName, template: `%s · ${config.productName}` }, robots: { index: false, follow: false } };
+  return { title: { default: config.productName, template: `%s · ${config.productName}` }, robots: { index: false, follow: false }, appleWebApp: { capable: true, title: config.productName } };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

@@ -2,30 +2,29 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Activity, Bell, CheckCircle2, FileText, FolderKanban, Inbox, LayoutDashboard, LogOut, Moon, Plug, Plus, Search,
-  Settings, Sun, Users } from "lucide-react";
+import { Bell, CheckCircle2, FileText, FolderKanban, Home, Inbox, LogOut, Menu, Moon, Search, Settings, Sun, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
 import { CommandPalette } from "./command-palette";
 
-/** The whole app: nine places, nothing else. Diagnostics and advanced configuration live inside Settings. */
+/** Six places for daily work. Connections, profile and history live under Settings. */
 const NAV: { href: string; label: string; icon: ReactNode; countKey?: string }[] = [
-  { href: "/", label: "Overview", icon: <LayoutDashboard size={15} /> },
-  { href: "/projects", label: "Projects", icon: <FolderKanban size={15} /> },
-  { href: "/inbox", label: "Inbox", icon: <Inbox size={15} />, countKey: "unassigned_threads" },
-  { href: "/contacts", label: "Contacts", icon: <Users size={15} /> },
-  { href: "/files", label: "Files", icon: <FileText size={15} /> },
-  { href: "/approvals", label: "Approvals", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
-  { href: "/activity", label: "Activity", icon: <Activity size={15} /> },
-  { href: "/integrations", label: "Integrations", icon: <Plug size={15} /> },
-  { href: "/settings", label: "Settings", icon: <Settings size={15} /> },
+  { href: "/", label: "Home", icon: <Home size={16} /> },
+  { href: "/approvals", label: "Approvals", icon: <CheckCircle2 size={16} />, countKey: "awaiting_approval" },
+  { href: "/inbox", label: "Inbox", icon: <Inbox size={16} />, countKey: "unassigned_threads" },
+  { href: "/projects", label: "Projects", icon: <FolderKanban size={16} /> },
+  { href: "/contacts", label: "Contacts", icon: <Users size={16} /> },
+  { href: "/files", label: "Files", icon: <FileText size={16} /> },
+  { href: "/settings", label: "Settings", icon: <Settings size={16} /> },
 ];
+const SETTINGS_PATHS = ["/settings", "/integrations", "/profile", "/activity"];
+const isActive = (href: string, path: string) =>
+  href === "/" ? path === "/" : href === "/settings" ? SETTINGS_PATHS.some((p) => path.startsWith(p)) : path.startsWith(href);
 
 export interface ShellStatus {
-  workerOnline: boolean;
-  workerLastSeen: string | null;
+  macOnline: boolean;
+  cloudOnline: boolean;
   providerLabel: string;
   providerOk: boolean;
   counts: Record<string, number>;
@@ -36,7 +35,9 @@ export function Shell({ children, productName, workspace, status }: { children: 
   const path = usePathname();
   const [dark, setDark] = useState(true);
   const [palette, setPalette] = useState(false);
+  const [menu, setMenu] = useState(false);
   useEffect(() => setDark(document.documentElement.classList.contains("dark")), []);
+  useEffect(() => setMenu(false), [path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); }
@@ -50,57 +51,99 @@ export function Shell({ children, productName, workspace, status }: { children: 
     document.documentElement.classList.toggle("dark", next);
     document.cookie = `atlas_theme=${next ? "dark" : "light"}; path=/; max-age=31536000; samesite=lax`;
   };
+  const running = status.macOnline && status.cloudOnline ? "Mac and cloud running" : status.cloudOnline ? "Mac off, cloud running" : status.macOnline ? "Mac running" : "Nothing is running";
+  const unread = status.counts.unread_notifications > 0;
+  const iconBtn = "relative grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg";
+
+  const nav = (
+    <>
+      <nav className="flex-1 overflow-y-auto px-2 py-2">
+        {NAV.map((it) => {
+          const active = isActive(it.href, path);
+          const count = it.countKey ? status.counts[it.countKey] : 0;
+          return (
+            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined}
+              className={cn("mb-0.5 flex h-11 items-center gap-3 rounded-md px-3 text-[15px] md:h-8 md:px-2 md:text-[13px]", active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
+              {it.icon}
+              {it.label}
+              {count > 0 && <span className={cn("ml-auto tabular-nums", it.href === "/approvals" ? "font-medium text-accent" : "text-muted")}>{count}</span>}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="border-t border-line px-4 py-3 text-xs">
+        <Link href="/settings#diagnostics" className="flex h-6 items-center gap-2 text-muted hover:text-fg">
+          <Dot tone={status.macOnline ? "ok" : status.cloudOnline ? "warn" : "err"} /> {running}
+        </Link>
+        <Link href="/integrations" className="flex h-6 items-center gap-2 text-muted hover:text-fg">
+          <Dot tone={status.providerOk ? "ok" : "warn"} /> {status.providerLabel}
+        </Link>
+        <div className="-mx-2 mt-2 flex items-center gap-1">
+          <button onClick={toggleTheme} className={iconBtn} title="Switch light or dark">{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
+          <form action={logoutAction} className="ml-auto"><button className={iconBtn} title="Sign out"><LogOut size={16} /></button></form>
+        </div>
+      </div>
+    </>
+  );
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
-          <div className="grid size-7 place-items-center rounded-md bg-accent text-sm font-bold text-accent-fg">{productName[0]}</div>
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold">{productName}</div>
-            <div className="truncate text-[11px] text-muted">{workspace}</div>
+    <div className="flex min-h-screen flex-col md:flex-row">
+      {/* Phone: top bar */}
+      <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-line bg-panel px-4 md:hidden">
+        <Link href="/" className="mr-auto text-[15px] font-semibold">{productName}</Link>
+        <button onClick={() => setPalette(true)} className={iconBtn} title="Search"><Search size={18} /></button>
+        <Link href="/activity?view=notifications" className={iconBtn} title="Notifications"><Bell size={18} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
+      </header>
+
+      {/* Desktop: sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel md:flex">
+        <div className="flex items-center gap-2 px-4 pt-4 pb-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold">{productName}</div>
+            <div className="truncate text-xs text-muted">{workspace}</div>
           </div>
+          <Link href="/activity?view=notifications" className={iconBtn} title="Notifications"><Bell size={16} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
         </div>
-        <div className="flex gap-1.5 px-3 pb-2">
-          <button onClick={() => setPalette(true)} className="flex h-7 flex-1 items-center gap-2 rounded-md border border-line bg-panel-2 px-2 text-xs text-muted hover:text-fg">
-            <Search size={13} /> Search <kbd className="ml-auto text-[10px]">⌘K</kbd>
+        <div className="px-3 pb-1">
+          <button onClick={() => setPalette(true)} className="flex h-8 w-full items-center gap-2 rounded-md border border-line px-2 text-[13px] text-muted hover:text-fg">
+            <Search size={14} /> Search <kbd className="ml-auto rounded border border-line px-1 font-mono text-[11px]">⌘K</kbd>
           </button>
-          <Link href="/projects/new" title="New project (N)" className="grid size-7 place-items-center rounded-md bg-accent text-accent-fg hover:opacity-90"><Plus size={15} /></Link>
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 pt-2 pb-3">
-          {NAV.map((it) => {
-            const active = it.href === "/" ? path === "/" : path.startsWith(it.href);
-            const count = it.countKey ? status.counts[it.countKey] : 0;
-            return (
-              <Link key={it.href} href={it.href} className={cn("mt-0.5 flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px]", active ? "bg-accent-soft font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
-                <span className={active ? "text-accent" : ""}>{it.icon}</span>
-                {it.label}
-                {count > 0 && <span className="ml-auto rounded bg-panel-2 px-1.5 text-[10px] tabular-nums text-fg">{count}</span>}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="space-y-1.5 border-t border-line px-4 py-3 text-[11px]">
-          <Link href="/settings#diagnostics" className="flex items-center gap-2 text-muted hover:text-fg">
-            <Dot tone={status.workerOnline ? "ok" : "err"} pulse={status.workerOnline} />
-            {status.workerOnline ? "Worker running" : "Worker off"}
-          </Link>
-          <Link href="/integrations" className="flex items-center gap-2 text-muted hover:text-fg">
-            <Dot tone={status.providerOk ? "ok" : "warn"} /> {status.providerLabel}
-          </Link>
-          <div className="flex items-center gap-1 pt-1">
-            <Link href="/activity?view=notifications" className="relative grid size-7 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg" title="Notifications">
-              <Bell size={14} />
-              {status.counts.unread_notifications > 0 && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
-            </Link>
-            <button onClick={toggleTheme} className="grid size-7 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg" title="Toggle theme">{dark ? <Sun size={14} /> : <Moon size={14} />}</button>
-            <form action={logoutAction} className="ml-auto"><button className="grid size-7 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg" title="Sign out"><LogOut size={14} /></button></form>
-          </div>
-        </div>
+        {nav}
       </aside>
-      <main className="min-w-0 flex-1">
-        <div className="mx-auto max-w-[1280px] px-8 py-7">{children}</div>
+
+      {/* Phone: full menu */}
+      {menu && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-panel pb-16 md:hidden">
+          <div className="flex h-12 items-center border-b border-line px-4">
+            <span className="mr-auto text-[15px] font-semibold">{workspace}</span>
+            <button onClick={() => setMenu(false)} className={iconBtn} title="Close menu"><X size={18} /></button>
+          </div>
+          {nav}
+        </div>
+      )}
+
+      <main className="min-w-0 flex-1 pb-20 md:pb-0">
+        <div className="mx-auto max-w-[1280px] px-4 py-5 md:px-8 md:py-7">{children}</div>
       </main>
+
+      {/* Phone: bottom bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
+        {NAV.slice(0, 4).map((it) => {
+          const active = !menu && isActive(it.href, path);
+          const count = it.countKey ? status.counts[it.countKey] : 0;
+          return (
+            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} className={cn("relative flex h-14 flex-col items-center justify-center gap-1 text-[11px]", active ? "font-medium text-fg" : "text-muted")}>
+              <span className="relative">{it.icon}{count > 0 && <span className="absolute -top-1 -right-2 size-2 rounded-full bg-accent" />}</span>
+              {it.label}
+            </Link>
+          );
+        })}
+        <button onClick={() => setMenu((m) => !m)} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", menu ? "font-medium text-fg" : "text-muted")}>
+          <Menu size={16} /> More
+        </button>
+      </nav>
+
       <CommandPalette open={palette} onClose={() => setPalette(false)} projects={status.projects} nav={NAV.map((i) => ({ href: i.href, label: i.label }))} />
     </div>
   );

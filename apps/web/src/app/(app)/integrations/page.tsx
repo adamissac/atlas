@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as core from "@atlas/core";
 import { chatGPTAction, checkCodexAction, emailAccountAction, googleClientAction, openAIKeyAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, ButtonLink, Card, Input, Notice, PageHeader, Textarea } from "@/components/ui";
+import { Badge, ButtonLink, Card, Input, Notice, PageHeader, SettingsTabs, Textarea } from "@/components/ui";
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -50,7 +50,8 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
 
   return (
     <>
-      <PageHeader title="Integrations" sub="Connect your email and AI." />
+      <PageHeader title="Settings" />
+      <SettingsTabs active="/integrations" />
       {sp.ok && <div className="mb-4"><Notice tone="ok">{sp.ok}</Notice></div>}
       {sp.error && <div className="mb-4"><Notice tone="err">{sp.error}</Notice></div>}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -116,7 +117,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
             {signedIn && <ActionButton action={chatGPTAction} hidden={{ op: "signout" }} variant="ghost" confirm={`Sign out of ChatGPT${cfg.email ? ` (${cfg.email})` : ""}? Running projects that use ChatGPT will pause.`}>Sign out</ActionButton>}
             {!hosted && own?.config && <ButtonLink href="/api/chatgpt/start?fresh=1" variant="ghost" prefetch={false}>Use a different ChatGPT account</ButtonLink>}
           </div>
-          {!worker.online && <p className="text-warn">Atlas isn&apos;t running on your Mac, so research waits. On the Mac: {code("./atlas start")}.</p>}
+          {!worker.macOnline && <p className="text-warn">Atlas isn&apos;t running on your Mac, so research waits. On the Mac: {code("./atlas start")}.</p>}
           <p className="text-muted">Atlas never switches to paid API billing on its own. If you reach a ChatGPT limit, the project pauses.</p>
           {!signedIn && !hosted && (
             <details>

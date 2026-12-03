@@ -3,29 +3,29 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f7f7f8;
+  --bg: #f6f6f5;
   --panel: #ffffff;
-  --panel-2: #f2f2f4;
-  --border: #e4e4e8;
-  --text: #17171c;
-  --muted: #6b6b76;
-  --accent: #6d5dfc;
-  --accent-soft: #ecebff;
+  --panel-2: #efefed;
+  --border: #e2e2df;
+  --text: #1b1b1a;
+  --muted: #6a6a66;
+  --accent: #1f4fd1;
+  --accent-soft: #e8eefc;
   --accent-text: #ffffff;
   --ok: #16a34a;
   --warn: #c58a00;
   --err: #dc2626;
 }
 .dark {
-  --bg: #0b0b0e;
-  --panel: #131317;
-  --panel-2: #1a1a20;
-  --border: #26262e;
-  --text: #ededf0;
-  --muted: #8d8d99;
-  --accent: #a59cff;
-  --accent-soft: #24223d;
-  --accent-text: #0d0b1f;
+  --bg: #111112;
+  --panel: #18181a;
+  --panel-2: #202023;
+  --border: #2a2a2e;
+  --text: #ececea;
+  --muted: #94948f;
+  --accent: #8fb0ff;
+  --accent-soft: #1c2540;
+  --accent-text: #0c1330;
   --ok: #4ade80;
   --warn: #fbbf24;
   --err: #f87171;
@@ -55,7 +55,5 @@ body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiase
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 input, textarea, select { color-scheme: light dark; }
 
-@keyframes pulse-dot { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
-.pulse { animation: pulse-dot 1.6s ease-in-out infinite; }
 @keyframes fade-in { from { opacity: 0; transform: translateY(2px) } to { opacity: 1; transform: none } }
 .fade-in { animation: fade-in .18s ease-out; }

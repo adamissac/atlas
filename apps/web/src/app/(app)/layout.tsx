@@ -22,7 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       productName={config.productName}
       workspace={s.workspaceName}
       status={{
-        workerOnline: worker.online, workerLastSeen: worker.workers[0]?.last_seen_at?.toISOString() ?? null, providerOk, providerLabel,
+        macOnline: worker.macOnline, cloudOnline: worker.cloudOnline, providerOk, providerLabel,
         counts: { awaiting_approval: stats.awaiting_approval, unassigned_threads: stats.unassigned_threads, unread_notifications: stats.unread_notifications },
         projects: [...projects],
       }}

@@ -12,7 +12,7 @@ const variants: Record<Variant, string> = {
   ghost: "text-muted hover:text-fg hover:bg-panel-2",
   danger: "bg-err/10 text-err border border-err/30 hover:bg-err/20",
 };
-const btn = "inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium h-8 px-3 transition disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
+const btn = "inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium h-9 md:h-8 px-3 transition-colors disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
 
 export function Button({ variant = "secondary", className, ...p }: ComponentProps<"button"> & { variant?: Variant }) {
   return <button className={cn(btn, variants[variant], className)} {...p} />;
@@ -38,7 +38,7 @@ export function CardHeader({ title, action, sub }: { title: ReactNode; action?: 
 
 export function PageHeader({ title, sub, actions, crumb }: { title: string; sub?: ReactNode; actions?: ReactNode; crumb?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
         {crumb && <div className="mb-1 text-xs text-muted">{crumb}</div>}
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
@@ -60,20 +60,21 @@ export type Tone = keyof typeof tones;
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
-export function Dot({ tone = "neutral", pulse }: { tone?: Tone; pulse?: boolean }) {
+export function Dot({ tone = "neutral" }: { tone?: Tone; pulse?: boolean }) {
   const c = { neutral: "bg-muted", ok: "bg-ok", warn: "bg-warn", err: "bg-err", accent: "bg-accent" }[tone];
-  return <span className={cn("inline-block size-2 shrink-0 rounded-full", c, pulse && "pulse")} />;
+  return <span className={cn("inline-block size-2 shrink-0 rounded-full", c)} />;
 }
 
-export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-[13px] outline-none placeholder:text-muted/70 focus:border-accent";
+// text-base on phones: iOS zooms the page when a focused field has text under 16px
+export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-base md:text-[13px] outline-none placeholder:text-muted/70 focus:border-accent";
 export function Input(p: ComponentProps<"input">) {
-  return <input {...p} className={cn(inputCls, "h-8", p.className)} />;
+  return <input {...p} className={cn(inputCls, "h-10 md:h-8", p.className)} />;
 }
 export function Textarea(p: ComponentProps<"textarea">) {
   return <textarea {...p} className={cn(inputCls, "leading-relaxed", p.className)} />;
 }
 export function Select(p: ComponentProps<"select">) {
-  return <select {...p} className={cn(inputCls, "h-8 pr-6", p.className)} />;
+  return <select {...p} className={cn(inputCls, "h-10 md:h-8 pr-6", p.className)} />;
 }
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -98,7 +99,7 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 
 export function Stat({ label, value, sub, href }: { label: string; value: ReactNode; sub?: ReactNode; href?: string }) {
   const inner = (
-    <Card className={cn("px-4 py-3", href && "transition hover:border-muted/50")}>
+    <Card className={cn("px-4 py-3", href && "transition-colors hover:border-muted/50")}>
       <div className="text-xs text-muted">{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</div>
       {sub && <div className="mt-0.5 text-[11px] text-muted">{sub}</div>}
@@ -114,7 +115,7 @@ export function Table({ children, className }: { children: ReactNode; className?
     </div>
   );
 }
-export const th = "border-b border-line px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted whitespace-nowrap";
+export const th = "border-b border-line px-3 py-2 text-left text-xs font-medium text-muted whitespace-nowrap";
 export const td = "border-b border-line px-3 py-2 align-top";
 
 export function Notice({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
@@ -134,6 +135,18 @@ export function Tabs({ tabs, active, base }: { tabs: { key: string; label: strin
           {t.label}
           {t.count !== undefined && <span className="ml-1.5 text-[11px] text-muted tabular-nums">{t.count}</span>}
         </Link>
+      ))}
+    </div>
+  );
+}
+
+/** Settings is one place with four pages. */
+const SETTINGS_TABS = [["/settings", "General"], ["/integrations", "Connections"], ["/profile", "Profile"], ["/activity", "History"]] as const;
+export function SettingsTabs({ active }: { active: (typeof SETTINGS_TABS)[number][0] }) {
+  return (
+    <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+      {SETTINGS_TABS.map(([href, name]) => (
+        <Link key={href} href={href} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>{name}</Link>
       ))}
     </div>
   );

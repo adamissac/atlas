@@ -2,6 +2,17 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): UI redesign, first pass. Nav is Home, Approvals, Inbox, Projects, Contacts, Files, Settings;
+  Integrations, Profile and Activity are tabs under Settings. Phones get a top bar, a bottom bar and a full-screen menu.
+  Home leads with a "Needs you" list. Accent is blue, no purple, no pulsing dots. Project, inbox and contact page bodies
+  are unchanged. Preview on a throwaway local database: `.claude/launch.json` (atlas-ui-preview, port 3111).
+
+- 2026-12-03 (Mac session): Cloud worker. `/api/worker/tick` on Vercel runs jobs for under 5 minutes per call; Supabase
+  pg_cron job `atlas-tick` calls it every minute (pg_net) with `ATLAS_CRON_SECRET` and a Vercel protection-bypass secret
+  (both live only in Vercel and in `cron.job`). It takes non-AI jobs (mail sync, sending) and AI jobs of projects set to
+  the OpenAI API key; ChatGPT-plan jobs stay on the Mac (`claimJob(..., { cloud: true })`). `workerStatus` now returns
+  `macOnline` and `cloudOnline`. Job-running code is shared in `workflow/run.ts`. Tests 119/119.
+
 - 2026-12-03 (Mac session): Owner ran `./atlas cloud`. Data is on Supabase, Vercel secrets are set for the remediation
   branch, and the Mac's .env points at the Session pooler. The Mac has Node 24, so the launcher now accepts Node 22 or
   newer. Web + worker run on the Mac against Supabase; autostart is on.

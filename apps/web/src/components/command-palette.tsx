@@ -37,7 +37,7 @@ export function CommandPalette({ open, onClose, projects, nav }: { open: boolean
   const go = (it?: Item) => { if (it) { router.push(it.href); onClose(); } };
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]" onClick={onClose}>
-      <div className="fade-in w-[560px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="fade-in mx-4 w-full max-w-[560px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <input
           ref={input} value={q} placeholder="Search projects, contacts, conversations…" className="h-11 w-full border-b border-line bg-transparent px-4 text-sm outline-none"
           onChange={(e) => { setQ(e.target.value); setI(0); }}

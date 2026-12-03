@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "atlas-ui-preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "L=$(grep '^ATLAS_LOCAL_DATABASE_URL_BEFORE_CLOUD=' .env | cut -d= -f2-); cd apps/web && DATABASE_URL=\"${L%/atlas}/atlas_ui\" ATLAS_DATA_DIR=/tmp/atlas-ui-data ATLAS_STORAGE_DRIVER=local ATLAS_APP_URL=http://localhost:3111 exec npx next dev -p 3111"],
+      "port": 3111
+    }
+  ]
+}

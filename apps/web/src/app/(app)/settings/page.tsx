@@ -3,7 +3,7 @@ import { CheckCircle2, Circle } from "lucide-react";
 import * as core from "@atlas/core";
 import { checkCodexAction, pauseAllAction, resumeAllAction, workspaceSettingsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, Table, td, th } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, SettingsTabs, Table, td, th } from "@/components/ui";
 import { ago, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -38,7 +38,7 @@ export default async function Settings() {
     [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
     [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
     [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
-    [worker.online, "Worker running", worker.online ? "" : "Runs on your Mac: ./atlas start (or ./atlas autostart on)", "#diagnostics"],
+    [worker.macOnline, "Atlas running on your Mac", worker.macOnline ? "" : "On your Mac: ./atlas start (or ./atlas autostart on)", "#diagnostics"],
     [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
   ];
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);
@@ -55,6 +55,7 @@ export default async function Settings() {
   return (
     <>
       <PageHeader title="Settings" />
+      <SettingsTabs active="/settings" />
       <div className="mx-auto max-w-3xl space-y-4">
         <Card>
           <CardHeader title="Setup" sub={`${steps.filter((x) => x[0]).length} of ${steps.length} done`} />
@@ -99,11 +100,11 @@ export default async function Settings() {
         <details id="diagnostics" className="group">
           <summary className="cursor-pointer text-xs text-muted hover:text-fg">Diagnostics</summary>
           <div className="mt-3 space-y-4">
-            {!worker.online && <Notice tone="warn">Atlas isn&apos;t running on your Mac, so research, sending and mail sync wait until it is.</Notice>}
+            {!worker.macOnline && <Notice tone="warn">{worker.cloudOnline ? "Atlas isn't running on your Mac. Mail sync and sending still run in the cloud; research on your ChatGPT plan waits for the Mac." : "Atlas isn't running on your Mac or in the cloud, so research, sending and mail sync wait."}</Notice>}
             <div className="grid gap-3 sm:grid-cols-2">
               <Card className="p-4">
                 <div className="text-xs text-muted">Worker</div>
-                <div className="mt-1 flex items-center gap-2 text-[14px] font-semibold"><Dot tone={worker.online ? "ok" : "err"} pulse={worker.online} />{worker.online ? "Running" : "Not running"}</div>
+                <div className="mt-1 flex items-center gap-2 text-[14px] font-semibold"><Dot tone={worker.macOnline ? "ok" : worker.cloudOnline ? "warn" : "err"} />{worker.macOnline && worker.cloudOnline ? "Mac and cloud running" : worker.cloudOnline ? "Mac off, cloud running" : worker.macOnline ? "Mac running" : "Not running"}</div>
                 <div className="mt-1 text-xs text-muted">{worker.queue.queued} queued · {worker.queue.running} running · {worker.queue.failed_24h} failed in 24h</div>
               </Card>
               <Card className="p-4">

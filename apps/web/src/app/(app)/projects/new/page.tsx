@@ -27,7 +27,7 @@ export default async function NewProject() {
         }}
         openaiModels={(conns.find((c) => c.provider === "openai_api")?.config?.models as string[] | undefined) ?? []}
         profile={{ name: (profile.profile as { full_name?: string }).full_name ?? "", signature: (profile.profile as { signature?: string }).signature ?? "", facts: profile.facts.filter((f) => f.status === "confirmed").length }}
-        workerOnline={worker.online}
+        workerOnline={worker.macOnline}
       />
     </>
   );
