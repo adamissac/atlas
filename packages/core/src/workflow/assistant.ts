@@ -47,6 +47,10 @@ export async function postAssistantMessage(sql: Sql, workspaceId: string, conten
   return m.id as string;
 }
 
+const SEARCH_NOISE = new Set(("email emails mail draft drafts message messages reply replies replied send sent make made write wrote rewrite shorter longer nicer formal casual warm " +
+  "project projects people person persons prof profs professor professors find found show tell give want need help please thanks follow following later remember note notes " +
+  "mention change changed update pause resume start stop create which what when where there their them this that these those earlier before after yesterday today future").split(" "));
+
 /** The records one question needs: what is selected, the project's tracker, matching mail and people, memory, recent activity. */
 async function gather(sql: Sql, workspaceId: string, m: { id: string; content: string; project_id: string | null; context: AssistantContext }) {
   const out: string[] = [];
@@ -98,7 +102,8 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   out.push(`## SELECTED (what the user is looking at now; "this", "him", "that email" mean this)\n${selected.join("\n\n") || `Nothing selected. Page: ${c.path || "unknown"}`}`);
 
   // Search across the whole workspace for what the message names: people, mail the user sent or received, drafts.
-  const terms = keywords(m.content, 12).filter((w) => w.length >= 4).slice(0, 6);
+  // Words every request contains ("make his email shorter") would match half the workspace and bury the real answer.
+  const terms = keywords(m.content, 12).filter((w) => w.length >= 4 && !SEARCH_NOISE.has(w)).slice(0, 6);
   if (terms.length) {
     const like = terms.map((t) => `%${t}%`);
     const people = await sql`select c.id, c.full_name, o.name as org from contacts c left join organizations o on o.id = c.organization_id
@@ -141,7 +146,7 @@ Answering
 - If the records do not hold the answer, say what you could not find. Never invent a person, an email, a reply, a date or a number.
 - Search the web only when they ask about something outside these records (who a person is, what a company does, a topic, "research him"). Say what you found in a few lines and give the page address for each fact. Never search for anything the records already answer.
 - Do not comment on what the records lack, how they are stored, or how sure you are, unless that is the answer to what they asked.
-- "this", "him", "her", "that email", "these people" mean SELECTED when something is selected, otherwise what was last discussed. If two different records fit and picking wrong would matter, ask one short question and take no action.
+- "this", "him", "her", "that email", "these people" mean SELECTED when something is selected, otherwise what was last discussed. Inside a project, they mean people and emails of that project, never another project's. If two different records fit and picking wrong would matter, ask one short question and take no action.
 - When asked who to follow up with or which are best, rank from the records (match, whether they replied, how long since the email went out) and give the reason for each in a few words.
 
 Doing things

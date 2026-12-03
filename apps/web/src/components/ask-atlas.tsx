@@ -12,11 +12,14 @@ type Message = { id: string; role: "user" | "agent" | "system"; content: string;
 type Project = { id: string; title: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Turns [name](/path) into a link. Only paths inside Atlas become links; anything else stays text. */
+/** Turns [name](/path) into a link inside Atlas, and [name](https://…) into a link that opens in a new tab. Anything else stays text. */
 function rich(text: string): ReactNode[] {
-  return text.split(/(\[[^\]\n]+\]\(\/[^)\s]*\))/g).map((part, i) => {
-    const m = part.match(/^\[([^\]]+)\]\((\/[^)\s]*)\)$/);
-    return m ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link> : <Fragment key={i}>{part}</Fragment>;
+  return text.split(/(\[[^\]\n]+\]\((?:\/|https:\/\/)[^)\s]*\))/g).map((part, i) => {
+    const m = part.match(/^\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]*)\)$/);
+    if (!m) return <Fragment key={i}>{part}</Fragment>;
+    return m[2].startsWith("/")
+      ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link>
+      : <a key={i} href={m[2]} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">{m[1]}</a>;
   });
 }
 

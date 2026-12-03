@@ -37,6 +37,13 @@ const cases: [string, AssistantContext][] = [
   ["find the email to researcher 3", {}],
   ["pause this", { projectId: project }],
   ["add a note for him: met at the career fair", { projectId: project, contactId: row.contact }],
+  // No one is selected and the project has several people: the right answer is one short question, and no action.
+  ["make his email shorter", { projectId: project }],
+  // Outside the records: should search the web, give page addresses, and take no action.
+  ["who is Ken Goldberg at Berkeley n what does his lab work on", {}],
+  // Points at earlier context instead of saying the thing: must be proposed for a yes, not saved.
+  ["yeah do that for all future emails", { projectId: project, draftId: row.draft }],
+  ["dont follow up with him", { projectId: project, contactId: row.contact }],
 ];
 const only = process.argv[2];
 for (const [text, ctx] of cases) if (!only || text.includes(only)) await ask(text, ctx);
