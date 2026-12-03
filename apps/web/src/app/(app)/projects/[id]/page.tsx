@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { answerQuestionAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, bulkResultStatusAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -311,7 +311,12 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div className="space-y-2">
-      <div className="flex justify-end gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+        <ActionForm id="bulk-results" action={bulkResultStatusAction} resetOnSuccess className="mr-auto flex flex-wrap items-center gap-2">
+          <span className="text-muted">Tick results, then mark them</span>
+          <Select name="status" defaultValue="dismissed" className="w-32" aria-label="Mark ticked results as">{USER_STATUS.filter(([v]) => opp || v !== "applied").map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+          <Submit variant="secondary">Mark ticked</Submit>
+        </ActionForm>
         <a href={`/api/projects/${p.id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
         <a href={`/api/projects/${p.id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
       </div>
@@ -321,6 +326,7 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         return (
           <Card key={r.id} className={r.user_status === "dismissed" ? "p-4 opacity-50" : "p-4"}>
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <input type="checkbox" name="ids" value={r.id} form="bulk-results" aria-label={`Tick ${r.title}`} />
               <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:text-accent">{r.title}<ExternalLink size={11} /></a>
               {d.organization && <span className="text-xs text-muted">· {d.organization}</span>}
               {r.verification_status === "verified" ? <Badge tone="ok">Verified</Badge> : r.verification_status === "partially_verified" ? <Badge tone="warn">Partly verified</Badge> : <Badge tone="warn">Unverified</Badge>}

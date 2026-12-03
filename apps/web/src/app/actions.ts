@@ -94,6 +94,14 @@ export async function createProjectAction(input: core.ProjectInput & { start?: b
 }
 
 /** The user's own tracking state for a Research / Opportunities result. */
+export async function bulkResultStatusAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const status = z.enum(["new", "interested", "applied", "dismissed"]).parse(s(fd, "status"));
+    const n = await core.markResults(db(), ctx.workspaceId, fd.getAll("ids").map(String), status);
+    if (!n) throw new Error("Tick at least one result first.");
+    return done(`${n} marked ${status}`);
+  });
+}
 export async function resultStatusAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const status = z.enum(["new", "interested", "applied", "dismissed"]).parse(s(fd, "status"));

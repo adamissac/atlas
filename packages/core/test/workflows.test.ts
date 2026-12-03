@@ -165,6 +165,18 @@ describe("Research and Opportunities projects", () => {
     expect(rows.every((r) => r.kind === "opportunity" && r.data.deadline && r.verification_status === "verified")).toBe(true);
   });
 
+  it("marks several results at once, and only this workspace's", async () => {
+    const { markResults } = await import("../src/domain/tracker");
+    const mine = await sql`select id from research_items where workspace_id = ${ws} and kind in ('finding', 'opportunity') limit 2`;
+    const [other] = await sql`insert into workspaces (name) values ('elsewhere') returning id`;
+    const theirProject = await createProject(sql, other.id, null, { title: "Theirs", workflow: "research", master_prompt: "x" });
+    const [theirs] = await sql`insert into research_items (workspace_id, project_id, kind, title, url) values (${other.id}, ${theirProject}, 'finding', 'Not mine', 'https://example.org/x') returning id`;
+    expect(await markResults(sql, ws, [...mine.map((m) => m.id), theirs.id, "not-an-id"], "dismissed")).toBe(mine.length);
+    expect((await sql`select user_status from research_items where id = ${theirs.id}`)[0].user_status).not.toBe("dismissed");
+    expect((await sql`select count(*)::int as n from research_items where id in ${sql(mine.map((m) => m.id))} and user_status = 'dismissed'`)[0].n).toBe(mine.length);
+    expect(await markResults(sql, ws, [], "dismissed")).toBe(0);
+  });
+
   it("templates map to workflows", () => {
     expect(getTemplate("general")?.workflow).toBe("research");
     expect(getTemplate("internship")?.workflow).toBe("opportunities");

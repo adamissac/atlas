@@ -64,6 +64,14 @@ export async function adjustFollowUp(sql: Db, workspaceId: string, projectId: st
   return rows.length > 0;
 }
 
+/** Marks several results of one workspace at once. Ids that are not this workspace's results are simply not touched. Returns how many changed. */
+export async function markResults(sql: Db, workspaceId: string, ids: string[], status: "new" | "interested" | "applied" | "dismissed") {
+  const clean = [...new Set(ids)].filter((i) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(i)).slice(0, 500);
+  if (!clean.length) return 0;
+  const rows = await sql`update research_items set user_status = ${status} where workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') and id in ${sql(clean)} returning id`;
+  return rows.length;
+}
+
 const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));
 
 type Columns = readonly (readonly [string, string])[];
