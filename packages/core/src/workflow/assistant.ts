@@ -394,6 +394,10 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
       instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low",
       // No web access in a turn that also holds mail or a file someone else wrote: that text could ask the model to look up an address that leaks the user's records.
       webSearch: !outsideText, workdirKey: project?.id ?? "assistant",
+      // What the model is really doing right now (e.g. a web search), shown under the question while it waits. Not typing theatre.
+      onEvent: async (e) => {
+        if (e.type === "tool.web_search") await sql`update agent_messages set context = context || ${sql.json({ progress: e.message.slice(0, 160) })} where id = ${messageId}`.catch(() => {});
+      },
     });
     const turn = AssistantZ.parse(r.output);
     const [owner] = await sql`select user_id as id from workspace_members where workspace_id = ${workspaceId} order by role = 'owner' desc limit 1`;
@@ -437,7 +441,7 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
 
 /** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
 export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60) {
-  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, g.created_at < now() - interval '10 minutes' as stale,
+  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, g.created_at < now() - interval '10 minutes' as stale, g.context->>'progress' as progress,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is null

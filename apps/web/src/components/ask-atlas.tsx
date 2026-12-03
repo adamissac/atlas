@@ -8,7 +8,7 @@ import { askAtlasAction, newChatAction, resolveAtlasAction, retryAtlasAction } f
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
-type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; actions: Act[] };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
 type Project = { id: string; title: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -167,7 +167,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ))}
           </div>
         ))}
-        {waiting && <p className="text-xs text-muted">{macOnline ? "Atlas is working on it…" : "Waiting for your Mac. The AI runs there, so the answer comes when it is on."}</p>}
+        {waiting && <p className="text-xs text-muted">{!macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
         {!waiting && working && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
         {error && <p role="alert" className="text-xs text-err">{error}</p>}
         <div ref={bottom} />
@@ -179,7 +179,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"
             className={`${inputCls} resize-none border-0 bg-transparent p-1 focus:border-0`}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } if (e.key === "Escape") onClose(); }}
           />
           <button type="button" onClick={send} disabled={busy || !text.trim()} aria-label="Send" className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-fg disabled:opacity-40"><ArrowUp size={16} /></button>
         </div>
