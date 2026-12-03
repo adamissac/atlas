@@ -4,7 +4,7 @@ const STOP = new Set(("a an and are as at be been but by can could did do does d
   "pls please so some than that the their them then there these they this to too u up ur us was we were what when which who why will with would you your yall im ive id " +
   "about also any each more most much other should such very").split(" "));
 /** Words that say what to do with a thing, not what the thing is ("never mention my GPA" is about "gpa"). */
-const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing never ever again anymore stop avoid neither either nor".split(" "));
+const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing never ever again anymore stop avoid neither either nor anything something everything stuff thing things fact facts being having related regarding details info information".split(" "));
 /** "…in this project", "…in future emails": where a rule applies, not what it is about. */
 const SCOPE = /\b(in|from|for|on)\s+(this|the|these|those|future|all|any|my|our)?\s*(project|projects|emails?|messages?|drafts?|outreach)\b/gi;
 
@@ -44,7 +44,11 @@ function sentences(text: string): string[] {
 
 /** The things one "never mention" rule names. Usually one. "my GPA or my SAT score" is two; "that I work at Ernst and Young" is one. */
 function ruleSubjects(rule: string): string[][] {
-  const subject = (t: string) => keywords(t.replace(SCOPE, " ")).filter((w) => !VERBS.has(w)).slice(0, 6).map(stem);
+  const subject = (t: string) => {
+    const all = keywords(t.replace(SCOPE, " ")).filter((w) => !VERBS.has(w));
+    const named = all.filter((w) => !/^[\d.]+$/.test(w)); // "my 2.9 GPA" is about the GPA, whatever number the email gives
+    return (named.length ? named : all).slice(0, 6).map(stem);
+  };
   const lists = rule.split(/[,;/&]|\bor\b|\bnor\b/i).flatMap((part) => {
     // "and" joins a list only when both sides look alike ("GPA and SAT"); otherwise it is part of a name or phrase.
     const sides = part.split(/\band\b/i).map(subject);

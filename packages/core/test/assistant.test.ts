@@ -89,6 +89,11 @@ describe("text checks", () => {
     expect(hit("You can reach me by email.", "my email")).toBe(true); // "email" is a subject here, not a scope word
     expect(hit("My GPA is 3.9.", "my gpa in this project")).toBe(true); // "in this project" says where the rule applies
     expect(hit("My GPA is 3.9.", "my gpa in future emails")).toBe(true);
+    expect(hit("I manage a health condition.", "anything about my health")).toBe(true); // filler words are not the subject
+    expect(hit("My GPA is 3.1.", "my 2.9 GPA")).toBe(true); // the number in the rule is not required
+    expect(hit("I am on a student visa.", "that I'm on a visa")).toBe(true);
+    expect(hit("I was fired from Acme last year.", "being fired from Acme")).toBe(true);
+    expect(hit("I enjoy research.", "anything about my health")).toBe(false);
   });
   it("tells a supported claim from an unsupported one", () => {
     const record = ["Benchmarked Adam and SGD optimizers on small transformer language models"];
