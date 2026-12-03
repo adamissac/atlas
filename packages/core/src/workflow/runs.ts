@@ -1,6 +1,6 @@
 import type { Db, Sql } from "../db/client";
 import { audit, emitEvent, notify } from "../domain/events";
-import { getProject, setProjectStatus } from "../domain/projects";
+import { getCurrentPrompt, getProject, setProjectStatus } from "../domain/projects";
 import { assertTransition, RunTransitions } from "../domain/state";
 import { cancelProjectJobs, enqueue } from "./queue";
 
@@ -17,6 +17,7 @@ export async function startProject(sql: Sql, workspaceId: string, projectId: str
     if (p.status === "archived") throw new Error("Archived projects cannot run.");
     let run = await getLiveRun(tx, projectId);
     if (run && ["queued", "running"].includes(run.status)) return run.id as string;
+    if (!p.objective?.trim() && !(await getCurrentPrompt(tx, projectId)).content.trim()) throw new Error("Describe what you want Atlas to do before starting.");
     if (run && run.status === "paused") {
       assertTransition("run", RunTransitions, run.status, "queued");
       // New generation: any step job queued before the pause is now stale and exits without writing.
