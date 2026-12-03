@@ -166,7 +166,7 @@ export const LessonZ = z.object({ preference: z.string().max(300).nullable(), wh
 
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
-  "add_note", "set_next_action", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+  "add_note", "set_next_action", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
   actions: {

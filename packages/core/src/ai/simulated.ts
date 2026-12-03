@@ -130,6 +130,8 @@ export class SimulatedProvider implements AIProvider {
         : /^pause/i.test(last) ? [act("pause_project")]
         : /^(resume|start)/i.test(last) ? [act("resume_project")]
         : /create a project|new project/i.test(last) ? [act("create_project", last)]
+        : /no follow.?up/i.test(last) ? [act("no_follow_up")]
+        : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];
       output = { reply: `Simulated reply to: ${last}`, actions };
@@ -137,6 +139,6 @@ export class SimulatedProvider implements AIProvider {
       output = { reply: "Simulated agent reply.", actions: [] };
     }
     if (f === "bad_output") output = { nonsense: true };
-    return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: 1, durationMs: 1 };
+    return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: req.schemaName === "assistant_turn" ? 0 : 1, durationMs: 1 };
   }
 }

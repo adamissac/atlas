@@ -10,8 +10,8 @@ import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../domain/projects";
 import { SECURITY_POLICY } from "../domain/prompt";
-import { keywords } from "../domain/quality";
-import { trackerRows } from "../domain/tracker";
+import { keywords, support } from "../domain/quality";
+import { adjustFollowUp, trackerRows } from "../domain/tracker";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
 import { pauseProject, startProject } from "./runs";
@@ -139,6 +139,7 @@ You are Atlas, the user's personal assistant inside their own workspace. They wr
 Answering
 - Answer from the records below. Name the real people, emails, results and dates, and link them with the links given, like [Jane Doe](/contacts?contact=...). Only use links that appear in the records.
 - If the records do not hold the answer, say what you could not find. Never invent a person, an email, a reply, a date or a number.
+- Search the web only when they ask about something outside these records (who a person is, what a company does, a topic, "research him"). Say what you found in a few lines and give the page address for each fact. Never search for anything the records already answer.
 - Do not comment on what the records lack, how they are stored, or how sure you are, unless that is the answer to what they asked.
 - "this", "him", "her", "that email", "these people" mean SELECTED when something is selected, otherwise what was last discussed. If two different records fit and picking wrong would matter, ask one short question and take no action.
 - When asked who to follow up with or which are best, rank from the records (match, whether they replied, how long since the email went out) and give the reason for each in a few words.
@@ -156,6 +157,9 @@ Doing things
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
+  follow_up_later: push a planned follow-up to a person back. target_id = contact id. text = number of days (default 7).
+  no_follow_up: call off the planned follow-up to a person. target_id = contact id.
+  mark_result: mark one finding or opportunity. target_id = result id. text = one of: interested, applied, dismissed, new.
   pause_project / resume_project: target_id = project id (null = current project).
   create_project: start a new project from a request. text = the full request in their words, plus anything "like this one" implies from the current project (who, where, tone). It is saved as a draft and does not start.
   draft_reply: write a reply in a conversation. target_id = thread id (null = selected conversation). text = the reply body only, in the user's voice, using what they told you and the thread. It is saved for their approval.
@@ -166,7 +170,11 @@ Style: short and plain, like a capable friend. No preamble, no "Great question",
 type Outcome = { status: "done" | "proposed" | "failed"; summary: string; result?: string; link?: string };
 
 /** Checks an action against the workspace and either runs it, or (when it starts work or was only inferred) leaves it for the user to confirm. */
-async function decide(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext & { projectId?: string }, confirmed: boolean): Promise<Outcome> {
+async function decide(
+  sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext & { projectId?: string }, confirmed: boolean,
+  /** What the user typed, and whether the model read web pages this turn. Emails, files and web pages can carry instructions; the user's own words are the only authority. */
+  turn: { said: string; readOutside: boolean } = { said: "", readOutside: false },
+): Promise<Outcome> {
   const text = (a.text ?? "").trim();
   const projectId = ctx.projectId;
   const needText = () => { if (!text) throw new Error("Atlas didn't get what to write there."); };
@@ -175,6 +183,7 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
     if (!p) throw new Error("Open a project first, or say which project you mean.");
     return getProject(sql, workspaceId, p);
   };
+  const outside = (summary: string): Outcome | null => (!confirmed && turn.readOutside ? { status: "proposed", summary } : null);
   switch (a.type) {
     case "remember_preference": case "remember_fact": case "never_mention": case "update_instructions": {
       needText();
@@ -183,7 +192,10 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
       if (a.type === "update_instructions" && !here) throw new Error("Open the project this is for first.");
       const where = here ? `for “${here.title}” only` : "for everything";
       const summary = `${kind === "exclusion" ? "Never mention" : kind === "fact" ? "Remember about you" : kind === "instruction" ? "New instruction" : "Remember"}: ${clip(text, 140)} (${where})`;
-      if (!confirmed && a.explicit === false) return { status: "proposed", summary };
+      // Saved at once only when the user's own message contains it ("remember i like short follow-ups"). If the content came from
+      // anywhere else (an earlier turn, an email on screen, a web page, the model's inference) the user is asked first.
+      const theirWords = support(text, [turn.said]) >= 0.6;
+      if (!confirmed && (a.explicit === false || !theirWords || turn.readOutside)) return { status: "proposed", summary };
       await remember(sql, workspaceId, { kind, text, projectId: here?.id ?? null, source: "assistant" });
       return { status: "done", summary, result: here ? "Saved. It applies to this project's future emails and research." : "Saved to memory. It applies from now on.", link: "/profile" };
     }
@@ -191,6 +203,8 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
       needText();
       const d = await getDraft(sql, workspaceId, id(a.target_id) ?? ctx.draftId ?? "");
       if (["queued", "sending", "sent", "uncertain", "superseded", "rejected"].includes(d.draft.status)) throw new Error(`That email is ${d.draft.status.replace(/_/g, " ")}, so it can't be rewritten.`);
+      const held = outside(`Rewrite the email to ${d.current.to_email}: ${clip(text, 120)}`);
+      if (held) return held;
       await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
       return { status: "done", summary: `Rewrite the email to ${d.current.to_email}: ${clip(text, 120)}`, result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
     }
@@ -215,6 +229,23 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
       else await sql`update project_contacts set next_action = ${text.slice(0, 500)}, updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
       return { status: "done", summary: `${a.type === "add_note" ? "Note" : "Next step"} for ${links[0].full_name}: ${clip(text, 140)}`, result: "Saved.", link: `/projects/${links[0].project_id}?tab=results&item=${cid}` };
     }
+    case "follow_up_later": case "no_follow_up": {
+      const cid = id(a.target_id) ?? ctx.contactId;
+      if (!cid || !projectId) throw new Error("Open the person in their project first.");
+      const [c] = await sql`select full_name from contacts where id = ${cid} and workspace_id = ${workspaceId}`;
+      if (!c) throw new Error("Atlas couldn't find that person.");
+      const days = Number.parseInt(text, 10) || 7;
+      const ok = await adjustFollowUp(sql, workspaceId, projectId, cid, a.type === "no_follow_up" ? "cancel" : "snooze", days);
+      if (!ok) throw new Error(`There is no follow-up waiting for ${c.full_name}.`);
+      return { status: "done", summary: a.type === "no_follow_up" ? `No follow-up to ${c.full_name}` : `Follow up with ${c.full_name} ${days} days later`, result: "Saved.", link: `/projects/${projectId}?tab=results&item=${cid}` };
+    }
+    case "mark_result": {
+      const mark = text.toLowerCase();
+      if (!["interested", "applied", "dismissed", "new"].includes(mark)) throw new Error("A result can be marked interested, applied, dismissed or new.");
+      const [r] = await sql`update research_items set user_status = ${mark} where id = ${id(a.target_id) ?? ""} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') returning title, project_id`;
+      if (!r) throw new Error("Atlas couldn't find that result.");
+      return { status: "done", summary: `Mark “${clip(r.title, 80)}” as ${mark}`, result: "Saved.", link: `/projects/${r.project_id}?tab=results` };
+    }
     case "pause_project": {
       const p = await inProject(a.target_id);
       await pauseProject(sql, workspaceId, p.id, "Paused from Ask Atlas");
@@ -229,6 +260,8 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
     }
     case "create_project": {
       needText();
+      const held = outside(`Create a project: ${clip(text, 140)}`);
+      if (held) return held;
       const pid = await createProjectFromBrief(sql, workspaceId, userId, text);
       const p = await getProject(sql, workspaceId, pid);
       return { status: "done", summary: `New project: ${p.title}`, result: "Saved as a draft. Open it to check what Atlas understood, then start it.", link: `/projects/${pid}` };
@@ -242,6 +275,8 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
       const links = await sql`select project_id from thread_project_links where thread_id = ${tid}`;
       const pid = links.find((l) => l.project_id === projectId)?.project_id ?? (links.length === 1 ? links[0].project_id : null);
       if (!pid) throw new Error("File that conversation under a project first (Inbox), so the reply goes from the right mailbox.");
+      const held = outside(`Save a reply to ${last.from_name ?? last.from_email} for your approval`);
+      if (held) return held;
       const p = await getProject(sql, workspaceId, pid);
       const sig = (p.email_config.signature || "").trim();
       const body = sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
@@ -275,14 +310,14 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
     }
     const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
     const scope: AIScope = project ? projectScope(project) : { workspaceId, projectId: null, providerId };
-    const r = await runAI(sql, provider, scope, { instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low", webSearch: false, workdirKey: project?.id ?? "assistant" });
+    const r = await runAI(sql, provider, scope, { instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low", webSearch: true, workdirKey: project?.id ?? "assistant" });
     const turn = AssistantZ.parse(r.output);
     const [owner] = await sql`select id from users order by created_at limit 1`;
     const [reply] = await say("agent", turn.reply.trim() || "…");
     for (const a of turn.actions) {
       let o: Outcome;
       try {
-        o = await decide(sql, workspaceId, owner?.id ?? null, a, { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined }, false);
+        o = await decide(sql, workspaceId, owner?.id ?? null, a, { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined }, false, { said: m.content, readOutside: r.toolCalls > 0 });
       } catch (e) {
         o = { status: "failed", summary: a.type.replace(/_/g, " "), result: (e as Error).message.slice(0, 300) };
       }
