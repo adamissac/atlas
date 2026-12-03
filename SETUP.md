@@ -16,9 +16,11 @@ pnpm bootstrap                             # writes .env (0600) and migrates
 Run:
 
 ```bash
-pnpm dev            # http://localhost:3000
-pnpm worker:dev     # second terminal
+./atlas start       # web app (127.0.0.1:3000) + worker in the background
+./atlas stop
 ```
+
+For development with reload, use `pnpm dev` and `pnpm worker:dev` in two terminals instead.
 
 To keep both running in the background on macOS (they restart at login and on crash):
 
@@ -48,7 +50,7 @@ Google does not let tools create Gmail OAuth clients automatically, so this is a
    GOOGLE_CLIENT_ID=...apps.googleusercontent.com
    GOOGLE_CLIENT_SECRET=...
    ```
-6. Restart `pnpm dev`, open **Integrations → Connect Gmail**, and approve the consent screen.
+6. Run `./atlas restart`, open **Integrations → Connect Gmail**, and approve the consent screen.
 
 Notes:
 - In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "reconnect required" when that happens; click Connect Gmail again. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
@@ -100,6 +102,6 @@ Both the deployed app and your local worker must use the same `DATABASE_URL` and
 
 ## 7. Verifying the installation
 
-- `/onboarding` shows a live checklist and diagnostics (database, encryption key, storage, OAuth configuration).
+- **Settings › Setup** shows what's connected; **Settings › Diagnostics** checks the database, encryption key, storage, OAuth configuration, worker and Codex sign-in.
 - `/api/health` returns `{"ok":true,"database":"up","worker":"online|offline"}`.
-- `pnpm test` runs 32 tests against a scratch database (`atlas_test`).
+- `pnpm test` runs the test suite against a scratch database (`atlas_test`).

@@ -15,7 +15,8 @@ Guidance for AI coding agents working in this repository.
 pnpm typecheck        # must stay clean
 pnpm test             # vitest; needs Postgres at TEST_DATABASE_URL (default postgres://postgres@localhost:5432/atlas_test)
 pnpm build            # next build
-pnpm dev / pnpm worker:dev
+pnpm lint             # oxlint
+./atlas start|stop    # run web + worker locally (pnpm dev / pnpm worker:dev for reload)
 ```
 
 ## Invariants: do not break

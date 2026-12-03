@@ -50,14 +50,15 @@ Statuses:
 
 | Item | Status |
 |---|---|
-| Node version (README 22+, engines >=20) | open |
-| `lint` is only `tsc` | open |
-| CI workflow | open |
+| Node version (README 22+, engines >=20) | fixed: `.nvmrc` = 22, `engines.node` = `>=22 <23` |
+| `lint` is only `tsc` | fixed: `pnpm lint` runs oxlint (correctness rules, unused vars, React hooks, Next.js) with warnings denied. ESLint was tried first; typescript-eslint doesn't support the repo's TypeScript 7. |
+| CI workflow | added: `.github/workflows/ci.yml` (Postgres 16 service; typecheck, lint, test, build). Build verified without a `.env`. |
 | Migration runner has no lock | fixed (advisory lock per migration) |
 | Custom pricing in Settings not read by `estimateCost` | fixed (Settings shows the built-in table only; message no longer promises custom prices) |
 | OpenAI adapter uses `store: true` | fixed (`store: false`; no server-side sessions needed) |
 | Follow-ups don't confirm mailbox freshness | fixed (sync must succeed or follow-ups wait) |
-| Stale docs | open |
+| Stale docs | fixed: `DEVELOPMENT_STATE.md` and `IMPLEMENTATION_STATUS.md` removed (contradicted the code: wizard, `/onboarding`, test counts); their content lives here. README/SETUP/CLAUDE.md updated for `./atlas`. |
+| Launcher | added: `./atlas start/stop/restart/status/logs` (127.0.0.1 only, pid files in `.atlas/run`, rebuilds only when source changed). Tested: start → health OK → stop leaves no processes. |
 
 ## Simplification
 
@@ -70,7 +71,17 @@ Statuses:
 | Single-page project creation (wizard removed) | done: `projects/new/project-form.tsx`; required: title, objective, who to find, master prompt, documents, AI, email account; everything else under "Advanced" with defaults. Required fields are also enforced in `createProjectAction`. |
 | Project page shows research queue and past-email search coverage | done |
 | Dead code removed | `analytics()`, `verifyNameOnPage`, `overrideProvider`, `PROVIDER_LABEL`, `setProjectContactStatus`, `emailDomain`, `JobTransitions`, Microsoft config. No unused runtime dependencies found. |
-| Duplicate docs | open (see Maintainability) |
+| Duplicate docs | done (see Maintainability) |
+
+## Resources created
+
+| Resource | Where | Notes |
+|---|---|---|
+| GitHub repo `adamissac/atlas` (private) | GitHub | Source only. Branch `remediation` holds this work; `main` untouched. |
+| Postgres databases `atlas`, `atlas_test`, `atlas_sim` | Local Postgres in the temporary cloud dev container | Development and test only; gone when the container is reclaimed |
+| Session environment "atlas" | Claude Code cloud environment settings | Allows the OpenAI, arXiv, OpenAlex, Semantic Scholar, DBLP and Georgia Tech hosts |
+
+No Supabase, Vercel, Railway or Google Cloud resources were created, changed or deleted in this pass.
 
 ## Live verification (Phase 6)
 

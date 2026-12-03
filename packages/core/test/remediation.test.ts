@@ -199,7 +199,7 @@ describe("F06 Gmail draft lifecycle", () => {
 
   it("records a draft the user sent from Gmail as that project's sent email", async () => {
     const mb = simulatedMailbox(MAILBOX);
-    const { draftId, to } = await newDraft();
+    const { draftId } = await newDraft();
     await processOutbox(sql, (await requestProviderDraft(sql, ws, draftId, accountId))!);
     const [o] = await sql`select provider_draft_id from outbox_jobs where draft_id = ${draftId} and mailbox_state = 'active'`;
     mb.sendDraftFromMailbox(o.provider_draft_id);

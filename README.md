@@ -1,54 +1,52 @@
 # Atlas
 
-A personal AI workflow and outreach platform. You define **projects** (an objective, a master prompt, target criteria, your files and limits). A durable **worker** runs each project's goal loop: it researches candidates, verifies them against primary sources, writes individually personalized emails with your real attachments, and puts every email in an **approval queue**. Nothing is sent until you approve that exact version and click send. Replies are synced, associated with the right project and classified.
+A personal outreach assistant. You create a **project** (an objective, a master prompt, who to find, which of your files to use). A **worker** on your computer researches people, verifies them against their own pages, and writes a personalized email for each, with your résumé attached. Every email waits in **Approvals**. Nothing is sent until you approve that exact version and press Send. Replies sync back and are filed under the right project.
 
-The product name is configurable (`ATLAS_PRODUCT_NAME`).
+## Start and stop
 
-## Quick start (local)
-
-Requirements: Node 22+, pnpm 10+, PostgreSQL 15+ (or a Supabase project).
+Requirements: Node 22 (`.nvmrc`), pnpm 10 (`corepack enable`), PostgreSQL 15+ running locally.
 
 ```bash
-pnpm install
-pnpm bootstrap          # creates .env with a fresh encryption key, runs migrations
-pnpm dev                # web app on http://localhost:3000
-pnpm worker:dev         # in a second terminal: the worker that runs agents and sends approved mail
+./atlas start      # first run creates .env, migrates, builds; then prints http://localhost:3000
+./atlas stop
+./atlas status     # what's running
+./atlas logs       # follow web + worker logs
 ```
 
-Open http://localhost:3000, create your owner account, and follow the setup checklist (`/onboarding`).
+The web app listens on 127.0.0.1 only. Logs are in `.atlas/logs/`.
 
-To try everything without real accounts, add `ATLAS_ENABLE_SIMULATED_PROVIDERS=1` to `.env`: a simulated AI provider and mailbox with fictional data become available. They never contact anyone.
+Open http://localhost:3000, create your owner account, then follow **Settings › Setup**.
 
-## What you need to connect for real use
+## Connect
 
 | | How | Cost |
 |---|---|---|
-| **Gmail** | Create a Google OAuth client (SETUP.md §2), then Integrations → Connect Gmail | Free |
-| **Codex (default AI)** | On the worker machine: `codex login` (uses your ChatGPT plan), then Integrations → Check now | Included in your ChatGPT plan's Codex limits |
-| **OpenAI API (optional)** | Integrations → paste an API key; set a per-project budget | Paid per token |
+| **Gmail** | Create a Google OAuth client (SETUP.md §2), put it in `.env`, then Integrations › Connect Gmail | Free |
+| **ChatGPT (Codex)**, the default AI | On this computer: `npx codex login`, then Settings › Diagnostics › Check | Your ChatGPT plan's Codex usage |
+| **OpenAI API** (optional) | Integrations › paste a key; each project needs a spending limit | Paid per token |
 
-## Commands
+Not implemented: Outlook, Google Sheets sync (use the Excel/CSV export).
+
+To try Atlas with fictional data and no accounts, set `ATLAS_ENABLE_SIMULATED_PROVIDERS=1` in `.env`.
+
+## Stopping outreach
+
+- **Settings › Pause all** stops every project and cancels emails that haven't gone out. **Resume** clears it.
+- **Integrations › Disconnect** revokes the Gmail token.
+
+## Development
 
 | Command | What it does |
 |---|---|
-| `pnpm bootstrap` | Create/complete `.env` and migrate the database |
-| `pnpm dev` / `pnpm build` / `pnpm start` | Web app |
-| `pnpm worker:dev` / `pnpm worker:start` | Worker |
+| `pnpm dev` / `pnpm worker:dev` | Web app and worker with reload |
+| `pnpm typecheck` / `pnpm lint` / `pnpm test` / `pnpm build` | Checks (also run in CI) |
 | `pnpm db:migrate` | Apply migrations |
-| `pnpm test` | Unit + integration tests (needs Postgres; uses `TEST_DATABASE_URL`, default `postgres://postgres@localhost:5432/atlas_test`) |
-| `pnpm typecheck` | Type-check all packages |
-| `scripts/launchd.sh install` | macOS: run web app + worker in the background at login |
 
-## Stopping everything
+Tests need Postgres at `TEST_DATABASE_URL` (default `postgres://postgres@localhost:5432/atlas_test`).
 
-- **Pause all workflows:** Settings → *Pause all workflows* (pauses every project and cancels sends that haven't started).
-- **Stop the worker:** Ctrl-C, or `scripts/launchd.sh uninstall`. Queued work waits safely in the database.
-- **Revoke Gmail:** Integrations → Disconnect (revokes the token), or https://myaccount.google.com/permissions.
+## Docs
 
-## Documentation
-
-- [SETUP.md](SETUP.md): installation, Google OAuth, Codex, deployment
+- [SETUP.md](SETUP.md): installation, Google OAuth, Codex
 - [ARCHITECTURE.md](ARCHITECTURE.md): components, data model, goal loop, outbox
 - [SECURITY.md](SECURITY.md): threat model and safeguards
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md): what works, what's verified, what's missing
-- [DEVELOPMENT_STATE.md](DEVELOPMENT_STATE.md): resources created, current state, next steps
+- [REMEDIATION.md](REMEDIATION.md): audit findings, what's fixed and tested, what's verified live, resources created

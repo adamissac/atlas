@@ -12,7 +12,12 @@
     "db:migrate": "pnpm --filter @atlas/core migrate",
     "test": "pnpm --filter @atlas/core test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm --filter @atlas/web lint"
+    "lint": "oxlint --deny-warnings apps packages"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "devDependencies": {
+    "oxlint": "^1.96.0"
+  }
 }

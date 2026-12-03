@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Atlas launcher. Runs the web app and the worker on this computer.
+#   ./atlas start    set up if needed, migrate, build if needed, start both, print the URL
+#   ./atlas stop     stop both
+#   ./atlas status   show what's running
+#   ./atlas logs     follow both logs
+# The web app listens on 127.0.0.1 only, so nothing outside this computer can reach it.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+RUN="$ROOT/.atlas/run"
+LOGS="$ROOT/.atlas/logs"
+PORT="${ATLAS_PORT:-3000}"
+mkdir -p "$RUN" "$LOGS"
+cd "$ROOT"
+
+alive() { [[ -f "$RUN/$1.pid" ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+
+need() { command -v "$1" >/dev/null || { echo "✗ $1 is not installed. $2"; exit 1; }; }
+
+start() {
+  need node "Install Node 22 (see .nvmrc)."
+  need pnpm "Run: corepack enable"
+  [[ -d node_modules ]] || pnpm install --frozen-lockfile
+  [[ -f .env ]] || node scripts/setup.mjs
+  pnpm -s db:migrate >/dev/null || { echo "✗ Can't reach the database. Is Postgres running? Check DATABASE_URL in .env."; exit 1; }
+  # Rebuild when the source is newer than the last build.
+  if [[ ! -f apps/web/.next/BUILD_ID ]] || [[ -n "$(find apps/web/src packages/core/src -newer apps/web/.next/BUILD_ID -type f -print -quit)" ]]; then
+    echo "Building the web app…"; pnpm -s build >"$LOGS/build.log" 2>&1 || { echo "✗ Build failed; see .atlas/logs/build.log"; exit 1; }
+  fi
+  if alive web; then echo "• Web app already running"; else
+    (cd apps/web; nohup node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT" >>"$LOGS/web.log" 2>&1 & echo $! >"$RUN/web.pid")
+  fi
+  if alive worker; then echo "• Worker already running"; else
+    (cd apps/worker; nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid")
+  fi
+  for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done
+  curl -fs "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 || { echo "✗ The web app didn't start; see .atlas/logs/web.log"; exit 1; }
+  echo "✓ Atlas is running: http://localhost:$PORT"
+  echo "  Stop it with: ./atlas stop"
+}
+
+stop() {
+  for n in web worker; do
+    if alive "$n"; then
+      pid="$(cat "$RUN/$n.pid")"
+      kill -TERM "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+      echo "✓ Stopped $n"
+    fi
+    rm -f "$RUN/$n.pid"
+  done
+}
+
+status() {
+  for n in web worker; do alive "$n" && echo "• $n: running (pid $(cat "$RUN/$n.pid"))" || echo "• $n: stopped"; done
+  curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null && echo || true
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  status) status ;;
+  logs) tail -n 50 -f "$LOGS/web.log" "$LOGS/worker.log" ;;
+  *) echo "Usage: ./atlas start | stop | restart | status | logs"; exit 1 ;;
+esac

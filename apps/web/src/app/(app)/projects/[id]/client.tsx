@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Download, Upload } from "lucide-react";
 import { savePromptAction, savePromptTemplateAction, setProjectDocumentsAction, updateProjectAction } from "@/app/actions";
@@ -50,7 +51,7 @@ type Doc = { id: string; title: string; filename: string; category: string };
 export function ProjectFiles({ projectId, docs, assigned }: { projectId: string; docs: Doc[]; assigned: Record<string, string> }) {
   const [usage, setUsage] = useState(assigned);
   const payload = JSON.stringify(Object.entries(usage).filter(([, u]) => u).map(([documentId, u]) => ({ documentId, usage: u })));
-  if (!docs.length) return <p className="text-xs text-muted">No files yet. Add them in <a href="/files" className="underline">Files</a>.</p>;
+  if (!docs.length) return <p className="text-xs text-muted">No files yet. Add them in <Link href="/files" className="underline">Files</Link>.</p>;
   return (
     <ActionForm action={setProjectDocumentsAction} hidden={{ projectId, docs: payload }} className="space-y-2">
       {docs.map((d) => (
