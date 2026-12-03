@@ -19,6 +19,8 @@ Atlas holds your mailbox access, your documents and your outreach history. These
 ## Data minimization
 
 - Mail sync stores only messages relevant to your projects, not your whole mailbox.
+- Memory (facts, preferences, exclusions, writing examples) lives in `profile_facts`. Only items that are confirmed, enabled
+  and not private are ever retrieved for a prompt, and only the ones relevant to the task at hand.
 - Agents receive only **confirmed, non-private** profile facts and the extracted text of documents a project marks as context. `internal` documents and private facts are never sent to an AI provider.
 - Files live in owner-only local storage (mode 0600) or a **private** Supabase bucket, and are served only through authenticated routes with integrity checks.
 - Uploads: 20 MB limit, type detection by magic bytes, allow-listed types, same-origin check.
@@ -34,6 +36,12 @@ Atlas holds your mailbox access, your documents and your outreach history. These
 
 ## AI safety
 
+- **Ask Atlas cannot be steered by what it reads.** It changes data only through a fixed list of typed actions that the
+  backend validates against the workspace and runs itself; the model's text never counts as "done". Nothing it can do sends or
+  approves an email. Something to remember is saved at once only if the user's own message contains it. In any turn where mail,
+  a file or web pages were in front of the model, every action waits for the user's yes, and that turn gets no web access when
+  mail or a file is in it. Outside a project it runs on the ChatGPT plan only, never on a paid key.
+- A draft that mentions something on the user's "never mention" list fails validation and cannot be approved.
 - A fixed execution policy is prepended to every prompt and cannot be overridden by the master prompt. Among other things, it tells the agent to treat web content as untrusted data, never guess email addresses, and never invent facts about you.
 - Model output must match strict JSON schemas, and claims are independently re-verified by fetching the cited pages.
 - Web fetching blocks private, loopback and link-local addresses (SSRF protection), limits size and time, and follows only safe redirects.
