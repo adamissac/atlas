@@ -6,7 +6,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 171 tests (48 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 172 tests (48 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
@@ -42,7 +42,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | One box for asking, editing and acting; no intent dropdown | Done | The old "Ask / Tell it what to do" switch is removed |
 | Project header with status and one next action | Done | |
 | Project tabs: Overview, results, Instructions | Done | Old tab links land on the right tab |
-| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state (bounced and declined separate), search, three orders. No bulk select or keyboard navigation |
+| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state (bounced and declined separate), search, three orders. Findings and opportunities can be ticked and marked together. No bulk actions on people, no keyboard navigation |
 | Real status and counts, no filler | Done | |
 
 ## Memory and personalization

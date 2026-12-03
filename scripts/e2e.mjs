@@ -169,6 +169,21 @@ async function main() {
   await main.getByRole("link", { name: /Emails to approve/ }).waitFor();
   ok((await main.locator("ul li a").count()) >= 1, "expected emails waiting in the queue");
 
+  say("a research project: findings appear, and several can be marked at once");
+  await page.goto(URL_);
+  await main.locator("textarea").fill("what do small clinics say about appointment software");
+  await main.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL(/\/projects\/[0-9a-f-]{36}/);
+  await main.getByText("Simulated reading of").first().waitFor();
+  await main.getByRole("button", { name: "Start", exact: true }).click();
+  await main.getByRole("link", { name: /Findings/ }).click();
+  for (let i = 0; i < 45 && (await main.locator('input[name="ids"]').count()) < 2; i++) { await page.waitForTimeout(2000); await page.reload(); }
+  ok((await main.locator('input[name="ids"]').count()) >= 2, "expected at least two findings");
+  await main.locator('input[name="ids"]').nth(0).check();
+  await main.locator('input[name="ids"]').nth(1).check();
+  await main.getByRole("button", { name: "Mark ticked" }).click();
+  await main.getByText("2 marked dismissed").first().waitFor();
+
   say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
   await page.setViewportSize({ width: 375, height: 812 });
   for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {

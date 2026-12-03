@@ -9,8 +9,8 @@ simulated mailbox that cannot send.
 
 - Branch `overnight/assistant-first`, draft PR https://github.com/adamissac/atlas/pull/4, CI green on its last commit.
 - Not merged, not deployed. Production read-only check at 21:14Z: 8 migrations (0009 and 0010 not applied), 0 emails sent, healthy.
-- `pnpm test` 171 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 18 stages passed.
-- Not built: streaming answers, bulk select in lists, a screenshot as a request. Each needs more than a safe hour, or new plumbing
+- `pnpm test` 172 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 19 stages passed.
+- Not built: streaming answers, bulk actions on people, a screenshot as a request. Each needs more than a safe hour, or new plumbing
   (the AI provider interface takes text only).
 - No independent review after commit `09de838`: review agents are blocked by an API usage limit until 2027-01-01.
 
@@ -42,6 +42,10 @@ simulated mailbox that cannot send.
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- After the 8-hour mark (the goal hook asked to continue while safe work remained):
+  `2b6d44b` Tick several findings or opportunities and mark them together. Core test proves another workspace's result is not
+  touched. End-to-end stage added: a research project from one sentence → findings → two ticked → "2 marked dismissed".
 
 - `8e67f79` An earlier chat can be renamed (core test, and clicked through in the end-to-end script).
 
