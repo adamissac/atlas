@@ -43,7 +43,7 @@ export async function postAssistantMessage(sql: Sql, workspaceId: string, conten
 }
 
 /** The records one question needs: what is selected, the project's tracker, matching mail and people, memory, recent activity. */
-async function gather(sql: Sql, workspaceId: string, m: { content: string; project_id: string | null; context: AssistantContext; created_at: Date }) {
+async function gather(sql: Sql, workspaceId: string, m: { id: string; content: string; project_id: string | null; context: AssistantContext }) {
   const out: string[] = [];
   const c = m.context ?? {};
   const projects = await listProjects(sql, workspaceId);
@@ -120,7 +120,7 @@ async function gather(sql: Sql, workspaceId: string, m: { content: string; proje
   out.push(`## WHAT HAPPENED IN THE LAST 3 DAYS (newest first)\n${events.map((e) => `- ${new Date(e.created_at).toISOString().slice(0, 16).replace("T", " ")}${e.title && !m.project_id ? ` [${e.title}]` : ""}: ${clip(e.message, 200)}`).join("\n") || "(nothing)"}`);
 
   const history = await sql`select g.id, g.role, g.content, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
-    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.created_at <= ${m.created_at}
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.created_at <= (select created_at from agent_messages where id = ${m.id})
     order by g.created_at desc limit 14`;
   out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${[...history].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
   out.push(`## TODAY\n${new Date().toISOString().slice(0, 10)}`);

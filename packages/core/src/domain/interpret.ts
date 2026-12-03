@@ -23,7 +23,7 @@ export interface Understanding {
   note?: string;
 }
 
-const CONTACT = /\b(e-?mails?|reach(ing)? out|outreach|contact|cold|intros?|introduc\w*|pitch|profs?|professors?|recruiters?|investors?|founders?|customers?|interviews?|network\w*|follow(ing)? up|people|labs?|mentors?)\b/i;
+const CONTACT = /\b(e-?mails?|reach(ing)? out|outreach|contact|cold|intros?|introduc\w*|pitch|profs?|professors?|recruiters?|investors?|founders?|customers?|interviews?|network\w*|follow(ing)? up|labs?|mentors?)\b/i;
 const LISTING = /\b(internships?|scholarships?|fellowships?|jobs?|postings?|openings?|grants?|apartments?|housing|deadlines?|apply|applications?|programs?|competitions?|hackathons?|listings?|rentals?)\b/i;
 const WRITING = /\b(e-?mails?|reach(ing)? out|outreach|contact|pitch|intros?)\b/i;
 
