@@ -114,6 +114,9 @@ simulated mailbox that cannot send.
   saved (diff fold appeared, "3 things to check": length, no paper named, duplicate check coverage) and approved. About 20 s later
   the project's Ask Atlas showed "You changed my draft to Jeannette Bohg before approving it. Should I write that way from now
   on? Remember: Keep outreach emails short and direct." with Yes / No. Clicking Yes saved it to memory.
+- Real AI, a request that is mostly a link: "labs like this one https://autolab.berkeley.edu/ - find 3 more n tell me what makes
+  each different" → "Labs Similar to Berkeley AUTOLab", research (not outreach), topics taken from the page (grasping,
+  manipulation, robotics theory with deep learning), stop after 3, AUTOLab itself excluded; assumptions listed, no question.
 - Browser, light theme, 1440 px: Home (request box, needs-attention list, projects). Earlier-chats list and read-only view.
 - Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
   sideways overflow, no page errors.
