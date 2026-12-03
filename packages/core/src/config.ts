@@ -32,11 +32,15 @@ function env(name: string) {
 export const config = {
   get productName() { return env("ATLAS_PRODUCT_NAME") || "Atlas"; },
   get databaseUrl() {
-    const v = env("DATABASE_URL");
+    // POSTGRES_URL is what Supabase's Vercel integration sets (transaction pooler).
+    const v = env("DATABASE_URL") || env("POSTGRES_URL");
     if (!v) throw new Error("DATABASE_URL is not set. Run `pnpm bootstrap`.");
     return v;
   },
-  get appUrl() { return (env("ATLAS_APP_URL") || "http://localhost:3000").replace(/\/$/, ""); },
+  get appUrl() {
+    const v = env("ATLAS_APP_URL") || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
+    return (v || "http://localhost:3000").replace(/\/$/, "");
+  },
   get encryptionKey() {
     const v = env("ATLAS_ENCRYPTION_KEY");
     if (!v || Buffer.from(v, "base64").length !== 32) {
@@ -47,7 +51,7 @@ export const config = {
   /** One-time code required to create the owner account. Required on hosted deployments so a stranger can't claim the workspace first. */
   get setupToken() { return env("ATLAS_SETUP_TOKEN"); },
   get isHosted() { return !!process.env.VERCEL || env("ATLAS_HOSTED") === "1"; },
-  get storageDriver() { return (env("ATLAS_STORAGE_DRIVER") || "local") as "local" | "supabase"; },
+  get storageDriver() { return (env("ATLAS_STORAGE_DRIVER") || (this.isHosted ? "supabase" : "local")) as "local" | "supabase"; },
   /** This installation's private data (Codex home and scratch dirs). */
   get dataDir() { return env("ATLAS_DATA_DIR") || resolve(repoRoot(), ".atlas"); },
   get storageDir() { return env("ATLAS_STORAGE_DIR") || resolve(this.dataDir, "storage"); },

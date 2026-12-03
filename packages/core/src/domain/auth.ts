@@ -25,11 +25,21 @@ export async function createOwner(sql: Db, input: { email: string; password: str
   });
 }
 
+/** Failed sign-ins allowed per 15 minutes, counted in the database so it holds across server instances (Vercel). */
+export const LOGIN_FAILURE_LIMIT = 10;
+
+export class TooManyAttemptsError extends Error {}
+
 export async function login(sql: Db, email: string, password: string) {
+  const [{ n }] = await sql`select count(*)::int as n from audit_logs where action = 'login.failed' and created_at > now() - interval '15 minutes'`;
+  if (n >= LOGIN_FAILURE_LIMIT) throw new TooManyAttemptsError("Too many sign-in attempts. Try again in 15 minutes.");
   const [u] = await sql`select id, password_hash from users where email = ${email.trim().toLowerCase()}`;
   // Always run a hash comparison to keep timing uniform.
   const ok = await verifyPassword(password, u?.password_hash ?? "scrypt$AAAA$AAAA");
-  if (!u || !ok) return null;
+  if (!u || !ok) {
+    await sql`insert into audit_logs (action, metadata) values ('login.failed', ${sql.json({ email: email.trim().toLowerCase().slice(0, 200) })})`;
+    return null;
+  }
   const token = randomToken();
   await sql`insert into sessions (user_id, token_hash, expires_at)
             values (${u.id}, ${sha256(token)}, now() + ${SESSION_TTL_DAYS + " days"}::interval)`;

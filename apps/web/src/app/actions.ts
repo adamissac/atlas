@@ -51,18 +51,15 @@ export async function setupAction(_: ActionState, fd: FormData): Promise<ActionS
   redirect("/settings");
 }
 
-const attempts = new Map<string, { n: number; at: number }>();
 export async function loginAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const email = s(fd, "email").toLowerCase();
-  const a = attempts.get(email) ?? { n: 0, at: Date.now() };
-  if (Date.now() - a.at > 15 * 60_000) Object.assign(a, { n: 0, at: Date.now() });
-  if (a.n >= 8) return { error: "Too many attempts. Try again in 15 minutes." };
-  const token = await core.login(db(), email, s(fd, "password"));
-  if (!token) {
-    attempts.set(email, { n: a.n + 1, at: a.at });
-    return { error: "Incorrect email or password." };
+  let token: string | null;
+  try {
+    token = await core.login(db(), s(fd, "email").toLowerCase(), s(fd, "password"));
+  } catch (e) {
+    if (e instanceof core.TooManyAttemptsError) return { error: e.message };
+    throw e;
   }
-  attempts.delete(email);
+  if (!token) return { error: "Incorrect email or password." };
   await setCookie(token);
   redirect("/");
 }

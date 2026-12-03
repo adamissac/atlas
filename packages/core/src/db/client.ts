@@ -21,7 +21,18 @@ export function setDb(sql: Sql) {
   g.__atlasSql = sql;
 }
 
-export function createSql(url: string, max = 10): Sql {
+/** Drops query parameters Postgres itself would reject (e.g. Supabase's `supa=` tag); postgres.js sends unknown ones to the server. */
+function cleanUrl(url: string): string {
+  const q = url.indexOf("?");
+  if (q < 0) return url;
+  const keep = new URLSearchParams();
+  for (const [k, v] of new URLSearchParams(url.slice(q + 1))) if (k !== "supa" && k !== "pgbouncer") keep.set(k, v);
+  const rest = keep.toString();
+  return url.slice(0, q) + (rest ? `?${rest}` : "");
+}
+
+export function createSql(rawUrl: string, max = 10): Sql {
+  const url = cleanUrl(rawUrl);
   const isPooler = /pooler\.supabase\.com|:6543\//.test(url);
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url) || url.includes("host=/");
   return postgres(url, {

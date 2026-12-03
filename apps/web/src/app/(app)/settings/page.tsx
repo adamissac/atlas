@@ -38,7 +38,7 @@ export default async function Settings() {
     [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
     [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
     [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
-    [worker.online, "Worker running", worker.online ? "" : "Start it with ./atlas start", "#diagnostics"],
+    [worker.online, "Worker running", worker.online ? "" : "Runs on your Mac: ./atlas start (or ./atlas autostart on)", "#diagnostics"],
     [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
   ];
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);
@@ -99,7 +99,7 @@ export default async function Settings() {
         <details id="diagnostics" className="group">
           <summary className="cursor-pointer text-xs text-muted hover:text-fg">Diagnostics</summary>
           <div className="mt-3 space-y-4">
-            {!worker.online && <Notice tone="warn">The worker is off, so research, sending and mail sync are paused until it starts.</Notice>}
+            {!worker.online && <Notice tone="warn">Atlas isn&apos;t running on your Mac, so research, sending and mail sync wait until it is.</Notice>}
             <div className="grid gap-3 sm:grid-cols-2">
               <Card className="p-4">
                 <div className="text-xs text-muted">Worker</div>

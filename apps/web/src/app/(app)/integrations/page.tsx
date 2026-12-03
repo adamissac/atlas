@@ -29,6 +29,9 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const codex = conns.find((c) => c.provider === "codex_local");
   const openai = conns.find((c) => c.provider === "openai_api");
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);
+  // On the hosted site (Vercel), sign-ins that redirect to 127.0.0.1 only work from Atlas on the Mac.
+  const hosted = core.config.isHosted;
+  const gmailOnMac = hosted && googleClient?.kind === "installed";
   const gmail = accounts.filter((a) => a.provider === "gmail");
   const coverage = gmail.length
     ? await sql<{ account_id: string; total: number; done: number; scanned: number; errors: number }[]>`
@@ -53,9 +56,15 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
       <div className="grid gap-4 lg:grid-cols-2">
         <Service name="Gmail" what="Read replies, save drafts, send what you approve." status={gmailStatus}>
           {gmail.map((a) => <Account key={a.id} a={a} coverage={coverage.find((c) => c.account_id === a.id)} />)}
-          {googleClient ? (
+          {!googleClient && hosted ? (
+            <p className="text-muted">Set up Gmail from Atlas on your Mac (localhost:3000).</p>
+          ) : googleClient ? (
             <>
-              <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>{gmail.length ? "Add another Gmail" : "Connect Gmail"}</ButtonLink>
+              {gmailOnMac ? (
+                <p className="text-muted">To connect or reconnect Gmail, open Atlas on your Mac (localhost:3000). It shows up here right away.</p>
+              ) : (
+                <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>{gmail.length ? "Add another Gmail" : "Connect Gmail"}</ButtonLink>
+              )}
               <details>
                 <summary className="cursor-pointer text-muted hover:text-fg">
                   Google OAuth client: {googleClient.kind === "installed" ? "Desktop app" : "Web application"}{googleClient.projectId ? ` in ${googleClient.projectId}` : ""}{googleClient.source === "env" ? " (from .env)" : ""}
@@ -98,17 +107,18 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
           ) : chatgpt.via === "codex_cli" && chatgpt.status === "connected" ? (
             <p className="text-muted">Atlas is using the Codex CLI&apos;s ChatGPT sign-in on this computer. Click Continue with ChatGPT to connect your account to Atlas directly.</p>
           ) : null}
+          {hosted && <p className="text-muted">ChatGPT runs on your Mac. To sign in or switch accounts, open Atlas on your Mac (localhost:3000).</p>}
           <div className="flex flex-wrap gap-2">
-            {(!signedIn || own.status !== "connected") && (
+            {!hosted && (!signedIn || own.status !== "connected") && (
               <ButtonLink href="/api/chatgpt/start" variant={chatgpt.status === "connected" ? "secondary" : "primary"} prefetch={false}>Continue with ChatGPT</ButtonLink>
             )}
             {signedIn && <a className="inline-flex items-center rounded-md px-2.5 py-1.5 text-[13px] text-accent hover:underline" href={core.CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Manage usage</a>}
             {signedIn && <ActionButton action={chatGPTAction} hidden={{ op: "signout" }} variant="ghost" confirm={`Sign out of ChatGPT${cfg.email ? ` (${cfg.email})` : ""}? Running projects that use ChatGPT will pause.`}>Sign out</ActionButton>}
-            {own?.config && <ButtonLink href="/api/chatgpt/start?fresh=1" variant="ghost" prefetch={false}>Use a different ChatGPT account</ButtonLink>}
+            {!hosted && own?.config && <ButtonLink href="/api/chatgpt/start?fresh=1" variant="ghost" prefetch={false}>Use a different ChatGPT account</ButtonLink>}
           </div>
-          {!worker.online && <p className="text-warn">The worker is off. Start Atlas with {code("./atlas start")} so research can run.</p>}
+          {!worker.online && <p className="text-warn">Atlas isn&apos;t running on your Mac, so research waits. On the Mac: {code("./atlas start")}.</p>}
           <p className="text-muted">Atlas never switches to paid API billing on its own. If you reach a ChatGPT limit, the project pauses.</p>
-          {!signedIn && (
+          {!signedIn && !hosted && (
             <details>
               <summary className="cursor-pointer text-muted hover:text-fg">Already signed in to the Codex CLI on this computer?</summary>
               <div className="mt-2 space-y-2 text-muted">

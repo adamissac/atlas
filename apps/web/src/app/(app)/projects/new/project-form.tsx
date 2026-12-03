@@ -306,6 +306,6 @@ function validate(f: Form, p: Props, drafts: boolean) {
   if (drafts && !p.accounts.some((a) => a.id === f.account_id)) out.push({ level: "error", text: "Connect and pick an email account." });
   if (f.provider === "openai_api" && !(f.budget_usd > 0)) out.push({ level: "error", text: "Set a max spend for the OpenAI API." });
   if (p.providers[f.provider] !== "connected") out.push({ level: "warn", text: "This AI isn't ready yet. The project will wait until it's connected in Integrations." });
-  if (!p.workerOnline) out.push({ level: "warn", text: "The worker isn't running, so research starts when it does (./atlas start)." });
+  if (!p.workerOnline) out.push({ level: "warn", text: "Atlas isn't running on your Mac right now, so research starts when it is." });
   return out;
 }
