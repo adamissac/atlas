@@ -62,6 +62,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   // "list" shows the earlier chats; a string shows that one, read-only.
   const [past, setPast] = useState<null | "list" | string>(null);
   const [macOnline, setMacOnline] = useState(true);
+  const [aiReady, setAiReady] = useState(true);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,6 +80,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
       setEarlier(j.earlier ?? []);
       setThreadProject(j.projectId);
       setMacOnline(j.macOnline);
+      setAiReady(j.aiReady);
       setError("");
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
@@ -197,7 +199,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ))}
           </div>
         ))}
-        {waiting && <p className="text-xs text-muted">{!macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
+        {waiting && <p className="text-xs text-muted">{!aiReady ? <>No AI is connected, so Atlas can&apos;t answer yet. <Link href="/integrations" className="text-accent underline">Connect one</Link></> : !macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
         {!waiting && working && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
         {error && <p role="alert" className="text-xs text-err">{error}</p>}
         <div ref={bottom} />

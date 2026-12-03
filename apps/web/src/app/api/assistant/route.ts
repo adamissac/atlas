@@ -1,4 +1,4 @@
-import { assistantThread, db, pastConversations, resolveContext, workerStatus } from "@atlas/core";
+import { assistantThread, chatGPTStatus, config, db, listAIConnections, pastConversations, resolveContext, workerStatus } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,10 @@ export async function GET(req: Request) {
   const sql = db();
   const c = await resolveContext(sql, s.workspaceId, { projectId: q.get("project") ?? undefined, draftId: q.get("draft") ?? undefined, threadId: q.get("thread") ?? undefined });
   const past = q.get("past") ?? undefined; // one earlier chat, by the moment it was closed
-  const [messages, worker, earlier] = await Promise.all([assistantThread(sql, s.workspaceId, c.projectId ?? null, 60, past), workerStatus(sql), pastConversations(sql, s.workspaceId, c.projectId ?? null)]);
-  return Response.json({ messages, earlier, projectId: c.projectId ?? null, macOnline: worker.macOnline }, { headers });
+  const [messages, worker, earlier, conns] = await Promise.all([
+    assistantThread(sql, s.workspaceId, c.projectId ?? null, 60, past), workerStatus(sql), pastConversations(sql, s.workspaceId, c.projectId ?? null), listAIConnections(sql, s.workspaceId),
+  ]);
+  // Why an answer may not be coming: no AI connected at all, or the Mac (where the ChatGPT plan runs) is off.
+  const aiReady = config.simulatedProviders || chatGPTStatus(conns).status === "connected" || conns.some((x) => x.provider === "openai_api" && x.status === "connected");
+  return Response.json({ messages, earlier, projectId: c.projectId ?? null, macOnline: worker.macOnline, aiReady }, { headers });
 }
