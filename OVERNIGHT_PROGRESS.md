@@ -148,6 +148,11 @@ simulated mailbox that cannot send.
 - Real AI, apartment search: "2 bedroom apartments near georgia tech under 2500 a month, need the listing links" → read as a
   listings project; 3 units with address and rent ($2,021, $1,790, $1,780). Two verified by re-opening the property's own page;
   one marked unverified (quote not confirmed on the listing site). Each says fees and current availability are unknown.
+- Real AI, investor outreach: "find 2 pre-seed investors who back healthcare or dental software n draft short intro emails. we
+  make scheduling software…, 14 clinics use it" → 3 real investors (Afore Capital, Heal Capital, SmartGateVC) with sourced reasons
+  and stated caveats ("firm-level record, not his personal involvement"; "stated focus is Europe"). **No emails were drafted**:
+  none publishes an email address and Atlas does not guess one. Next step shown on each: "Find a verified email". It assumed,
+  and said so, that "14 clinics" are users, not paying customers.
 - Real AI, a request that is mostly a link: "labs like this one https://autolab.berkeley.edu/ - find 3 more n tell me what makes
   each different" → "Labs Similar to Berkeley AUTOLab", research (not outreach), topics taken from the page (grasping,
   manipulation, robotics theory with deep learning), stop after 3, AUTOLab itself excluded; assumptions listed, no question.
@@ -166,6 +171,8 @@ simulated mailbox that cannot send.
 - A never-mention rule can still block a sentence that happens to contain all its words in another sense ("Current students say
   the job market is hard" against "my current job"). It errs toward blocking; the fix is one edit by the owner.
 - If the owner pastes an email's text into the chat box themselves, an instruction inside it counts as their own words.
+- Outreach to people who publish no email address (most investors) ends at "found and qualified". There is no way yet to add
+  an address you know yourself from the project page; the Library › People page has "Mark verified" for an existing address only.
 - An MCP server whose quoted name has a space or a dot in `~/.codex/config.toml` (`[mcp_servers."my server"]`) is not switched off (plain quoted names now are). The research
   turn then stops with a security block, as before; it does not run the tool.
 
