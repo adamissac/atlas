@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@openai/codex-sdk": "^0.173.0",
-    "@supabase/supabase-js": "2.120.0",
     "exceljs": "^4.4.0",
     "mammoth": "^1.13.0",
     "postgres": "^4.2.0",

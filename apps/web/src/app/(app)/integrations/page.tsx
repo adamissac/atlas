@@ -25,7 +25,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const s = await requireSession();
   const sp = await searchParams;
   const sql = core.db();
-  const [accounts, conns, worker] = await Promise.all([core.listEmailAccounts(sql, s.workspaceId), core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql, s.workspaceId)]);
+  const [accounts, conns, worker] = await Promise.all([core.listEmailAccounts(sql, s.workspaceId), core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql)]);
   const codex = conns.find((c) => c.provider === "codex_local");
   const openai = conns.find((c) => c.provider === "openai_api");
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);

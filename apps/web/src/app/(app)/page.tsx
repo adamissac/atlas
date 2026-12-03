@@ -14,7 +14,7 @@ export default async function Overview() {
   const s = await requireSession();
   const sql = db();
   const [st, projects, events, worker, accounts] = await Promise.all([
-    overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), listEvents(sql, s.workspaceId, { limit: 30 }), workerStatus(sql, s.workspaceId), listEmailAccounts(sql, s.workspaceId),
+    overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), listEvents(sql, s.workspaceId, { limit: 30 }), workerStatus(sql), listEmailAccounts(sql, s.workspaceId),
   ]);
   const needsSetup = !accounts.length || !worker.online;
   return (

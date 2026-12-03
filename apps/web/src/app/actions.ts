@@ -1,11 +1,14 @@
 "use server";
 
+import { timingSafeEqual } from "node:crypto";
+
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import * as core from "@atlas/core";
 import { db } from "@atlas/core";
-import { requireSession } from "@/lib/session";
+import { requireSession, SESSION_COOKIE } from "@/lib/session";
 
 export type ActionState = { ok?: string; error?: string; at?: number } | null;
 const done = (ok: string): ActionState => ({ ok, at: Date.now() });
@@ -22,6 +25,54 @@ async function guarded(fn: (ctx: core.SessionContext) => Promise<ActionState | v
     if ((e as { digest?: string })?.digest?.startsWith("NEXT_REDIRECT")) throw e;
     return fail(e);
   }
+}
+
+// ───────────── auth ─────────────
+async function setCookie(token: string) {
+  (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: core.config.appUrl.startsWith("https:"), path: "/", maxAge: core.SESSION_TTL_DAYS * 86400 });
+}
+
+export async function setupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const expected = core.config.setupToken;
+    if (core.config.isHosted && !expected) throw new Error("Setup is locked. Set ATLAS_SETUP_TOKEN on the server first.");
+    if (expected) {
+      const a = Buffer.from(s(fd, "setupToken")), b = Buffer.from(expected);
+      if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error("Wrong setup code.");
+    }
+    const email = z.string().email().parse(s(fd, "email"));
+    if (s(fd, "password") !== s(fd, "confirm")) throw new Error("Passwords do not match.");
+    await core.createOwner(db(), { email, password: s(fd, "password"), name: s(fd, "name") || undefined, workspaceName: s(fd, "workspace") || undefined });
+    const token = await core.login(db(), email, s(fd, "password"));
+    await setCookie(token!);
+  } catch (e) {
+    return fail(e);
+  }
+  redirect("/settings");
+}
+
+const attempts = new Map<string, { n: number; at: number }>();
+export async function loginAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const email = s(fd, "email").toLowerCase();
+  const a = attempts.get(email) ?? { n: 0, at: Date.now() };
+  if (Date.now() - a.at > 15 * 60_000) Object.assign(a, { n: 0, at: Date.now() });
+  if (a.n >= 8) return { error: "Too many attempts. Try again in 15 minutes." };
+  const token = await core.login(db(), email, s(fd, "password"));
+  if (!token) {
+    attempts.set(email, { n: a.n + 1, at: a.at });
+    return { error: "Incorrect email or password." };
+  }
+  attempts.delete(email);
+  await setCookie(token);
+  redirect("/");
+}
+
+export async function logoutAction() {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (t) await core.logout(db(), t);
+  jar.delete(SESSION_COOKIE);
+  redirect("/login");
 }
 
 // ───────────── projects ─────────────

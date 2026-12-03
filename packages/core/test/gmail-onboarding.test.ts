@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
-import { createAccount } from "../src/domain/auth";
+import { createOwner } from "../src/domain/auth";
 import { getGoogleClient, googleClientInfo, importGoogleClient, parseGoogleClientJson, removeGoogleClient } from "../src/email/google-client";
 import { finishGmailConnect, startGmailConnect } from "../src/email/gmail-connect";
 import { getEmailAccount, providerFor } from "../src/email/accounts";
@@ -38,7 +38,7 @@ beforeAll(async () => {
   // Empty (not deleted) so the repo's .env can't supply a fallback client during the test.
   process.env.GOOGLE_CLIENT_ID = "";
   process.env.GOOGLE_CLIENT_SECRET = "";
-  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "owner@example.com", name: "Owner" }));
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "owner@example.com", password: "correct horse battery", name: "Owner" }));
   const [w] = await sql`insert into workspaces (name) values ('Someone else') returning id`;
   otherWs = w.id;
 });

@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign as cryptoSign, type KeyObject } from "node:cr
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
-import { createAccount } from "../src/domain/auth";
+import { createOwner } from "../src/domain/auth";
 import {
   agentHostId, chatGPTAccessToken, DYNAMIC_CLIENT, finishChatGPTSignIn, getChatGPTConnection, resetJwksCache, signOutChatGPT, startChatGPTSignIn,
   type AuthEndpoints,
@@ -84,7 +84,7 @@ async function signIn(o: { fresh?: boolean; sub?: string; scope?: string; callba
 
 beforeAll(async () => {
   sql = await freshDb();
-  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "owner@example.com", name: "Owner" }));
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "owner@example.com", password: "correct horse battery", name: "Owner" }));
   const kp = generateKeyPairSync("rsa", { modulusLength: 2048 });
   signing = kp.privateKey;
   jwk = kp.publicKey.export({ format: "jwk" }) as Record<string, unknown>;

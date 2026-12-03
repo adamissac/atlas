@@ -1,5 +1,9 @@
 # Hosted multi-tenant Atlas: migration plan and shared checklist
 
+> **Paused (owner decision).** Atlas runs on the owner's Mac for one person, using their ChatGPT plan.
+> Don't do hosted/multi-tenant work on this branch. The Supabase Auth commit was reverted; it stays in history
+> (cf0959b) if hosting is picked up again. Supabase project `atlas` was created and migrated but is unused.
+
 Atlas is a hosted SaaS: **Vercel** (Next.js web + API), **Supabase** (Auth, Postgres, private Storage),
 **Railway** (always-on worker). No end user installs anything.
 
@@ -47,11 +51,11 @@ Atlas is a hosted SaaS: **Vercel** (Next.js web + API), **Supabase** (Auth, Post
 | # | Item | Owner | Status | Evidence |
 |---|---|---|---|---|
 | 1 | Supabase project created | claude-cloud | done | ref ppzzydsceaimsivnzwyq |
-| 2 | Supabase Auth in web app (signup, login, Google, magic link, reset, logout) | claude-cloud | code done, not live-tested | build + typecheck; live test after deploy (#18) |
-| 3 | `ensureAccount`: new user → own empty workspace | claude-cloud | done | integration.test: parallel first sign-in → 1 workspace, email clash |
-| 4 | Account deletion (data, storage, Gmail revoke, auth user) | claude-cloud | code done | integration.test: deletes only that user's workspace; auth-user delete needs SUPABASE_SECRET_KEY live |
-| 5 | Migration: RLS on all tables, revoke anon/authenticated, users.password_hash nullable | claude-cloud | done locally | 0007; integration.test checks every public table has RLS |
-| 6 | Pooler-safe DB client (`prepare: false`), apply migrations to Supabase | claude-cloud | in progress | |
+| 2 | Supabase Auth in web app (signup, login, Google, magic link, reset, logout) | claude-cloud | in progress | |
+| 3 | `ensureAccount`: new user → own empty workspace | claude-cloud | in progress | |
+| 4 | Account deletion (data, storage, Gmail revoke, auth user) | claude-cloud | todo | |
+| 5 | Migration: RLS on all tables, revoke anon/authenticated, users.password_hash nullable | claude-cloud | todo | |
+| 6 | Pooler-safe DB client (`prepare: false`), apply migrations to Supabase | | todo | |
 | 7 | Supabase Storage for documents (upload, read for AI, attachments, delete) | | todo | |
 | 8 | Hosted Gmail client from env; remove client-import UI; testing-mode notice | | todo | |
 | 9 | Per-user OpenAI API key connection (encrypted, budget required) | | todo | |

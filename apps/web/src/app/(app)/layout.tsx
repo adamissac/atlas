@@ -9,7 +9,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const sql = db();
   const [stats, worker, conns, projects] = await Promise.all([
     overviewStats(sql, s.workspaceId),
-    workerStatus(sql, s.workspaceId),
+    workerStatus(sql),
     sql<{ provider: string; status: string; config: Record<string, unknown> }[]>`select provider, status, config from ai_connections where workspace_id = ${s.workspaceId}`,
     sql<{ id: string; title: string }[]>`select id, title from projects where workspace_id = ${s.workspaceId} and status <> 'archived' order by last_activity_at desc nulls last limit 30`,
   ]);

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb, makePdf } from "./helpers";
-import { createAccount, deleteAccountData, ensureAccount } from "../src/domain/auth";
+import { createOwner, login, resolveSession } from "../src/domain/auth";
 import { uploadDocument, getAgentDocumentContext } from "../src/domain/documents";
 import { createProject, getProject, savePromptVersion, getPromptVersions } from "../src/domain/projects";
 import { addFact } from "../src/domain/profile";
@@ -43,44 +43,22 @@ async function drain(max = 50, types?: Parameters<typeof claimJob>[3]) {
 
 beforeAll(async () => {
   sql = await freshDb();
-  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "Owner@Example.com", name: "Test Student" }));
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "Owner@Example.com", password: "correct horse battery", name: "Test Student" }));
 });
 afterAll(async () => sql?.end());
 
-describe("accounts & workspace isolation", () => {
-  it("first sign-in creates exactly one empty workspace, even with parallel requests", async () => {
-    const id = "11111111-1111-4111-8111-111111111111";
-    const results = await Promise.all([1, 2, 3, 4].map(() => ensureAccount(sql, { id, email: "Para@Example.com", name: "Para" })));
-    expect(new Set(results.map((r) => r.workspaceId)).size).toBe(1);
-    expect(results[0].email).toBe("para@example.com");
-    const [{ n }] = await sql`select count(*)::int as n from workspace_members where user_id = ${id}`;
-    expect(n).toBe(1);
-    const [{ p }] = await sql`select count(*)::int as p from projects where workspace_id = ${results[0].workspaceId}`;
-    expect(p).toBe(0);
-  });
-  it("rejects a second auth identity that reuses an existing email", async () => {
-    await expect(ensureAccount(sql, { id: "22222222-2222-4222-8222-222222222222", email: "owner@example.com" })).rejects.toThrow(/already exists/);
+describe("auth & workspace isolation", () => {
+  it("logs in and resolves sessions; rejects bad passwords and second setup", async () => {
+    expect(await login(sql, "owner@example.com", "wrong password!!")).toBeNull();
+    const token = await login(sql, "owner@example.com", "correct horse battery");
+    const s = await resolveSession(sql, token!);
+    expect(s?.workspaceId).toBe(ws);
+    await expect(createOwner(sql, { email: "x@y.com", password: "another password" })).rejects.toThrow(/already/);
   });
   it("cannot read another workspace's project", async () => {
-    const other = await createAccount(sql, { email: "other@example.com", name: "Other" });
-    const pid = await createProject(sql, other.workspaceId, null, { title: "Secret" });
+    const [other] = await sql`insert into workspaces (name) values ('other') returning id`;
+    const pid = await createProject(sql, other.id, null, { title: "Secret" });
     await expect(getProject(sql, ws, pid)).rejects.toThrow(/not found/);
-  });
-  it("deleting an account removes only that user's workspace and data", async () => {
-    const gone = await createAccount(sql, { email: "gone@example.com", name: "Gone" });
-    await createProject(sql, gone.workspaceId, null, { title: "Doomed" });
-    const ids = await deleteAccountData(sql, gone.userId);
-    expect(ids).toEqual([gone.workspaceId]);
-    const [{ n }] = await sql`select count(*)::int as n from projects where workspace_id = ${gone.workspaceId}`;
-    expect(n).toBe(0);
-    const [{ u }] = await sql`select count(*)::int as u from users where id = ${gone.userId}`;
-    expect(u).toBe(0);
-    const [{ mine }] = await sql`select count(*)::int as mine from workspaces where id = ${ws}`;
-    expect(mine).toBe(1);
-  });
-  it("every public table has row level security enabled", async () => {
-    const off = await sql`select tablename from pg_tables where schemaname = 'public' and not rowsecurity`;
-    expect(off.map((r) => r.tablename)).toEqual([]);
   });
 });
 

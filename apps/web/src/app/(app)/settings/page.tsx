@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { CheckCircle2, Circle } from "lucide-react";
 import * as core from "@atlas/core";
-import { deleteAccountAction, logoutEverywhereAction } from "@/app/auth-actions";
 import { checkCodexAction, pauseAllAction, resumeAllAction, workspaceSettingsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, Table, td, th } from "@/components/ui";
@@ -18,7 +17,7 @@ export default async function Settings() {
   const [[w], profile, docs, accounts, conns, worker, projects, jobs, usage] = await Promise.all([
     sql`select * from workspaces where id = ${s.workspaceId}`,
     core.getProfile(sql, s.workspaceId), core.listDocuments(sql, s.workspaceId), core.listEmailAccounts(sql, s.workspaceId),
-    core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql, s.workspaceId), core.listProjects(sql, s.workspaceId, { includeArchived: true }),
+    core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql), core.listProjects(sql, s.workspaceId, { includeArchived: true }),
     sql`select type, count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
       max(updated_at) filter (where status = 'succeeded') as last_ok, max(updated_at) filter (where status = 'failed') as last_fail,
       (array_agg(last_error order by updated_at desc) filter (where status = 'failed'))[1] as last_error
@@ -39,12 +38,12 @@ export default async function Settings() {
     [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
     [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
     [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
-    [worker.online, "Worker running", worker.online ? "" : "Atlas's background service is offline; work resumes when it's back", "#diagnostics"],
+    [worker.online, "Worker running", worker.online ? "" : "Start it with ./atlas start", "#diagnostics"],
     [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
   ];
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);
   let storageOk = true;
-  try { await core.storage().put(`${s.workspaceId}/healthcheck`, Buffer.from("ok"), "text/plain"); await core.storage().remove(`${s.workspaceId}/healthcheck`); } catch { storageOk = false; }
+  try { await core.storage().put(`healthcheck/${s.workspaceId}`, Buffer.from("ok"), "text/plain"); await core.storage().remove(`healthcheck/${s.workspaceId}`); } catch { storageOk = false; }
   const checks: [string, boolean, string][] = [
     ["Database", true, "Connected"],
     ["Encryption key", (() => { try { return !!core.config.encryptionKey; } catch { return false; } })(), "ATLAS_ENCRYPTION_KEY"],
@@ -97,30 +96,10 @@ export default async function Settings() {
           </ActionForm>
         </Card>
 
-        <Card>
-          <CardHeader title="Account" />
-          <div className="space-y-4 p-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted">Signed in as <span className="font-medium text-fg">{s.email}</span></span>
-              <form action={logoutEverywhereAction}><button className="text-accent hover:underline">Sign out on all devices</button></form>
-            </div>
-            <details>
-              <summary className="cursor-pointer text-err">Delete account</summary>
-              <div className="mt-3 space-y-2">
-                <p className="text-muted">Permanently deletes your workspace: projects, drafts, synced mail, contacts, files and AI history. Gmail and ChatGPT access are revoked. Emails already sent are not recalled. This can&apos;t be undone.</p>
-                <ActionForm action={deleteAccountAction} className="flex flex-wrap items-end gap-2">
-                  <Field label={`Type ${s.email} to confirm`}><Input name="confirm" autoComplete="off" /></Field>
-                  <Submit variant="danger">Delete my account</Submit>
-                </ActionForm>
-              </div>
-            </details>
-          </div>
-        </Card>
-
         <details id="diagnostics" className="group">
           <summary className="cursor-pointer text-xs text-muted hover:text-fg">Diagnostics</summary>
           <div className="mt-3 space-y-4">
-            {!worker.online && <Notice tone="warn">Atlas&apos;s background service is offline, so research, sending and mail sync are paused until it&apos;s back.</Notice>}
+            {!worker.online && <Notice tone="warn">The worker is off, so research, sending and mail sync are paused until it starts.</Notice>}
             <div className="grid gap-3 sm:grid-cols-2">
               <Card className="p-4">
                 <div className="text-xs text-muted">Worker</div>
@@ -156,6 +135,16 @@ export default async function Settings() {
               )}
             </Card>
             <Card>
+              <CardHeader title="Workers" />
+              {!worker.workers.length ? <p className="px-4 py-3 text-xs text-muted">No worker has connected yet.</p> : (
+                <ul className="divide-y divide-line text-xs">
+                  {worker.workers.map((x) => (
+                    <li key={x.worker_id} className="flex items-center gap-2 px-4 py-2"><Dot tone={x.online ? "ok" : "err"} /><span className="font-medium">{x.worker_id}</span><span className="text-muted">last seen {ago(x.last_seen_at)} · {x.active_jobs} active</span></li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+            <Card>
               <CardHeader title="AI usage, last 30 days" />
               {!usage.length ? <p className="px-4 py-3 text-xs text-muted">No AI calls yet.</p> : (
                 <Table className="text-xs"><thead><tr>{["AI", "Calls", "Tokens", "Cost"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
@@ -173,7 +162,8 @@ export default async function Settings() {
               <p className="p-4 text-xs text-muted">Web search ≈ ${core.WEB_SEARCH_CALL_USD} per call. Estimates only; OpenAI&apos;s billing page is the real number.</p>
             </Card>
             <Card className="space-y-1.5 p-4 text-xs text-muted">
-              <p>Tokens and keys are encrypted at rest. Each account&apos;s data is kept in its own workspace.</p>
+              <p>Signed in as {s.email}. Sessions last {core.SESSION_TTL_DAYS} days.</p>
+              <p>Tokens and keys are encrypted with ATLAS_ENCRYPTION_KEY. If you change that key, reconnect your accounts.</p>
             </Card>
           </div>
         </details>

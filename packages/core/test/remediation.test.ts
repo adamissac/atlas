@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
-import { createAccount } from "../src/domain/auth";
+import { createOwner } from "../src/domain/auth";
 import { createProject, updateProject } from "../src/domain/projects";
 import { connectSimulatedAccount, disconnectEmailAccount } from "../src/email/accounts";
 import { SimulatedMailbox, simulatedMailbox } from "../src/email/simulated";
@@ -49,7 +49,7 @@ const draftsTo = (mb: SimulatedMailbox, to: string) => [...mb.messages.values()]
 
 beforeAll(async () => {
   sql = await freshDb();
-  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "owner@example.com", name: "Owner" }));
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "owner@example.com", password: "correct horse battery", name: "Owner" }));
   accountId = await connectSimulatedAccount(sql, ws, MAILBOX);
   projectId = await createProject(sql, ws, user, {
     title: "Remediation", master_prompt: "x",

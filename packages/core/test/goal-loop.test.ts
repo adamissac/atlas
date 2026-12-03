@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
-import { createAccount } from "../src/domain/auth";
+import { createOwner } from "../src/domain/auth";
 import { createProject, updateProject } from "../src/domain/projects";
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { startProject, pauseProject } from "../src/workflow/runs";
@@ -80,7 +80,7 @@ const research = (candidates: unknown[], o: { exhausted?: boolean; sources?: unk
 
 beforeAll(async () => {
   sql = await freshDb();
-  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "loop@example.com", name: "Loop" }));
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "loop@example.com", password: "correct horse battery", name: "Loop" }));
   accountId = await connectSimulatedAccount(sql, ws, "loop@simulated.test");
 });
 afterAll(async () => sql?.end());
