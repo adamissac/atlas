@@ -3,11 +3,11 @@ import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
 import { createOwner } from "../src/domain/auth";
 import { createProject, updateProject } from "../src/domain/projects";
-import { connectSimulatedAccount } from "../src/email/accounts";
+import { connectSimulatedAccount, disconnectEmailAccount } from "../src/email/accounts";
 import { SimulatedMailbox, simulatedMailbox } from "../src/email/simulated";
 import type { EmailProvider } from "../src/email/types";
 import { addDraftVersion, approveDraft, createDraft, rejectDraft, type Validation } from "../src/domain/drafts";
-import { MAX_AUTO_RECONCILE_ATTEMPTS, processOutbox, requestProviderDraft, requestSend, resolveUncertainSend, retireMailboxDrafts } from "../src/domain/outbox";
+import { MAX_AUTO_RECONCILE_ATTEMPTS, MAX_DRAFT_RECONCILE_ATTEMPTS, processOutbox, requestProviderDraft, requestSend, resolveUncertainSend, retireMailboxDrafts } from "../src/domain/outbox";
 import { checkDuplicateOutreach } from "../src/domain/dedupe";
 import { syncAccount } from "../src/email/sync";
 import { suppressEmail } from "../src/domain/contacts";
@@ -349,5 +349,74 @@ describe("account binding", () => {
     } finally {
       await sql`update email_accounts set status = 'disconnected' where id = ${other}`;
     }
+  });
+});
+
+describe("mailbox safety (second audit)", () => {
+  const two = async () => {
+    const a = await connectSimulatedAccount(sql, ws, `a${++n}@simulated.test`);
+    const b = await connectSimulatedAccount(sql, ws, `b${n}@simulated.test`);
+    const p = await createProject(sql, ws, user, { title: `Two mailboxes ${n}`, master_prompt: "x",
+      email_config: { account_id: a, daily_send_limit: 50 } as never, execution_config: { provider: "simulated", mode: "research_with_approved_outreach" } as never });
+    return { a, b, p, mbA: simulatedMailbox(`a${n}@simulated.test`), mbB: simulatedMailbox(`b${n}@simulated.test`) };
+  };
+
+  it("a queued send whose mailbox lost access is not sent from any mailbox and goes back to approved", async () => {
+    const { a, p, mbA, mbB } = await two();
+    const { draftId, to } = await newDraft(undefined, p);
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, a);
+    await sql`update email_accounts set status = 'reauth_required' where id = ${a}`;
+    expect(await processOutbox(sql, outboxId)).toBe("failed");
+    expect(sentTo(mbA, to)).toHaveLength(0);
+    expect(sentTo(mbB, to)).toHaveLength(0);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("approved");
+    expect((await sql`select status from outbox_jobs where id = ${outboxId}`)[0].status).toBe("cancelled");
+  });
+
+  it("if the project's mailbox changes after a send is queued, the worker refuses instead of using either", async () => {
+    const { a, b, p, mbA, mbB } = await two();
+    const { draftId, to } = await newDraft(undefined, p);
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, a);
+    await updateProject(sql, ws, p, { email_config: { account_id: b, daily_send_limit: 50 } } as never);
+    expect(await processOutbox(sql, outboxId)).toBe("failed");
+    expect(sentTo(mbA, to).length + sentTo(mbB, to).length).toBe(0);
+  });
+
+  it("disconnecting a mailbox returns its queued sends to approved", async () => {
+    const { a, p } = await two();
+    const { draftId } = await newDraft(undefined, p);
+    await approve(draftId);
+    await requestSend(sql, ws, user, draftId, a);
+    await disconnectEmailAccount(sql, ws, a);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("approved");
+  });
+
+  it("an unconfirmed Gmail draft create is checked again, never blindly duplicated, then handed to the user", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const gmail = asGmail(mb);
+    const { draftId, to } = await newDraft();
+    const outboxId = (await requestProviderDraft(sql, ws, draftId, accountId))!;
+    mb.failNextDraft = "timeout_before_commit"; // Gmail never saved it, but Atlas can't know that
+    expect(await processOutbox(sql, outboxId, gmail)).toBe("uncertain");
+    const calls = mb.draftCreateCalls;
+    let r = "uncertain", checks = 0;
+    while (r === "uncertain" && checks < 20) { r = await processOutbox(sql, outboxId, gmail); checks++; }
+    expect(r).toBe("needs_review");
+    expect(checks).toBe(MAX_DRAFT_RECONCILE_ATTEMPTS - 1);
+    expect(mb.draftCreateCalls).toBe(calls); // no second create while unsure
+    // The user checked Gmail, found nothing, and asks again: a fresh job saves it once.
+    const again = (await requestProviderDraft(sql, ws, draftId, accountId))!;
+    expect(again).not.toBe(outboxId);
+    expect(await processOutbox(sql, again, gmail)).toBe("succeeded");
+    expect(draftsTo(mb, to)).toHaveLength(1);
+  });
+
+  it("a mailbox that can't be checked is 'unavailable', not a past conversation", async () => {
+    const dup = await checkDuplicateOutreach(sql, ws, "fresh-person@example.edu", { unavailable: ["Gmail x@example.com"] });
+    expect(dup.allowed).toBe(false);
+    expect(dup.existingRelationship).toBe(false);
+    expect(dup.unavailable).toEqual(["Gmail x@example.com"]);
   });
 });

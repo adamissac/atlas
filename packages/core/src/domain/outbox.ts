@@ -12,6 +12,8 @@ import { type EmailProvider, type MailboxDraft, ProviderError } from "../email/t
 
 /** After this many automatic reconciliation checks, an uncertain send waits for the user to resolve it. */
 export const MAX_AUTO_RECONCILE_ATTEMPTS = 12;
+/** Checks for an ambiguous mailbox-draft create before handing it to the user (about 5 minutes with the worker's 60 s retry). */
+export const MAX_DRAFT_RECONCILE_ATTEMPTS = 6;
 
 /** Replies belong to the original mailbox; initial outreach belongs to the project's selected mailbox. */
 async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_to_thread_id?: string | null; email_config?: { account_id?: string } | null }, accountId: string) {
@@ -72,7 +74,10 @@ export async function requestProviderDraft(sql: Sql, workspaceId: string, draftI
     const [cv] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cv.to_email, contactId: d.contact_id });
     const [v] = await tx`select id from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
-    const key = `pdraft:${v.id}:${accountId}`;
+    // One live mailbox-draft job per version and mailbox; a failed or cancelled one can be retried.
+    const prior = await tx`select status from outbox_jobs where draft_version_id = ${v.id} and email_account_id = ${accountId} and action = 'provider_draft'`;
+    if (prior.some((p) => ["pending", "in_progress", "uncertain", "succeeded"].includes(p.status))) return null;
+    const key = `pdraft:${v.id}:${accountId}:${prior.length + 1}`;
     const [o] = await tx`insert into outbox_jobs (workspace_id, draft_id, draft_version_id, email_account_id, action, idempotency_key, rfc_message_id)
       values (${workspaceId}, ${draftId}, ${v.id}, ${accountId}, 'provider_draft', ${key}, ${newRfcMessageId("d" + v.id.replace(/-/g, ""))})
       on conflict (idempotency_key) do nothing returning id`;
@@ -134,6 +139,32 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
   await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.sent", message: `Email sent to ${v.to_email}: “${v.subject}”`, metadata: { draftId: o.draft_id, providerMessageId: res.messageId } });
 }
 
+async function mailboxBlock(sql: Db, o: Row, account: Row): Promise<string | null> {
+  if (account.status !== "connected") return `${account.email} is ${account.status === "reauth_required" ? "signed out (reconnect it in Integrations)" : account.status}`;
+  const [d] = await sql`select d.reply_to_thread_id, p.email_config from email_drafts d join projects p on p.id = d.project_id where d.id = ${o.draft_id}`;
+  try {
+    await assertDraftAccount(sql, o.workspace_id, d ?? {}, o.email_account_id);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return null;
+}
+
+/** The job's mailbox can't be used: stop without touching any other mailbox. An uncertain send stays uncertain. */
+async function blockOutbox(sql: Db, o: Row, reason: string) {
+  if (o.prev_status === "uncertain") {
+    await sql`update outbox_jobs set status = 'uncertain', last_error = ${"Can't check yet: " + reason}, updated_at = now() where id = ${o.id}`;
+    return "uncertain" as const;
+  }
+  await sql`update outbox_jobs set status = 'cancelled', last_error = ${reason}, updated_at = now() where id = ${o.id}`;
+  if (o.action === "send") await sql`update email_drafts set status = 'approved', updated_at = now() where id = ${o.draft_id} and status in ('queued','sending')`;
+  const [d] = await sql`select project_id from email_drafts where id = ${o.draft_id}`;
+  const what = o.action === "send" ? "Email not sent" : "Not saved to Gmail drafts";
+  await emitEvent(sql, { workspaceId: o.workspace_id, projectId: d?.project_id, type: "email.blocked", severity: "warning", message: `${what}: ${reason}`, metadata: { draftId: o.draft_id } });
+  await notify(sql, { workspaceId: o.workspace_id, kind: "email.blocked", title: what, body: reason, link: `/approvals?draft=${o.draft_id}` });
+  return "failed" as const;
+}
+
 /**
  * Process one outbox row. Rules:
  *  - never resend if the row already succeeded
@@ -153,6 +184,9 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     returning o.*, prev.status as prev_status`;
   if (!o) return "noop";
   const account = await getEmailAccount(sql, o.workspace_id, o.email_account_id);
+  // The mailbox must still be connected and still be the right one for this draft. Never switch mailboxes.
+  const blocked = await mailboxBlock(sql, o, account);
+  if (blocked) return blockOutbox(sql, o, blocked);
   const provider = providerOverride ?? providerFor(sql, account);
   const { v, attachments, threadId, inReplyTo, references, fromName } = await loadOutgoing(sql, o);
   const msg = { from: account.email, fromName, to: v.to_email, subject: v.subject, bodyText: v.body_text, rfcMessageId: o.rfc_message_id, attachments, threadId, inReplyTo, references };
@@ -277,6 +311,16 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
     try {
       const existing = await provider.findOwnDraft(o.rfc_message_id, v.to_email);
       if (existing) return done(existing, "reconciled");
+      if (o.prev_status === "uncertain" && provider.kind !== "simulated") {
+        // An earlier create may have succeeded without showing up yet. Look again a few times; never create a second copy blindly.
+        if (o.attempts < MAX_DRAFT_RECONCILE_ATTEMPTS) {
+          await sql`update outbox_jobs set status = 'uncertain', last_error = 'Not in Gmail drafts yet; checking again before saving another copy.', updated_at = now() where id = ${o.id}`;
+          return "uncertain" as const;
+        }
+        await sql`update outbox_jobs set status = 'failed', last_error = 'Could not confirm whether the draft was saved. Check Gmail Drafts; press "Save to Gmail drafts" only if it is missing.', updated_at = now() where id = ${o.id}`;
+        await notify(sql, { workspaceId: o.workspace_id, kind: "draft.uncertain", title: "Check your Gmail drafts", body: `A draft to ${v.to_email} may or may not have been saved.`, link: `/approvals?draft=${o.draft_id}` });
+        return "needs_review" as const;
+      }
     } catch (e) {
       await sql`update outbox_jobs set status = 'uncertain', last_error = ${"Draft reconciliation failed: " + (e as Error).message.slice(0, 300)}, updated_at = now() where id = ${o.id}`;
       return "uncertain" as const;

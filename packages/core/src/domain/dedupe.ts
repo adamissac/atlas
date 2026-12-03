@@ -8,6 +8,8 @@ export interface DuplicateCheck {
   warnings: string[];   // surfaced to the reviewer, does not block
   coverage: string[];   // which sources were actually checked
   existingRelationship: boolean;
+  /** Mailboxes that could not be checked. Not a duplicate: outreach waits until they can be checked. */
+  unavailable: string[];
 }
 
 /**
@@ -18,10 +20,14 @@ export async function checkDuplicateOutreach(
   sql: Db,
   workspaceId: string,
   email: string,
-  opts: { excludeDraftId?: string; providers?: { label: string; provider: EmailProvider }[]; orgId?: string | null } = {},
+  opts: { excludeDraftId?: string; providers?: { label: string; provider: EmailProvider }[]; unavailable?: string[]; orgId?: string | null } = {},
 ): Promise<DuplicateCheck> {
   const e = normalizeEmail(email);
-  const r: DuplicateCheck = { allowed: true, blockers: [], warnings: [], coverage: ["atlas database"], existingRelationship: false };
+  const r: DuplicateCheck = { allowed: true, blockers: [], warnings: [], coverage: ["atlas database"], existingRelationship: false, unavailable: [] };
+  for (const label of opts.unavailable ?? []) {
+    r.unavailable.push(label);
+    r.blockers.push(`${label} needs reconnecting, so its past mail could not be checked.`);
+  }
 
   const [supp] = await sql`select reason from contact_suppressions where workspace_id = ${workspaceId} and email_normalized = ${e}`;
   if (supp) r.blockers.push(`Recipient is on the do-not-contact list (${supp.reason}).`);
@@ -90,6 +96,7 @@ export async function checkDuplicateOutreach(
       }
       r.coverage.push(label);
     } catch (err) {
+      r.unavailable.push(label);
       r.blockers.push(`${label} could not be checked: ${(err as Error).message.slice(0, 120)}. Retry before outreach.`);
     }
   }

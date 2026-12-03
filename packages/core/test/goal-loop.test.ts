@@ -204,6 +204,46 @@ describe("F10 failed candidates resume without rediscovery", () => {
   });
 });
 
+describe("mailbox readiness (second audit)", () => {
+  it("a mailbox that can't be checked pauses the run; the person is not skipped and resumes after reconnect", async () => {
+    const other = await connectSimulatedAccount(sql, ws, `other${Math.random()}@simulated.test`);
+    await sql`update email_accounts set status = 'reauth_required' where id = ${other}`;
+    try {
+      const p = await newProject();
+      const ai = new Scripted();
+      ai.research.push(research([cand("Frances Allen", "IBM Research", "allen@ibm.example")], { sources: [{ kind: "lab", name: "IBM", url: null }] }));
+      await startProject(sql, ws, p);
+      await runStep(p, ai);
+      const [c] = await sql`select stage from project_candidates where project_id = ${p}`;
+      expect(c.stage).toBe("ready");
+      const r = await run(p);
+      expect(r.status).toBe("paused");
+      expect(r.stop_reason).toMatch(/Reconnect/);
+      expect(ai.count("personalized_email")).toBe(0);
+      await sql`update email_accounts set status = 'connected' where id = ${other}`;
+      await startProject(sql, ws, p);
+      await runStep(p, ai);
+      expect((await sql`select stage from project_candidates where project_id = ${p}`)[0].stage).toBe("drafted");
+    } finally {
+      await sql`update email_accounts set status = 'disconnected' where id = ${other}`;
+    }
+  });
+
+  it("the project's own mailbox needing reconnect pauses before any research", async () => {
+    const own = await connectSimulatedAccount(sql, ws, `own${Math.random()}@simulated.test`);
+    const p = await newProject();
+    await updateProject(sql, ws, p, { email_config: { account_id: own } } as never);
+    await sql`update email_accounts set status = 'reauth_required' where id = ${own}`;
+    const ai = new Scripted();
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect(ai.calls).toHaveLength(0);
+    expect((await run(p)).status).toBe("paused");
+    expect((await run(p)).stop_reason).toMatch(/never switches mailboxes/);
+    await sql`update email_accounts set status = 'disconnected' where id = ${own}`;
+  });
+});
+
 describe("Codex usage runs out", () => {
   it("pauses with progress kept, no other provider, no invented reset time", async () => {
     const { classify } = await import("../src/ai/codex");

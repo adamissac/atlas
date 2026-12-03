@@ -98,6 +98,8 @@ export async function disconnectEmailAccount(sql: Db, workspaceId: string, accou
     await revokeGoogleToken(t.refresh_token ?? t.access_token);
   }
   await sql`update email_accounts set status = 'disconnected', encrypted_tokens = null where id = ${a.id}`;
-  await sql`update outbox_jobs set status = 'cancelled', last_error = 'Account disconnected' where email_account_id = ${a.id} and status = 'pending'`;
+  const cancelled = await sql`update outbox_jobs set status = 'cancelled', last_error = 'Account disconnected' where email_account_id = ${a.id} and status = 'pending' returning draft_id, action`;
+  const sends = cancelled.filter((c) => c.action === "send").map((c) => c.draft_id);
+  if (sends.length) await sql`update email_drafts set status = 'approved', updated_at = now() where id in ${sql(sends)} and status in ('queued','sending')`;
   await emitEvent(sql, { workspaceId, type: "integration.disconnected", message: `${a.provider} account ${a.email} disconnected` });
 }

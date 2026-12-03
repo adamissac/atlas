@@ -55,6 +55,9 @@ export function candidateKey(c: { full_name: string; organization: string }) {
 
 /** Failed candidates are retried this many times (at the failed stage, never by rediscovering them). */
 export const MAX_CANDIDATE_ATTEMPTS = 3;
+
+/** A mailbox needed for the duplicate check is unavailable. The run pauses; the candidate keeps its stage. */
+export class MailboxUnavailableError extends Error {}
 /** Consecutive discovery steps without a new person before the project is considered exhausted. */
 const MAX_NO_NEW_STREAK = 3;
 
@@ -152,8 +155,17 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
     emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type, message, metadata, severity });
 
   // ── RECONCILE ── keep mailbox state fresh before deciding anything about outreach
-  const accounts = (await listEmailAccounts(sql, run.workspace_id)).filter((a) => a.status === "connected");
-  for (const a of accounts) {
+  // Every mailbox that isn't explicitly disconnected is part of the duplicate check; one that needs reconnecting
+  // makes outreach wait instead of being skipped. The project's own mailbox must be ready for drafts.
+  const accounts = (await listEmailAccounts(sql, run.workspace_id)).filter((a) => a.status !== "disconnected");
+  const selected = project.email_config?.account_id as string | undefined;
+  if (project.execution_config.mode !== "research_only" && selected) {
+    const sel = accounts.find((a) => a.id === selected);
+    if (!sel || sel.status !== "connected") {
+      return stopRun(sql, run, "paused", `The project's mailbox${sel ? ` ${sel.email}` : ""} ${sel ? "needs reconnecting" : "is disconnected"}. Reconnect it in Integrations (or pick another mailbox in the project settings), then resume. Atlas never switches mailboxes on its own.`, "provider.disconnected", "warning");
+    }
+  }
+  for (const a of accounts.filter((x) => x.status === "connected")) {
     await enqueue(sql, { workspaceId: run.workspace_id, type: "mail.sync", payload: { accountId: a.id }, idempotencyKey: `sync:${a.id}:${Math.floor(Date.now() / 600_000)}`, priority: 50 });
   }
 
@@ -247,6 +259,7 @@ In sources_to_explore, list other institutions or labs worth exploring later. Se
     try {
       await processCandidate(sql, run, project, ctx, provider, scope, row, { minRelevance, required, verifier, accounts, log, deps });
     } catch (e) {
+      if (e instanceof MailboxUnavailableError) return stopRun(sql, run, "paused", e.message, "provider.disconnected", "warning");
       if (e instanceof AIProviderError && ["rate_limit", "usage_limit", "auth", "aborted", "unavailable"].includes(e.kind)) {
         return handleProviderError(sql, run, job, e); // candidate keeps its stage; resumes there later
       }
@@ -325,8 +338,15 @@ async function processCandidate(
   // ── PERSONALIZE ──
   if (project.execution_config.mode === "research_only") return setStage("skipped", {}, "Research-only project");
   if (!cand.email || v.email.status !== "verified") return setStage("skipped", {}, `No verified email (${v.email.detail})`);
-  const mailboxProviders = await Promise.all(o.accounts.map(async (a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
-  const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers: mailboxProviders, orgId: organizationId });
+  const label = (a: { provider: string; email: string }) => (a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`);
+  const ready = o.accounts.filter((a) => a.status === "connected");
+  const mailboxProviders = await Promise.all(ready.map(async (a) => ({ label: label(a), provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
+  const unavailable = o.accounts.filter((a) => a.status !== "connected").map(label);
+  const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers: mailboxProviders, unavailable, orgId: organizationId });
+  if (!dup.allowed && dup.unavailable.length && dup.blockers.length === dup.unavailable.length) {
+    // Only "couldn't check" blockers: not a duplicate. Keep the candidate ready and pause until the mailbox works.
+    throw new MailboxUnavailableError(`Couldn't check ${dup.unavailable.join(", ")} for past emails to ${cand.full_name}. Reconnect it in Integrations, then resume.`);
+  }
   if (!dup.allowed) {
     await sql`update project_contacts set status = 'existing_relationship', next_action = ${"Existing relationship: " + dup.blockers[0]} where project_id = ${run.project_id} and contact_id = ${contactId}`;
     await log("contact.duplicate_detected", `Not drafting for ${cand.full_name}: ${dup.blockers[0]}`, { contactId }, "warning");
@@ -372,7 +392,7 @@ async function processCandidate(
     });
     await sql`update project_contacts set status = 'drafted', next_action = 'Review draft' where project_id = ${run.project_id} and contact_id = ${contactId}`;
     await setStage("drafted", { draftId });
-    const target = project.email_config.account_id && o.accounts.find((a) => a.id === project.email_config.account_id);
+    const target = project.email_config.account_id && o.accounts.find((a) => a.id === project.email_config.account_id && a.status === "connected");
     if (validation.passed && target) await requestProviderDraft(sql, run.workspace_id, draftId, target.id);
     await log("approval.requested", `Draft for ${cand.full_name} is waiting for your approval${validation.passed ? "" : " (validation issues)"}`, { draftId }, validation.passed ? "info" : "warning");
   } catch (e) {

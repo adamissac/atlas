@@ -234,10 +234,17 @@ export class GmailProvider implements EmailProvider {
   }
 
   async findOwnDraft(rfc: string, to: string) {
-    const r = await this.call<{ drafts?: { id: string; message: { id: string } }[] }>(`/drafts?${new URLSearchParams({ q: `to:${to}`, maxResults: "25" })}`);
-    for (const d of r?.drafts ?? []) {
-      const o = await this.ownership(d.message.id);
-      if (o.atlasId === atlasIdOf(rfc) || o.messageId === rfc) return { draftId: d.id, messageId: d.message.id, threadId: o.threadId };
+    let pageToken: string | undefined;
+    for (let page = 0; page < 4; page++) { // up to 200 drafts to this recipient
+      const q = new URLSearchParams({ q: `to:${to}`, maxResults: "50" });
+      if (pageToken) q.set("pageToken", pageToken);
+      const r = await this.call<{ drafts?: { id: string; message: { id: string } }[]; nextPageToken?: string }>(`/drafts?${q}`);
+      for (const d of r?.drafts ?? []) {
+        const o = await this.ownership(d.message.id);
+        if (o.atlasId === atlasIdOf(rfc) || o.messageId === rfc) return { draftId: d.id, messageId: d.message.id, threadId: o.threadId };
+      }
+      pageToken = r?.nextPageToken;
+      if (!pageToken) break;
     }
     return null;
   }

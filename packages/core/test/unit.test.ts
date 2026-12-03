@@ -66,7 +66,7 @@ describe("draft validation", () => {
     expect(validateDraftContent({ ...base, attachmentProblems: ["resume.pdf: checksum mismatch"] }).passed).toBe(false);
   });
   it("fails on duplicate blockers for initial outreach", () => {
-    const dup = { allowed: false, blockers: ["Already emailed"], warnings: [], coverage: [], existingRelationship: true };
+    const dup = { allowed: false, blockers: ["Already emailed"], warnings: [], coverage: [], existingRelationship: true, unavailable: [] };
     expect(validateDraftContent({ ...base, duplicate: dup }).passed).toBe(false);
   });
   it("warns about flattery and overclaiming", () => {
