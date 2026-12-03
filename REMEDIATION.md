@@ -35,7 +35,7 @@ Statuses:
 | 08 | High | Worker claims every job type; lease owner = hostname | fixed | Lease owner is unique per process (`host-pid-random`); a worker with no usable AI provider doesn't claim AI jobs; `ATLAS_WORKER_TYPES` restricts a worker explicitly. Stale writes were already fenced by `locked_by`. |
 | 09 | High | Empty batch = done; `seen` name-only, last 200 | fixed | `goal-loop.test.ts` › F09: `discovery_frontier` + `project_candidates` tables; empty batch with sources left continues; normalized identity (name + org aliases) |
 | 10 | High | Candidate marked seen when generation fails | fixed | `goal-loop.test.ts` › F10: failed stage retried without rediscovery or re-verification; capped at 3 attempts |
-| 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed (logic) | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live check against real pages pending (F19). |
+| 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed, checked live | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live: two Georgia Tech faculty verified against their own pages (name + affiliation + published email) and their papers against arXiv. A page that could not be loaded is retried later instead of being parked in review (`goal-loop.test.ts`). |
 | 12 | High | Per-project mail backfill capped at 200, not resumable | fixed | `email/backfill.ts`; `remediation.test.ts` › F12 (450 messages, interrupted mid-page, resumed from saved cursor, nothing stored twice, threads linked for review). Started on project create, query change and mailbox connect. |
 | 13 | High | Sync skips association for already-stored messages | fixed | `remediation.test.ts` › F13; also drafts sent from Gmail are reconciled (F06) |
 | 14 | High | Regenerate/chat/follow-ups bypass usage + budget | fixed | `ai/gate.ts` `runAI`; `goal-loop.test.ts` › F14 (regen refused before call; chat usage recorded; token limit stops run) |
@@ -43,7 +43,7 @@ Statuses:
 | 16 | High | SSRF via DNS rebinding; unbounded body/cache | fixed | `goal-loop.test.ts` › F16. Direct connections pin the checked address (`safeLookup`); streamed 2 MB cap; 200-entry LRU. When an egress proxy is configured, the proxy resolves DNS (documented). |
 | 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | fixed | `domain/policy.ts` on agent drafts, edits, regeneration, follow-ups, mailbox drafts, sends; tests in `remediation.test.ts` › F17/F18 |
 | 18 | High | Pause-all leaves drafts queued, follow-up scanner running | fixed | `workspaces.outreach_paused` checked before every send, follow-up and step; queued sends return to approved; `remediation.test.ts` › F18 |
-| 19 | High | Gmail and Codex never verified live | Codex: verified live. Gmail: blocked | Codex (2026-12-03): signed in with ChatGPT via the official device login (`codex login --device-auth`, in the dev container, not copied from the Mac); `login status` = "Logged in using ChatGPT". A real `CodexLocalProvider.execute` with web search and a strict JSON schema returned a Georgia Tech faculty page in 12 s; usage reported by the provider (32,542 input / 105 output tokens). No API key involved. Gmail: needs the Google OAuth client and your consent. |
+| 19 | High | Gmail and Codex never verified live | fixed, verified live (2026-12-03) | Codex: signed in with ChatGPT via the official device login (`codex login --device-auth`, in the dev container, not copied from the Mac); `login status` = "Logged in using ChatGPT"; usage reported by the provider, no API key. Gmail: your own Google OAuth client (scopes: `gmail.readonly`, `gmail.compose`, email), consent in your browser, account `adamissac08@gmail.com` connected; token refresh, `messages.list`, `drafts.create` with a PDF attachment, `drafts.list?q=` and live mailbox duplicate search all exercised. See "Live verification" below. |
 | 20 | High | Outlook and Sheets missing | fixed (honest UI) | Integrations says plainly that Outlook and Sheets sync are not implemented and why (school Outlook needs IT approval of a Graph app). Unused Microsoft config removed. Duplicate check already warns that Outlook wasn't searched. No Outlook connector was built. |
 
 ## Maintainability
@@ -79,9 +79,13 @@ Statuses:
 |---|---|---|
 | GitHub repo `adamissac/atlas` (private) | GitHub | Source only. Branch `remediation` holds this work; `main` untouched. |
 | Postgres databases `atlas`, `atlas_test`, `atlas_sim` | Local Postgres in the temporary cloud dev container | Development and test only; gone when the container is reclaimed |
-| Session environment "atlas" | Claude Code cloud environment settings | Allows the OpenAI, arXiv, OpenAlex, Semantic Scholar, DBLP and Georgia Tech hosts |
+| Session environment "atlas" | Claude Code cloud environment settings | Allows the OpenAI, arXiv, OpenAlex, Semantic Scholar, DBLP and Georgia Tech hosts (incl. `ic.gatech.edu`, `cc.gatech.edu`) |
+| Network secret "Atlas Google OAuth client" | Same environment, host `oauth2.googleapis.com` | The OAuth client secret. Injected by the network proxy; never in `.env`, the repo or the chat |
+| Google OAuth client (Desktop/Web, client ID `577951655176-…`) | Your Google Cloud project | Created by you. Used only for your own Gmail |
+| Codex sign-in | `~/.codex` in the dev container | Official device login. Remove with `codex logout` |
+| Gmail drafts to Harish Ravichandar and Danfei Xu (subjects "Undergraduate research in tactile robot learning", "Spring 2027 undergraduate research in robot imitation learning") | Your Gmail › Drafts | Test output, never sent. Delete them in Gmail (or reject them in Atlas) if you don't want them |
 
-No Supabase, Vercel, Railway or Google Cloud resources were created, changed or deleted in this pass.
+No Supabase, Vercel, Railway or Google Cloud resources were created, changed or deleted by me in this pass.
 
 ## Live verification (Phase 6)
 
