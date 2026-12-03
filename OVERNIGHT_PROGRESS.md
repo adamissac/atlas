@@ -62,6 +62,14 @@ To put the Mac back on the deployed code: `git checkout remediation && ./atlas r
 
 ## Done tonight (newest first)
 
+- Review of `ask-atlas.tsx` (the last unread file), three fixes:
+  - `f9500b2` On Inbox and "Emails to approve" the first item is shown without being in the address bar, so "make this shorter"
+    had nothing to act on. The page now tells the panel what is on screen (only when it is really visible; not on a phone,
+    where the list shows instead). Checked in the end-to-end script.
+  - `9f5d4a2` Moving to another page while looking at an earlier chat left the panel in that view; an earlier chat could be
+    polled or offered "Ask again". Fixed.
+- `pnpm e2e` passed twice in a row after these (one earlier run had failed on the script's own timing, fixed in the script).
+
 - My own line-by-line review of the code no agent reviewed (in place of the blocked third review):
   - `9a98fe8` Bug: if you pressed Start while Atlas was still reading a new request, the reading could rename the project or change
     its kind mid-run. It now re-checks after the AI call. Test added.
@@ -69,7 +77,7 @@ To put the Mac back on the deployed code: `git checkout remediation && ./atlas r
     now shows the whole rule.
   - Read and found sound: `learnFromEdit` (one proposal per version, none if already known, written in one transaction),
     `giveContactEmail`, `markResults`, the new job types in the cloud filter (jobs without a project stay on the Mac).
-  - Not re-read line by line: `ask-atlas.tsx`, `chatgpt-import.tsx` (covered by the end-to-end script only).
+  - `chatgpt-import.tsx` was not re-read line by line (covered by the end-to-end script only).
 
 - After the 8-hour mark (the goal hook asked to continue while safe work remained):
   `2b6d44b` Tick several findings or opportunities and mark them together. Core test proves another workspace's result is not

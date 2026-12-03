@@ -168,6 +168,12 @@ async function main() {
   await page.goto(`${URL_}/approvals`);
   await main.getByRole("link", { name: /Emails to approve/ }).waitFor();
   ok((await main.locator("ul li a").count()) >= 1, "expected emails waiting in the queue");
+  // The first email is shown without being in the address bar: Ask Atlas must still know what "this email" is.
+  const panel = page.getByRole("complementary", { name: "Ask Atlas" });
+  await page.waitForTimeout(1500); // the panel reopens by itself if it was open before the page load; give it that moment
+  if (!(await panel.isVisible())) await page.keyboard.press("Meta+j");
+  await panel.getByText("this email").first().waitFor();
+  await panel.getByLabel("Close Ask Atlas").click(); // leave the page clear for the next stage
 
   say("a research project: findings appear, and several can be marked at once");
   await page.goto(URL_);
