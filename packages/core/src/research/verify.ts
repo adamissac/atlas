@@ -126,7 +126,11 @@ export async function fetchPublicPage(url: string, timeoutMs = 12_000): Promise<
     throw new Error("too many redirects");
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { cause?: { code?: string; message?: string } };
-    const msg = err.code === "EPRIVATE" || err.cause?.code === "EPRIVATE" ? "private address blocked" : err.cause?.message ?? err.message;
+    const raw = err.cause?.message ?? err.message;
+    // Through an egress proxy, a refused host surfaces as a bare "Request was cancelled"; say what actually happened.
+    const msg = err.code === "EPRIVATE" || err.cause?.code === "EPRIVATE" ? "private address blocked"
+      : proxyConfigured() && /request was cancel/i.test(raw) ? `this computer's network proxy did not allow ${new URL(url).hostname}`
+      : raw;
     return remember(url, { text: null, error: msg });
   }
 }
