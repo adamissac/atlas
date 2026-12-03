@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { deleteProjectAction, followUpAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, deleteProjectAction, followUpAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -100,7 +100,6 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
   const next: { tone: Tone; text: string; href?: string; go?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from" : "Connect Gmail so Atlas can draft emails. Or it can research only", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
-    : u?.question ? { tone: "accent", text: `Atlas asks: ${u.question}`, href: `/projects/${p.id}?tab=instructions`, go: "Answer in Instructions" }
     : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email waits" : "emails wait"} for your OK`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
@@ -114,6 +113,18 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
         <span className="min-w-0 flex-1">{next.text}</span>
         {next.href && <ButtonLink href={next.href} variant="secondary">{next.go}</ButtonLink>}
       </Card>
+
+      {u?.question && !run && (
+        <Card className="p-4">
+          <div className="text-[13px] font-medium">Atlas has one question before it starts</div>
+          <p className="mt-1 text-[13px]">{u.question}</p>
+          <ActionForm action={answerQuestionAction} hidden={{ projectId: p.id }} resetOnSuccess className="mt-3 flex gap-2">
+            <div className="min-w-0 flex-1"><Input name="answer" placeholder="Answer in a few words" aria-label="Your answer" required /></div>
+            <Submit>Answer</Submit>
+          </ActionForm>
+          <p className="mt-2 text-xs text-muted">Or press Start and Atlas goes with its best guess.</p>
+        </Card>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">

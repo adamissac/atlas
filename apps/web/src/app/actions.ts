@@ -173,6 +173,13 @@ export async function createFromBriefAction(brief: string, documentIds: string[]
   }
 }
 
+export async function answerQuestionAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.answerProjectQuestion(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "answer"));
+    return done("Thanks. Atlas is reading it again");
+  });
+}
+
 export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {

@@ -208,6 +208,21 @@ describe("rough requests", () => {
     expect(readUnderstanding(p)?.by).toBe("ai"); // what Atlas understood is still shown
     await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
   });
+  it("takes the answer to its one question, keeps the original words, and reads the request again", async () => {
+    const { answerProjectQuestion } = await import("../src/domain/interpret");
+    const id = await createProjectFromBrief(sql, ws, user, "find companies that might need our startup");
+    await expect(answerProjectQuestion(sql, ws, id, "we sell scheduling software")).rejects.toThrow(/no open question/);
+    await sql`update projects set understanding = understanding || '{"question": "What does your startup do?", "by": "ai"}'::jsonb where id = ${id}`;
+    await answerProjectQuestion(sql, ws, id, "we sell scheduling software to dental clinics");
+    let p = await getProject(sql, ws, id);
+    expect(p.brief).toMatch(/^find companies that might need our startup/);
+    expect(p.brief).toContain("scheduling software to dental clinics");
+    expect(readUnderstanding(p)?.question).toBeNull();
+    await drain(["project.interpret"]);
+    p = await getProject(sql, ws, id);
+    expect(readUnderstanding(p)?.by).toBe("ai"); // read again, and not mistaken for a user edit
+    expect(p.title).toBe("Simulated project");
+  });
   it("refuses to start a project that says nothing", async () => {
     const id = await createProject(sql, ws, user, { title: "Later" });
     await expect(startProject(sql, ws, id)).rejects.toThrow(/Describe what you want/);

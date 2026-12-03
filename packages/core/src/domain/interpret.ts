@@ -138,6 +138,23 @@ You turn a rough request into a project plan. The user writes the way they text:
   await emitEvent(sql, { workspaceId, projectId, type: "project.understood", message: b.question ? `Atlas has a question about “${b.title}”: ${b.question}` : `Atlas read your request: ${b.title}` });
 }
 
+/**
+ * The user's answer to the one question Atlas asked about a new request. It is added under their original words (which stay
+ * as they were) and the request is read again. Only before work starts: after that, Instructions and Ask Atlas are the way.
+ */
+export async function answerProjectQuestion(sql: Sql, workspaceId: string, projectId: string, answer: string) {
+  const text = answer.trim();
+  if (!text) throw new Error("Write your answer first.");
+  const p = await getProject(sql, workspaceId, projectId);
+  const u = readUnderstanding(p);
+  if (!p.brief || !u?.question) throw new Error("Atlas has no open question about this project.");
+  if ((await sql`select 1 from ai_runs where project_id = ${projectId} limit 1`).length) throw new Error("This project has already started. Change it in Instructions, or tell Ask Atlas.");
+  const brief = `${p.brief}\n\n(Atlas asked: ${u.question})\n${text}`.slice(0, 20_000);
+  const waiting: Understanding = { ...u, question: null, by: "rules", at: new Date().toISOString(), note: undefined };
+  await sql`update projects set brief = ${brief}, understanding = ${sql.json(waiting as never)} where id = ${projectId} and workspace_id = ${workspaceId}`;
+  await enqueue(sql, { workspaceId, projectId, type: "project.interpret", idempotencyKey: `interpret:${projectId}:${Date.now()}`, priority: 4 });
+}
+
 /** The reading as the project page shows it. */
 export function readUnderstanding(p: { understanding: Record<string, unknown> }): Understanding | null {
   const u = p.understanding as Partial<Understanding>;
