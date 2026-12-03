@@ -141,6 +141,9 @@ simulated mailbox that cannot send.
   "do not follow up"); the remember request behaved as described under "Known and left".
 - `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 17 stages passed on the final code (the new stage pastes a chat into Memory, waits for the two things to check,
   confirms them and sees the preference listed).
+- Scoped-write audit of tonight's SQL (by reading the diff): every new write either names the workspace in its `where`, or uses
+  an id that the same function has just looked up with the workspace in the `where` (the repository's existing pattern).
+  No write takes a caller's or the model's id unchecked.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
