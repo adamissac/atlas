@@ -150,6 +150,9 @@ simulated mailbox that cannot send.
 
 - **Usage limit.** A review agent failed with "You have reached your specified API usage limits. You will regain access on
   2027-01-01 at 00:00 UTC." No further review agents can run until that limit is raised. Work was saved and pushed at that point.
+- `pnpm e2e` cannot be added to CI by me: the `gh` token lacks the `workflow` scope (`gh auth refresh -h github.com -s workflow`).
+- Not merged or deployed on purpose: the newest code has no independent review, and the instruction was not to deploy unreviewed work.
+- Only you can judge the generated emails against how you write (the "blinded human review" in the contract).
 - Merging PR https://github.com/adamissac/atlas/pull/4 into `remediation` deploys it. Run `./atlas restart` on the Mac first so
   migration 0009 is applied.
 
