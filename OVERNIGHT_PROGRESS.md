@@ -34,6 +34,9 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `0108742` Self-review of the import: the pasted text stayed in the job record after use. It is now removed once read, or when
+  the last attempt fails. Test added.
+
 - `2e3ab8e` **Asked for mid-run: "when we connect ChatGPT, access its chats and memory".** Not possible: OpenAI's sign-in lets Atlas
   use the plan and nothing else; no app can read a ChatGPT account's chats or saved memories. Built the bridge instead: Library ›
   Memory › "Bring it in from ChatGPT". Paste your saved memories or a chat; Atlas extracts lasting facts and preferences (job
