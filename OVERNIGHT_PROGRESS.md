@@ -143,6 +143,11 @@ simulated mailbox that cannot send.
 
 ## Blockers that need the owner
 
+- **Usage limit.** A review agent failed with "You have reached your specified API usage limits. You will regain access on
+  2027-01-01 at 00:00 UTC." No further review agents can run until that limit is raised. Work was saved and pushed at that point.
+- Merging PR https://github.com/adamissac/atlas/pull/4 into `remediation` deploys it. Run `./atlas restart` on the Mac first so
+  migration 0009 is applied.
+
 - Gmail is not connected, so nothing can be checked against a real mailbox (sync, drafts in Gmail, replies).
 - No résumé or facts in the real workspace, so real personalization is unchecked there.
 - Hosted pages need the owner's Vercel sign-in and Atlas password to view signed in.
