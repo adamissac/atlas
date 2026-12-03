@@ -61,17 +61,26 @@ export async function checkDuplicateOutreach(
     if (org.n >= 3) r.warnings.push(`${org.n} people at this organization were contacted in the last 30 days.`);
   }
 
-  // Mailbox drafts Atlas itself saved for the draft being re-checked are not "someone else's" draft.
-  const ownMailboxDraftIds = new Set<string>(opts.excludeDraftId
-    ? (await sql`select provider_message_id from outbox_jobs where draft_id = ${opts.excludeDraftId} and action = 'provider_draft' and status = 'succeeded'`).map((row) => String(row.provider_message_id))
-    : []);
+  // Mailbox drafts Atlas itself saved for the draft being re-checked are not "someone else's" draft. They are
+  // matched by thread, because editing a draft in Gmail replaces its message id but keeps its thread.
+  const own = opts.excludeDraftId
+    ? await sql`select provider_message_id, provider_thread_id from outbox_jobs where draft_id = ${opts.excludeDraftId} and action = 'provider_draft' and status = 'succeeded'`
+    : [];
+  const ownMessageIds = new Set(own.map((row) => String(row.provider_message_id)));
+  const ownThreadIds = new Set(own.map((row) => String(row.provider_thread_id)));
   for (const { label, provider } of opts.providers ?? []) {
     try {
       for (const a of addresses) {
         const sentIds = await provider.search(`in:sent to:${a}`, 3);
         if (sentIds.length) { r.blockers.push(`${label}: found ${sentIds.length} previously sent message(s) to ${a}.`); r.existingRelationship = true; }
-        const draftIds = await provider.search(`in:drafts to:${a}`, 3);
-        if (draftIds.some((id) => !ownMailboxDraftIds.has(id))) {
+        const draftIds = await provider.search(`in:drafts to:${a}`, 5);
+        let foreign = false;
+        for (const id of draftIds) {
+          if (ownMessageIds.has(id)) continue;
+          if (ownThreadIds.size && ownThreadIds.has((await provider.getMessage(id)).threadId)) continue;
+          foreign = true;
+        }
+        if (foreign) {
           const detail = `${label}: an existing mailbox draft to ${a} exists.`;
           r.warnings.push(detail);
           r.blockers.push(detail);

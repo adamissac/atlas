@@ -1,4 +1,4 @@
-import type { Sql } from "../db/client";
+import type { Db, Sql } from "../db/client";
 import { suppressEmail } from "../domain/contacts";
 import { emitEvent, notify } from "../domain/events";
 import { normalizeEmail } from "../domain/normalize";
@@ -31,7 +31,9 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
       } else {
         for (const id of h.messageIds) {
           const m = await provider.getMessage(id).catch((e) => (e instanceof ProviderError && e.kind === "not_found" ? null : Promise.reject(e)));
-          if (m && !m.isDraft && (await isRelevant(sql, workspaceId, account.id, m))) { await storeMessage(sql, workspaceId, account.id, account.email, m); stored++; }
+          if (m && !m.isDraft && (await isRelevant(sql, workspaceId, account.id, m))) {
+            if ((await storeMessage(sql, workspaceId, account.id, account.email, m)).stored) stored++;
+          }
         }
         await sql`update email_sync_state set history_id = ${h.historyId}, last_incremental_at = now(), status = 'idle' where account_id = ${accountId}`;
       }
@@ -41,6 +43,7 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
       stored += await fullReconcile(sql, workspaceId, account.id, account.email, provider);
       await sql`update email_sync_state set history_id = ${profile.historyId ?? null}, last_full_sync_at = now(), last_incremental_at = now(), status = 'idle' where account_id = ${accountId}`;
     }
+    stored += await reconcileActiveDrafts(sql, workspaceId, account.id, account.email, provider);
     await sql`update email_accounts set last_verified_at = now(), status = 'connected', last_error = null where id = ${accountId}`;
     return { stored };
   } catch (e) {
@@ -61,19 +64,41 @@ async function fullReconcile(sql: Sql, workspaceId: string, accountId: string, a
   }
   let n = 0;
   for (const id of ids) {
-    const [exists] = await sql`select 1 from email_messages where account_id = ${accountId} and provider_message_id = ${id}`;
-    if (exists) continue;
     const m = await provider.getMessage(id);
     if (m.isDraft) continue;
-    await storeMessage(sql, workspaceId, accountId, accountEmail, m, { historical: true });
-    n++;
+    if ((await storeMessage(sql, workspaceId, accountId, accountEmail, m, { historical: true })).stored) n++;
   }
   await emitEvent(sql, { workspaceId, type: "mail.reconciled", message: `Mailbox reconciliation for ${accountEmail}: ${n} relevant message(s) imported` });
   return n;
 }
 
+/**
+ * Checks every Gmail draft Atlas saved that is still marked active. A draft that disappeared was either sent
+ * from Gmail (its thread then holds a sent message to the recipient) or deleted by the user.
+ */
+async function reconcileActiveDrafts(sql: Sql, workspaceId: string, accountId: string, accountEmail: string, provider: EmailProvider) {
+  const rows = await sql`select o.id, o.provider_draft_id, o.provider_thread_id, o.draft_id, d.recipient_email_normalized, d.project_id
+    from outbox_jobs o join email_drafts d on d.id = o.draft_id
+    where o.workspace_id = ${workspaceId} and o.email_account_id = ${accountId} and o.action = 'provider_draft'
+      and o.status = 'succeeded' and o.mailbox_state = 'active' order by o.updated_at limit 100`;
+  let stored = 0;
+  for (const r of rows) {
+    if (await provider.getDraft(r.provider_draft_id)) continue;
+    const thread = r.provider_thread_id ? await provider.getThread(r.provider_thread_id).catch(() => []) : [];
+    const sent = thread.filter((m) => !m.isDraft && m.labels.includes("SENT") && m.to.map(normalizeEmail).includes(r.recipient_email_normalized));
+    for (const m of sent) if ((await storeMessage(sql, workspaceId, accountId, accountEmail, m)).stored) stored++;
+    const [still] = await sql`select mailbox_state from outbox_jobs where id = ${r.id}`;
+    if (still?.mailbox_state === "active") {
+      await sql`update outbox_jobs set mailbox_state = 'missing', updated_at = now() where id = ${r.id}`;
+      await emitEvent(sql, { workspaceId, projectId: r.project_id, type: "draft.mailbox_missing", severity: "warning", message: `The Gmail draft to ${r.recipient_email_normalized} was deleted in Gmail. The draft is still in Atlas.`, metadata: { draftId: r.draft_id } });
+    }
+  }
+  return stored;
+}
+
 async function isRelevant(sql: Sql, workspaceId: string, accountId: string, m: ProviderMessage) {
-  const [t] = await sql`select 1 from email_threads where account_id = ${accountId} and provider_thread_id = ${m.threadId}`;
+  const [t] = await sql`select 1 from email_threads where account_id = ${accountId} and provider_thread_id = ${m.threadId}
+    union all select 1 from outbox_jobs where email_account_id = ${accountId} and provider_thread_id = ${m.threadId} limit 1`;
   if (t) return true;
   const refs = [m.inReplyTo, ...(m.references ?? "").split(/\s+/)].filter(Boolean) as string[];
   if (refs.length) {
@@ -85,34 +110,82 @@ async function isRelevant(sql: Sql, workspaceId: string, accountId: string, m: P
   return !!c;
 }
 
+/**
+ * Idempotent ingestion. A message that is already stored is still (re)associated with projects, so a
+ * project created later, or a contact added later, picks up existing correspondence (F13).
+ */
 export async function storeMessage(sql: Sql, workspaceId: string, accountId: string, accountEmail: string, m: ProviderMessage, opts: { historical?: boolean } = {}) {
   const outbound = normalizeEmail(m.from) === normalizeEmail(accountEmail) || m.labels.includes("SENT");
-  const [thread] = await sql`insert into email_threads (workspace_id, account_id, provider_thread_id, subject, last_message_at)
-    values (${workspaceId}, ${accountId}, ${m.threadId}, ${m.subject}, ${m.date})
-    on conflict (account_id, provider_thread_id) do update set last_message_at = greatest(email_threads.last_message_at, excluded.last_message_at)
-    returning id`;
-  const classification = outbound ? null : classifyMessage({ from: m.from, subject: m.subject, body: m.bodyText });
-  const [ins] = await sql`insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, rfc_message_id, in_reply_to, references_header,
-      from_email, from_name, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
-    values (${workspaceId}, ${accountId}, ${thread.id}, ${m.id}, ${m.rfcMessageId ?? null}, ${m.inReplyTo ?? null}, ${m.references ?? null},
-      ${m.from}, ${m.fromName ?? null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
-      ${m.isUnread && !outbound}, ${classification}, ${classification ? "rules" : null}, ${sql.json(m.attachments)})
-    on conflict (account_id, provider_message_id) do nothing returning id`;
-  if (!ins) return;
-
-  if (outbound) {
-    for (const to of m.to) {
-      await sql`insert into sent_messages (workspace_id, email_account_id, to_email_normalized, subject, provider_message_id, provider_thread_id, rfc_message_id, source, sent_at)
-        values (${workspaceId}, ${accountId}, ${normalizeEmail(to)}, ${m.subject}, ${m.id}, ${m.threadId}, ${m.rfcMessageId ?? null}, 'historical', ${m.date})
-        on conflict do nothing`;
+  return sql.begin(async (tx) => {
+    const [thread] = await tx`insert into email_threads (workspace_id, account_id, provider_thread_id, subject, last_message_at)
+      values (${workspaceId}, ${accountId}, ${m.threadId}, ${m.subject}, ${m.date})
+      on conflict (account_id, provider_thread_id) do update set last_message_at = greatest(email_threads.last_message_at, excluded.last_message_at)
+      returning id`;
+    const [existing] = await tx`select id from email_messages where account_id = ${accountId} and provider_message_id = ${m.id}`;
+    if (existing) {
+      await associate(tx, workspaceId, thread.id, m);
+      return { stored: false };
     }
+    const classification = outbound ? null : classifyMessage({ from: m.from, subject: m.subject, body: m.bodyText });
+    await tx`insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, rfc_message_id, in_reply_to, references_header,
+        from_email, from_name, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
+      values (${workspaceId}, ${accountId}, ${thread.id}, ${m.id}, ${m.rfcMessageId ?? null}, ${m.inReplyTo ?? null}, ${m.references ?? null},
+        ${m.from}, ${m.fromName ?? null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
+        ${m.isUnread && !outbound}, ${classification}, ${classification ? "rules" : null}, ${tx.json(m.attachments)})
+      on conflict (account_id, provider_message_id) do nothing`;
+
+    if (outbound) {
+      const fromAtlasDraft = await reconcileSentFromMailbox(tx, workspaceId, accountId, thread.id, m);
+      if (!fromAtlasDraft) {
+        for (const to of m.to) {
+          await tx`insert into sent_messages (workspace_id, email_account_id, to_email_normalized, subject, provider_message_id, provider_thread_id, rfc_message_id, source, sent_at)
+            values (${workspaceId}, ${accountId}, ${normalizeEmail(to)}, ${m.subject}, ${m.id}, ${m.threadId}, ${m.rfcMessageId ?? null}, 'historical', ${m.date})
+            on conflict do nothing`;
+        }
+      }
+    }
+    const links = await associate(tx, workspaceId, thread.id, m);
+    if (!outbound && !opts.historical) await onInbound(tx, workspaceId, thread.id, m, classification!, links);
+    return { stored: true };
+  });
+}
+
+/**
+ * The user pressed Send on an Atlas-created draft inside Gmail. Match it to the Atlas draft (by our Message-ID,
+ * or by the draft's thread plus recipient) and record it as that project's sent email, so duplicate checks,
+ * follow-ups and the tracker all see it.
+ */
+async function reconcileSentFromMailbox(sql: Db, workspaceId: string, accountId: string, threadId: string, m: ProviderMessage) {
+  const recipients = m.to.map(normalizeEmail);
+  if (!recipients.length) return false;
+  const [o] = await sql`select o.id, o.draft_id, o.draft_version_id, d.project_id, d.contact_id, d.kind, d.status as draft_status, p.email_config
+    from outbox_jobs o join email_drafts d on d.id = o.draft_id join projects p on p.id = d.project_id
+    where o.workspace_id = ${workspaceId} and o.email_account_id = ${accountId} and o.action = 'provider_draft' and o.status = 'succeeded'
+      and d.recipient_email_normalized in ${sql(recipients)}
+      and (o.rfc_message_id = ${m.rfcMessageId ?? ""} or o.provider_thread_id = ${m.threadId})
+    order by o.created_at desc limit 1`;
+  if (!o) return false;
+  await sql`insert into sent_messages (workspace_id, project_id, contact_id, draft_id, email_account_id, to_email_normalized, subject, provider_message_id, provider_thread_id, rfc_message_id, source, sent_at)
+    values (${workspaceId}, ${o.project_id}, ${o.contact_id}, ${o.draft_id}, ${accountId}, ${recipients[0]}, ${m.subject}, ${m.id}, ${m.threadId}, ${m.rfcMessageId ?? null}, 'atlas', ${m.date})
+    on conflict do nothing`;
+  await sql`update outbox_jobs set mailbox_state = 'sent_from_mailbox', updated_at = now() where draft_id = ${o.draft_id} and action = 'provider_draft' and mailbox_state = 'active'`;
+  if (o.draft_status !== "sent") {
+    await sql`update email_drafts set status = 'sent', updated_at = now() where id = ${o.draft_id}`;
+    await sql`update email_approvals set revoked_at = coalesce(revoked_at, now()) where draft_id = ${o.draft_id}`;
+    if (o.contact_id) await sql`update project_contacts set status = 'sent', next_action = 'Await reply', updated_at = now() where project_id = ${o.project_id} and contact_id = ${o.contact_id}`;
+    const days = Number(o.email_config?.follow_up_days ?? 0);
+    if (o.kind === "initial" && days > 0) {
+      await sql`insert into follow_up_tasks (workspace_id, project_id, contact_id, original_draft_id, due_at)
+        values (${workspaceId}, ${o.project_id}, ${o.contact_id}, ${o.draft_id}, ${m.date}::timestamptz + ${days + " days"}::interval) on conflict do nothing`;
+    }
+    await emitEvent(sql, { workspaceId, projectId: o.project_id, type: "email.sent_from_mailbox", message: `You sent the draft to ${recipients[0]} from Gmail; Atlas recorded it.`, metadata: { draftId: o.draft_id } });
   }
-  const links = await associate(sql, workspaceId, thread.id, m);
-  if (!outbound && !opts.historical) await onInbound(sql, workspaceId, thread.id, m, classification!, links);
+  await sql`insert into thread_project_links (thread_id, project_id, source) values (${threadId}, ${o.project_id}, 'provider_thread') on conflict do nothing`;
+  return true;
 }
 
 /** Deterministic association, in priority order; AI is never used when evidence exists. */
-async function associate(sql: Sql, workspaceId: string, threadId: string, m: ProviderMessage) {
+async function associate(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage) {
   const existing = await sql`select project_id from thread_project_links where thread_id = ${threadId}`;
   if (existing.length) return existing.map((r) => r.project_id as string);
   const refs = [m.inReplyTo, ...(m.references ?? "").split(/\s+/)].filter(Boolean) as string[];
@@ -143,7 +216,7 @@ async function associate(sql: Sql, workspaceId: string, threadId: string, m: Pro
   return [];
 }
 
-async function onInbound(sql: Sql, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
+async function onInbound(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
   const sender = normalizeEmail(m.from);
   const contact = (await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${sender}`)[0];
   if (cls === "unsubscribe") await suppressEmail(sql, workspaceId, sender, "Recipient asked not to be contacted");

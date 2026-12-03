@@ -1,0 +1,262 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Sql } from "../src/db/client";
+import { freshDb } from "./helpers";
+import { createOwner } from "../src/domain/auth";
+import { createProject, updateProject } from "../src/domain/projects";
+import { connectSimulatedAccount } from "../src/email/accounts";
+import { SimulatedMailbox, simulatedMailbox } from "../src/email/simulated";
+import type { EmailProvider } from "../src/email/types";
+import { addDraftVersion, approveDraft, createDraft, rejectDraft, type Validation } from "../src/domain/drafts";
+import { MAX_AUTO_RECONCILE_ATTEMPTS, processOutbox, requestProviderDraft, requestSend, resolveUncertainSend, retireMailboxDrafts } from "../src/domain/outbox";
+import { checkDuplicateOutreach } from "../src/domain/dedupe";
+import { syncAccount } from "../src/email/sync";
+import { suppressEmail } from "../src/domain/contacts";
+import { PolicyError } from "../src/domain/policy";
+
+let sql: Sql;
+let ws: string;
+let user: string;
+let accountId: string;
+let projectId: string;
+const MAILBOX = "remediation@simulated.test";
+const ok: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+let n = 0;
+
+/** The simulator, but reporting itself as Gmail, so code paths reserved for real providers run. */
+function asGmail(mb: SimulatedMailbox): EmailProvider {
+  return new Proxy(mb, {
+    get(t, k) {
+      if (k === "kind") return "gmail";
+      const v = (t as unknown as Record<string | symbol, unknown>)[k];
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  }) as unknown as EmailProvider;
+}
+
+async function newDraft(to = `person${++n}@example.edu`, project = projectId) {
+  const { draftId } = await createDraft(sql, {
+    workspaceId: ws, projectId: project, contactId: null, kind: "initial", to, subject: `Research question ${n}`,
+    body: "Hello, I read your recent paper and have a question about it. ".repeat(4), attachments: [], validation: ok, generatedBy: "user",
+  });
+  return { draftId, to };
+}
+async function approve(draftId: string) {
+  const [d] = await sql`select current_version from email_drafts where id = ${draftId}`;
+  await approveDraft(sql, ws, user, draftId, d.current_version);
+}
+const sentTo = (mb: SimulatedMailbox, to: string) => [...mb.messages.values()].filter((m) => m.to[0] === to && m.labels.includes("SENT"));
+const draftsTo = (mb: SimulatedMailbox, to: string) => [...mb.messages.values()].filter((m) => m.to[0] === to && m.isDraft);
+
+beforeAll(async () => {
+  sql = await freshDb();
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "owner@example.com", password: "correct horse battery", name: "Owner" }));
+  accountId = await connectSimulatedAccount(sql, ws, MAILBOX);
+  projectId = await createProject(sql, ws, user, {
+    title: "Remediation", master_prompt: "x",
+    email_config: { account_id: accountId, follow_up_days: 7, daily_send_limit: 50 } as never,
+    execution_config: { provider: "simulated", mode: "research_with_approved_outreach" } as never,
+  });
+});
+afterAll(async () => sql?.end());
+
+describe("F05 transactional send recording", () => {
+  it("an accepted send whose recording fails becomes uncertain and is never sent twice", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, accountId);
+    await sql.unsafe(`create function atlas_test_fail() returns trigger language plpgsql as $$ begin raise exception 'injected failure'; end $$;
+      create trigger atlas_test_fail before insert on sent_messages for each row execute function atlas_test_fail();`);
+    try {
+      expect(await processOutbox(sql, outboxId)).toBe("uncertain");
+    } finally {
+      await sql.unsafe("drop trigger atlas_test_fail on sent_messages; drop function atlas_test_fail();");
+    }
+    expect(sentTo(mb, to)).toHaveLength(1);
+    const [o] = await sql`select status from outbox_jobs where id = ${outboxId}`;
+    expect(o.status).toBe("uncertain");
+    expect((await sql`select 1 from sent_messages where draft_id = ${draftId}`).length).toBe(0); // rolled back as a unit
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("uncertain");
+    const calls = mb.sendCalls;
+    expect(await processOutbox(sql, outboxId)).toBe("succeeded");
+    expect(mb.sendCalls).toBe(calls);
+    expect(sentTo(mb, to)).toHaveLength(1);
+    expect((await sql`select 1 from sent_messages where draft_id = ${draftId}`).length).toBe(1);
+  });
+});
+
+describe("F04 ambiguous sends with a real provider", () => {
+  it("never resends automatically; hands over to the user after repeated checks", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const gmail = asGmail(mb);
+    const { draftId, to } = await newDraft();
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, accountId);
+    mb.failNextSend = "timeout_before_commit";
+    expect(await processOutbox(sql, outboxId, gmail)).toBe("uncertain");
+    const calls = mb.sendCalls;
+    for (let i = 0; i < MAX_AUTO_RECONCILE_ATTEMPTS - 2; i++) expect(await processOutbox(sql, outboxId, gmail)).toBe("uncertain");
+    expect(await processOutbox(sql, outboxId, gmail)).toBe("needs_review");
+    expect(mb.sendCalls).toBe(calls); // not one automatic resend
+    expect(sentTo(mb, to)).toHaveLength(0);
+
+    // The user checked Gmail's Sent folder: not there. The draft becomes sendable again with a fresh Message-ID.
+    await resolveUncertainSend(sql, ws, user, outboxId, "confirmed_not_sent", gmail);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("approved");
+    const retry = await requestSend(sql, ws, user, draftId, accountId);
+    const rows = await sql`select rfc_message_id, attempt_no from outbox_jobs where draft_id = ${draftId} and action = 'send' order by attempt_no`;
+    expect(rows.map((r) => r.attempt_no)).toEqual([1, 2]);
+    expect(rows[0].rfc_message_id).not.toBe(rows[1].rfc_message_id);
+    expect(await processOutbox(sql, retry, gmail)).toBe("succeeded");
+    expect(sentTo(mb, to)).toHaveLength(1);
+  });
+
+  it("refuses 'not sent' when the mailbox shows it was sent, and records a confirmed send without resending", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const gmail = asGmail(mb);
+    const a = await newDraft();
+    await approve(a.draftId);
+    const o1 = await requestSend(sql, ws, user, a.draftId, accountId);
+    mb.failNextSend = "timeout_after_commit";
+    expect(await processOutbox(sql, o1, gmail)).toBe("uncertain");
+    await expect(resolveUncertainSend(sql, ws, user, o1, "confirmed_not_sent", gmail)).rejects.toThrow(/Sent/);
+
+    const b = await newDraft();
+    await approve(b.draftId);
+    const o2 = await requestSend(sql, ws, user, b.draftId, accountId);
+    mb.failNextSend = "timeout_before_commit";
+    expect(await processOutbox(sql, o2, gmail)).toBe("uncertain");
+    await resolveUncertainSend(sql, ws, user, o2, "confirmed_sent", gmail); // e.g. sent from another device
+    expect((await sql`select status from email_drafts where id = ${b.draftId}`)[0].status).toBe("sent");
+    const dup = await checkDuplicateOutreach(sql, ws, b.to);
+    expect(dup.allowed).toBe(false); // counts as contacted from now on
+    await expect(requestSend(sql, ws, user, b.draftId, accountId)).rejects.toThrow();
+  });
+});
+
+describe("F06 Gmail draft lifecycle", () => {
+  it("reconciles an ambiguous draft create instead of creating a second copy", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    const outboxId = (await requestProviderDraft(sql, ws, draftId, accountId))!;
+    mb.failNextDraft = "timeout_after_commit";
+    expect(await processOutbox(sql, outboxId)).toBe("uncertain");
+    const calls = mb.draftCreateCalls;
+    expect(await processOutbox(sql, outboxId)).toBe("succeeded");
+    expect(mb.draftCreateCalls).toBe(calls);
+    expect(draftsTo(mb, to)).toHaveLength(1);
+  });
+
+  it("replaces the Gmail draft when the email is edited, but keeps a draft the user edited in Gmail", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    await processOutbox(sql, (await requestProviderDraft(sql, ws, draftId, accountId))!);
+    expect(draftsTo(mb, to)).toHaveLength(1);
+
+    await addDraftVersion(sql, ws, draftId, { subject: "Revised", body: "Revised body. ".repeat(20), generatedBy: "user", validation: ok });
+    const [next] = await sql`select id from outbox_jobs where draft_id = ${draftId} and action = 'provider_draft' and status = 'pending'`;
+    expect(await processOutbox(sql, next.id)).toBe("succeeded");
+    expect(draftsTo(mb, to).map((m) => m.subject)).toEqual(["Revised"]); // old one retired
+
+    const [active] = await sql`select provider_draft_id from outbox_jobs where draft_id = ${draftId} and mailbox_state = 'active'`;
+    mb.editDraftInMailbox(active.provider_draft_id, "My own edits in Gmail");
+    await addDraftVersion(sql, ws, draftId, { subject: "Third", body: "Third body. ".repeat(20), generatedBy: "user", validation: ok });
+    const [third] = await sql`select id from outbox_jobs where draft_id = ${draftId} and action = 'provider_draft' and status = 'pending'`;
+    await processOutbox(sql, third.id);
+    expect(draftsTo(mb, to).map((m) => m.subject).sort()).toEqual(["Revised", "Third"]); // user's edited draft is never deleted
+    const states = (await sql`select mailbox_state from outbox_jobs where draft_id = ${draftId} and action = 'provider_draft' order by created_at`).map((r) => r.mailbox_state);
+    expect(states).toEqual(["retired", "kept_user_edited", "active"]);
+  });
+
+  it("an Atlas draft edited in Gmail is not mistaken for someone else's draft", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    await processOutbox(sql, (await requestProviderDraft(sql, ws, draftId, accountId))!);
+    const [o] = await sql`select provider_draft_id from outbox_jobs where draft_id = ${draftId} and mailbox_state = 'active'`;
+    mb.editDraftInMailbox(o.provider_draft_id, "tweaked in Gmail");
+    const own = await checkDuplicateOutreach(sql, ws, to, { excludeDraftId: draftId, providers: [{ label: "gmail", provider: mb }] });
+    expect(own.blockers).toEqual([]);
+    const other = await checkDuplicateOutreach(sql, ws, to, { providers: [{ label: "gmail", provider: mb }] });
+    expect(other.allowed).toBe(false);
+  });
+
+  it("retires the Gmail draft after Atlas sends, and after rejection", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const a = await newDraft();
+    await processOutbox(sql, (await requestProviderDraft(sql, ws, a.draftId, accountId))!);
+    await approve(a.draftId);
+    expect(await processOutbox(sql, await requestSend(sql, ws, user, a.draftId, accountId))).toBe("succeeded");
+    await retireMailboxDrafts(sql, ws, a.draftId); // what the queued draft.retire job does
+    expect(draftsTo(mb, a.to)).toHaveLength(0);
+    expect(sentTo(mb, a.to)).toHaveLength(1);
+
+    const b = await newDraft();
+    await processOutbox(sql, (await requestProviderDraft(sql, ws, b.draftId, accountId))!);
+    await rejectDraft(sql, ws, user, b.draftId, "not a fit");
+    await retireMailboxDrafts(sql, ws, b.draftId);
+    expect(draftsTo(mb, b.to)).toHaveLength(0);
+  });
+
+  it("records a draft the user sent from Gmail as that project's sent email", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    await processOutbox(sql, (await requestProviderDraft(sql, ws, draftId, accountId))!);
+    const [o] = await sql`select provider_draft_id from outbox_jobs where draft_id = ${draftId} and mailbox_state = 'active'`;
+    mb.sendDraftFromMailbox(o.provider_draft_id);
+    await syncAccount(sql, ws, accountId);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("sent");
+    const [s] = await sql`select project_id, source from sent_messages where draft_id = ${draftId}`;
+    expect(s).toMatchObject({ project_id: projectId, source: "atlas" });
+    expect((await sql`select 1 from follow_up_tasks where original_draft_id = ${draftId}`).length).toBe(1);
+    await expect(requestSend(sql, ws, user, draftId, accountId)).rejects.toThrow();
+  });
+});
+
+describe("F02 duplicate checks fail closed", () => {
+  it("a mailbox lookup failure blocks outreach", async () => {
+    const broken = asGmail(new SimulatedMailbox("x@simulated.test"));
+    (broken as unknown as { search: () => Promise<never> }).search = async () => { throw new Error("Gmail unavailable"); };
+    const r = await checkDuplicateOutreach(sql, ws, "fresh@example.edu", { providers: [{ label: "gmail", provider: broken }] });
+    expect(r.allowed).toBe(false);
+    expect(r.blockers.join(" ")).toMatch(/could not be checked/);
+  });
+});
+
+describe("F17/F18 policy on every path", () => {
+  it("research-only projects cannot create drafts; allowlist and suppression apply to drafts too", async () => {
+    const ro = await createProject(sql, ws, user, { title: "RO", master_prompt: "x", execution_config: { provider: "simulated", mode: "research_only" } as never });
+    await expect(newDraft(undefined, ro)).rejects.toBeInstanceOf(PolicyError);
+    const al = await createProject(sql, ws, user, { title: "AL", master_prompt: "x", email_config: { allowed_recipient_domains: "gatech.edu" } as never, execution_config: { provider: "simulated" } as never });
+    await expect(newDraft("someone@example.com", al)).rejects.toThrow(/allowed recipient domains/);
+    await expect(newDraft("prof@cc.gatech.edu", al)).resolves.toBeTruthy();
+    await suppressEmail(sql, ws, "nope@example.edu", "asked");
+    await expect(newDraft("nope@example.edu")).rejects.toThrow(/do-not-contact/);
+  });
+
+  it("a queued send is held back, not failed, while outreach is paused", async () => {
+    const mb = simulatedMailbox(MAILBOX);
+    const { draftId, to } = await newDraft();
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, accountId);
+    await sql`update workspaces set outreach_paused = true where id = ${ws}`;
+    expect(await processOutbox(sql, outboxId)).toBe("noop");
+    expect(sentTo(mb, to)).toHaveLength(0);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("approved");
+    await expect(requestSend(sql, ws, user, draftId, accountId)).rejects.toThrow(/paused/);
+    await sql`update workspaces set outreach_paused = false where id = ${ws}`;
+    expect(await processOutbox(sql, await requestSend(sql, ws, user, draftId, accountId))).toBe("succeeded");
+  });
+
+  it("changing a project to research-only stops a send that was already queued", async () => {
+    const { draftId, to } = await newDraft();
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, accountId);
+    await updateProject(sql, ws, projectId, { execution_config: { provider: "simulated", mode: "research_only" } as never });
+    try {
+      expect(await processOutbox(sql, outboxId)).toBe("failed");
+      expect(sentTo(simulatedMailbox(MAILBOX), to)).toHaveLength(0);
+    } finally {
+      await updateProject(sql, ws, projectId, { execution_config: { provider: "simulated", mode: "research_with_approved_outreach" } as never });
+    }
+  });
+});

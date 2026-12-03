@@ -157,7 +157,9 @@ export class GmailProvider implements EmailProvider {
       const kind = r.status === 401 ? "auth" : r.status === 403 ? (/rate|quota/i.test(text) ? "rate_limit" : "permission") : r.status === 429 ? "rate_limit" : r.status === 404 ? "not_found" : "other";
       throw new ProviderError(`Gmail API ${r.status}: ${text.slice(0, 500)}`, kind, r.status);
     }
-    return (await r.json()) as T;
+    if (r.status === 204) return undefined as T;
+    const text = await r.text();
+    return (text ? JSON.parse(text) : undefined) as T;
   }
 
   async getProfile() {
@@ -169,13 +171,18 @@ export class GmailProvider implements EmailProvider {
     const ids: string[] = [];
     let pageToken: string | undefined;
     do {
-      const q = new URLSearchParams({ q: query, maxResults: String(Math.min(max - ids.length, 100)) });
-      if (pageToken) q.set("pageToken", pageToken);
-      const r = await this.call<{ messages?: { id: string }[]; nextPageToken?: string }>(`/messages?${q}`);
-      ids.push(...(r.messages ?? []).map((m) => m.id));
+      const r = await this.searchPage(query, pageToken, Math.min(max - ids.length, 100));
+      ids.push(...r.ids);
       pageToken = r.nextPageToken;
     } while (pageToken && ids.length < max);
     return ids;
+  }
+
+  async searchPage(query: string, pageToken?: string, pageSize = 100) {
+    const q = new URLSearchParams({ q: query, maxResults: String(Math.max(1, Math.min(pageSize, 500))) });
+    if (pageToken) q.set("pageToken", pageToken);
+    const r = await this.call<{ messages?: { id: string }[]; nextPageToken?: string }>(`/messages?${q}`);
+    return { ids: (r.messages ?? []).map((m) => m.id), nextPageToken: r.nextPageToken };
   }
 
   async getMessage(id: string) {
@@ -190,6 +197,31 @@ export class GmailProvider implements EmailProvider {
   async listDrafts(max = 100) {
     const r = await this.call<{ drafts?: { id: string; message: { id: string } }[] }>(`/drafts?maxResults=${max}`);
     return (r.drafts ?? []).map((d) => ({ draftId: d.id, messageId: d.message.id }));
+  }
+
+  async getDraft(draftId: string) {
+    try {
+      const d = await this.call<{ id: string; message: { id: string; threadId: string } }>(`/drafts/${encodeURIComponent(draftId)}?format=minimal`);
+      return { draftId: d.id, messageId: d.message.id, threadId: d.message.threadId };
+    } catch (e) {
+      if (e instanceof ProviderError && e.kind === "not_found") return null;
+      throw e;
+    }
+  }
+
+  async deleteDraft(draftId: string) {
+    try {
+      await this.call(`/drafts/${encodeURIComponent(draftId)}`, { method: "DELETE" });
+    } catch (e) {
+      if (!(e instanceof ProviderError && e.kind === "not_found")) throw e;
+    }
+  }
+
+  async findDraftByRfcMessageId(rfc: string) {
+    const q = new URLSearchParams({ q: `rfc822msgid:${rfc.replace(/[<>]/g, "")}`, maxResults: "5" });
+    const r = await this.call<{ drafts?: { id: string; message: { id: string; threadId: string } }[] }>(`/drafts?${q}`);
+    const d = r?.drafts?.[0];
+    return d ? { draftId: d.id, messageId: d.message.id, threadId: d.message.threadId } : null;
   }
 
   async createDraft(msg: OutgoingMessage) {

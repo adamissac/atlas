@@ -5,7 +5,7 @@ import { AIProviderError } from "../ai/types";
 import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
-import { processOutbox } from "../domain/outbox";
+import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getProject } from "../domain/projects";
 import { syncAccount } from "../email/sync";
@@ -25,8 +25,11 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       const r = await processOutbox(sql, job.payload.outboxId as string);
       if (r === "uncertain") throw new RetryLater("Send outcome uncertain; reconciling", 60);
       if (r === "retry") throw new RetryLater("Provider asked us to retry later", 120);
-      return;
+      return; // succeeded, failed, noop, or needs_review (waits for the user in Approvals)
     }
+    case "draft.retire":
+      await retireMailboxDrafts(sql, job.workspace_id, job.payload.draftId as string);
+      return;
     case "mail.sync":
       await syncAccount(sql, job.workspace_id, job.payload.accountId as string);
       return;

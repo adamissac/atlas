@@ -4,10 +4,14 @@ import { checkDuplicateOutreach } from "./dedupe";
 import { getValidApproval } from "./drafts";
 import { audit, emitEvent, notify } from "./events";
 import { normalizeEmail } from "./normalize";
+import { assertOutreachAllowed, PolicyError } from "./policy";
 import { enqueue } from "../workflow/queue";
 import { getEmailAccount, listEmailAccounts, markAccountError, providerFor } from "../email/accounts";
 import { newRfcMessageId } from "../email/mime";
-import { type EmailProvider, ProviderError } from "../email/types";
+import { type EmailProvider, type MailboxDraft, ProviderError } from "../email/types";
+
+/** After this many automatic reconciliation checks, an uncertain send waits for the user to resolve it. */
+export const MAX_AUTO_RECONCILE_ATTEMPTS = 12;
 
 /**
  * Transactional outbox. The HTTP request only records intent (an outbox row with an idempotency key derived
@@ -18,10 +22,11 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
     const [d] = await tx`select d.*, p.email_config, p.execution_config from email_drafts d join projects p on p.id = d.project_id
       where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d, p`;
     if (!d) throw new Error("Draft not found");
-    if (d.execution_config?.mode === "research_only") throw new Error("Research-only projects cannot send email.");
     if (d.status !== "approved") throw new Error(`Only approved drafts can be sent (current status: ${d.status}).`);
     const approval = await getValidApproval(tx, draftId);
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");
+    const [cur] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
+    await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id, forSend: true });
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error(`Sending account ${account.email} is ${account.status}.`);
     const limit = Number(d.email_config?.daily_send_limit ?? 10);
@@ -29,9 +34,13 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
     const [{ q }] = await tx`select count(*)::int as q from outbox_jobs o join email_drafts e on e.id = o.draft_id where e.project_id = ${d.project_id} and o.action = 'send' and o.status in ('pending','in_progress','uncertain')`;
     if (n + q >= limit) throw new Error(`Daily sending limit for this project (${limit}) reached.`);
     const [v] = await tx`select id from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
-    const key = `send:${v.id}`;
-    const [o] = await tx`insert into outbox_jobs (workspace_id, draft_id, draft_version_id, email_account_id, action, idempotency_key, rfc_message_id)
-      values (${workspaceId}, ${draftId}, ${v.id}, ${accountId}, 'send', ${key}, ${newRfcMessageId(v.id.replace(/-/g, ""))})
+    // A version can only be re-submitted after the user confirmed an earlier uncertain attempt was NOT sent.
+    const prior = await tx`select status, resolution from outbox_jobs where draft_version_id = ${v.id} and action = 'send'`;
+    if (prior.some((r) => r.status !== "failed" && r.status !== "cancelled")) throw new Error("This exact version has already been submitted for sending.");
+    const attemptNo = prior.length + 1;
+    const key = attemptNo === 1 ? `send:${v.id}` : `send:${v.id}:${attemptNo}`;
+    const [o] = await tx`insert into outbox_jobs (workspace_id, draft_id, draft_version_id, email_account_id, action, idempotency_key, rfc_message_id, attempt_no)
+      values (${workspaceId}, ${draftId}, ${v.id}, ${accountId}, 'send', ${key}, ${newRfcMessageId(v.id.replace(/-/g, "") + (attemptNo > 1 ? `.${attemptNo}` : ""))}, ${attemptNo})
       on conflict (idempotency_key) do nothing returning id`;
     if (!o) throw new Error("This exact version has already been submitted for sending.");
     await tx`update email_drafts set status = 'queued', updated_at = now() where id = ${draftId}`;
@@ -47,6 +56,8 @@ export async function requestProviderDraft(sql: Sql, workspaceId: string, draftI
     const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId}`;
     if (!d) throw new Error("Draft not found");
     await getEmailAccount(tx, workspaceId, accountId);
+    const [cv] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
+    await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cv.to_email, contactId: d.contact_id });
     const [v] = await tx`select id from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     const key = `pdraft:${v.id}:${accountId}`;
     const [o] = await tx`insert into outbox_jobs (workspace_id, draft_id, draft_version_id, email_account_id, action, idempotency_key, rfc_message_id)
@@ -80,7 +91,7 @@ async function loadOutgoing(sql: Db, o: Record<string, any>) {
   return { v, attachments, threadId, inReplyTo, references, fromName: v.email_config?.sender_name || profile?.full_name || undefined };
 }
 
-async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any>, account: { id: string }, res: { messageId: string; threadId: string }) {
+async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any>, account: { id: string }, res: { messageId: string | null; threadId: string | null }) {
   await sql`update outbox_jobs set status = 'succeeded', provider_message_id = ${res.messageId}, provider_thread_id = ${res.threadId}, updated_at = now() where id = ${o.id}`;
   await sql`insert into sent_messages (workspace_id, project_id, contact_id, draft_id, email_account_id, to_email_normalized, subject, provider_message_id, provider_thread_id, rfc_message_id, source)
     values (${o.workspace_id}, ${v.project_id}, ${v.contact_id}, ${o.draft_id}, ${account.id}, ${normalizeEmail(v.to_email)}, ${v.subject}, ${res.messageId}, ${res.threadId}, ${o.rfc_message_id}, 'atlas')
@@ -90,10 +101,12 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
     await sql`update project_contacts set status = 'sent', next_action = 'Await reply', updated_at = now() where project_id = ${v.project_id} and contact_id = ${v.contact_id}`;
   }
   // Link the provider thread to the project deterministically, so replies land in the right project inbox.
-  const [t] = await sql`insert into email_threads (workspace_id, account_id, provider_thread_id, subject, last_message_at)
-    values (${o.workspace_id}, ${account.id}, ${res.threadId}, ${v.subject}, now())
-    on conflict (account_id, provider_thread_id) do update set last_message_at = now() returning id`;
-  await sql`insert into thread_project_links (thread_id, project_id, source) values (${t.id}, ${v.project_id}, 'provider_thread') on conflict do nothing`;
+  if (res.threadId) {
+    const [t] = await sql`insert into email_threads (workspace_id, account_id, provider_thread_id, subject, last_message_at)
+      values (${o.workspace_id}, ${account.id}, ${res.threadId}, ${v.subject}, now())
+      on conflict (account_id, provider_thread_id) do update set last_message_at = now() returning id`;
+    await sql`insert into thread_project_links (thread_id, project_id, source) values (${t.id}, ${v.project_id}, 'provider_thread') on conflict do nothing`;
+  }
   if (v.kind === "initial") {
     const days = Number(v.email_config?.follow_up_days ?? 0);
     if (days > 0) {
@@ -101,6 +114,8 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
         values (${o.workspace_id}, ${v.project_id}, ${v.contact_id}, ${o.draft_id}, now() + ${days + " days"}::interval) on conflict do nothing`;
     }
   }
+  // The Gmail drafts Atlas saved for this email are now obsolete; retire the unmodified ones.
+  await enqueue(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "draft.retire", payload: { draftId: o.draft_id }, idempotencyKey: `retire-after-send:${o.id}`, priority: 40 });
   // Pull the sent message into the inbox promptly instead of waiting for the periodic sync.
   await enqueue(sql, { workspaceId: o.workspace_id, type: "mail.sync", payload: { accountId: account.id }, idempotencyKey: `sync-after-send:${o.id}`, priority: 20, runAt: new Date(Date.now() + 5000) });
   await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.sent", message: `Email sent to ${v.to_email}: “${v.subject}”`, metadata: { draftId: o.draft_id, providerMessageId: res.messageId } });
@@ -113,7 +128,7 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
  *    Message-ID BEFORE any retry; only resend if the provider definitively has no such message
  *  - re-verify approval hash and duplicate status immediately before sending
  */
-export async function processOutbox(sql: Sql, outboxId: string, providerOverride?: EmailProvider): Promise<"succeeded" | "uncertain" | "failed" | "noop" | "retry"> {
+export async function processOutbox(sql: Sql, outboxId: string, providerOverride?: EmailProvider): Promise<"succeeded" | "uncertain" | "needs_review" | "failed" | "noop" | "retry"> {
   const [o] = await sql`
     with prev as (
       -- an 'in_progress' row older than 5 minutes means the worker died mid-call: treat it as uncertain
@@ -137,20 +152,7 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     return "failed" as const;
   };
 
-  if (o.action === "provider_draft") {
-    try {
-      const r = await provider.createDraft(msg);
-      await sql`update outbox_jobs set status = 'succeeded', provider_draft_id = ${r.draftId}, provider_message_id = ${r.messageId}, provider_thread_id = ${r.threadId}, updated_at = now() where id = ${o.id}`;
-      await sql`update email_drafts set gmail_draft_id = ${r.draftId}, updated_at = now() where id = ${o.draft_id}`;
-      await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "draft.uploaded", message: `Draft saved to ${account.provider === "mock" ? "simulated mailbox" : "Gmail"} for ${v.to_email}${attachments.length ? ` with ${attachments.length} attachment(s)` : ""}`, metadata: { draftId: o.draft_id, providerDraftId: r.draftId } });
-      return "succeeded";
-    } catch (e) {
-      if (e instanceof ProviderError && e.kind === "auth") await markAccountError(sql, account, e);
-      // Creating a draft twice is harmless but untidy; retry via queue.
-      await sql`update outbox_jobs set status = 'pending', last_error = ${(e as Error).message.slice(0, 500)}, updated_at = now() where id = ${o.id}`;
-      return "retry";
-    }
-  }
+  if (o.action === "provider_draft") return processProviderDraft(sql, o, v, account, provider, msg, attachments.length);
 
   // ── send ──
   if (o.prev_status === "uncertain" || o.attempts > 1) {
@@ -167,17 +169,31 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
       return "succeeded";
     }
     if (o.prev_status === "uncertain" && provider.kind !== "simulated") {
-      await sql`update outbox_jobs set status = 'uncertain', last_error = 'No indexed sent message yet; automatic resend disabled', updated_at = now() where id = ${o.id}`;
+      // Never resend automatically: the provider may have accepted it without indexing it yet.
+      const giveUp = o.attempts >= MAX_AUTO_RECONCILE_ATTEMPTS;
+      await sql`update outbox_jobs set status = 'uncertain', last_error = ${giveUp ? "Still not found in Sent after repeated checks. Check Gmail's Sent folder and resolve it in Approvals." : "Not in Sent yet; checking again. Automatic resend is disabled."}, updated_at = now() where id = ${o.id}`;
+      if (giveUp) {
+        await notify(sql, { workspaceId: o.workspace_id, kind: "email.uncertain", title: "Check whether an email was sent", body: v.to_email, link: `/approvals?draft=${o.draft_id}` });
+        return "needs_review";
+      }
       return "uncertain";
     }
   }
 
   const approval = await getValidApproval(sql, o.draft_id);
   if (!approval || approval.draft_version_id !== o.draft_version_id) return fail("Approval no longer matches this version.");
-  if (v.execution_config?.mode === "research_only") return fail("Research-only projects cannot send email.");
-  const allowedDomains = String(v.email_config?.allowed_recipient_domains ?? "").split(/[\s,;]+/).filter(Boolean).map((d) => d.toLowerCase().replace(/^@/, ""));
-  const recipientDomain = normalizeEmail(v.to_email).split("@").pop() ?? "";
-  if (allowedDomains.length && !allowedDomains.some((d) => recipientDomain === d || recipientDomain.endsWith("." + d))) return fail("Recipient domain is outside this project's allowlist.");
+  try {
+    await assertOutreachAllowed(sql, { workspaceId: o.workspace_id, projectId: v.project_id, email: v.to_email, contactId: v.contact_id, forSend: true });
+  } catch (e) {
+    if (!(e instanceof PolicyError)) throw e;
+    if (e.code === "paused") {
+      // Not a failure: put it back as approved so the user can send it after resuming.
+      await sql`update outbox_jobs set status = 'cancelled', last_error = ${e.message}, updated_at = now() where id = ${o.id}`;
+      await sql`update email_drafts set status = 'approved', updated_at = now() where id = ${o.draft_id} and status in ('queued','sending')`;
+      return "noop";
+    }
+    return fail(e.message);
+  }
   if (v.kind === "initial") {
     const accounts = (await listEmailAccounts(sql, o.workspace_id)).filter((a) => a.status === 'connected');
     const providers = await Promise.all(accounts.map(async (a) => ({ label: `${a.provider} ${a.email}`, provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));
@@ -185,8 +201,6 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     if (!dup.allowed) return fail(`Duplicate check failed at send time: ${dup.blockers.join(" ")}`);
   }
 
-  const [suppressed] = await sql`select 1 from contact_suppressions s where s.workspace_id = ${o.workspace_id} and (s.email_normalized = ${normalizeEmail(v.to_email)} or s.email_normalized in (select email_normalized from contact_email_addresses where contact_id = ${v.contact_id})) limit 1`;
-  if (suppressed) return fail("Recipient has requested no further contact.");
   const [currentAccount] = await sql`select status from email_accounts where id = ${account.id} and workspace_id = ${o.workspace_id}`;
   if (currentAccount?.status !== "connected") return fail("Sending account is not connected.");
   await sql`update email_drafts set status = 'sending', updated_at = now() where id = ${o.draft_id}`;
@@ -211,4 +225,119 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     if (e instanceof ProviderError && e.kind === "auth") await markAccountError(sql, account, e);
     return fail((e as Error).message.slice(0, 300));
   }
+}
+
+type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/**
+ * Save one draft version to the mailbox. Ambiguous creates (timeouts, 5xx) are reconciled by our own
+ * Message-ID before any retry, so a retry never leaves a second copy. After success, older Atlas drafts
+ * for the same email are retired (deleted only if the user has not edited them in Gmail).
+ */
+async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, provider: EmailProvider, msg: Parameters<EmailProvider["createDraft"]>[0], attachmentCount: number) {
+  const done = async (r: MailboxDraft, how: "created" | "reconciled") => {
+    await sql.begin(async (tx) => {
+      await tx`update outbox_jobs set status = 'succeeded', provider_draft_id = ${r.draftId}, provider_message_id = ${r.messageId}, provider_thread_id = ${r.threadId},
+        mailbox_state = 'active', last_error = null, updated_at = now() where id = ${o.id}`;
+      await tx`update email_drafts set gmail_draft_id = ${r.draftId}, updated_at = now() where id = ${o.draft_id}`;
+      await emitEvent(tx, { workspaceId: o.workspace_id, projectId: v.project_id, type: "draft.uploaded",
+        message: `Draft ${how === "reconciled" ? "found in" : "saved to"} ${account.provider === "mock" ? "simulated mailbox" : "Gmail"} for ${v.to_email}${attachmentCount ? ` with ${attachmentCount} attachment(s)` : ""}`,
+        metadata: { draftId: o.draft_id, providerDraftId: r.draftId } });
+    });
+    await retireMailboxDrafts(sql, o.workspace_id, o.draft_id, provider, { keepOutboxId: o.id });
+    return "succeeded" as const;
+  };
+  // The draft row may have moved on (new version, rejected, sent) while this job waited.
+  const [d] = await sql`select d.status, v.id as current_version_id from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${o.draft_id}`;
+  if (!d || d.current_version_id !== o.draft_version_id || ["sent", "rejected", "superseded"].includes(d.status)) {
+    await sql`update outbox_jobs set status = 'cancelled', last_error = 'Draft changed before it was saved to the mailbox', updated_at = now() where id = ${o.id}`;
+    return "noop" as const;
+  }
+  try {
+    await assertOutreachAllowed(sql, { workspaceId: o.workspace_id, projectId: v.project_id, email: v.to_email, contactId: v.contact_id });
+  } catch (e) {
+    if (!(e instanceof PolicyError)) throw e;
+    await sql`update outbox_jobs set status = 'failed', last_error = ${e.message}, updated_at = now() where id = ${o.id}`;
+    return "failed" as const;
+  }
+  if (o.prev_status === "uncertain" || o.attempts > 1) {
+    try {
+      const existing = await provider.findDraftByRfcMessageId(o.rfc_message_id);
+      if (existing) return done(existing, "reconciled");
+    } catch (e) {
+      await sql`update outbox_jobs set status = 'uncertain', last_error = ${"Draft reconciliation failed: " + (e as Error).message.slice(0, 300)}, updated_at = now() where id = ${o.id}`;
+      return "uncertain" as const;
+    }
+  }
+  try {
+    return await done(await provider.createDraft(msg), "created");
+  } catch (e) {
+    if (e instanceof ProviderError && e.kind === "auth") await markAccountError(sql, account as never, e);
+    const ambiguous = e instanceof ProviderError && e.ambiguous;
+    const terminal = !ambiguous && (o.attempts >= 5 || (e instanceof ProviderError && ["auth", "permission"].includes(e.kind)));
+    await sql`update outbox_jobs set status = ${ambiguous ? "uncertain" : terminal ? "failed" : "pending"}, last_error = ${(e as Error).message.slice(0, 500)}, updated_at = now() where id = ${o.id}`;
+    if (terminal) {
+      await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "draft.upload_failed", severity: "warning", message: `Could not save the draft for ${v.to_email} to the mailbox: ${(e as Error).message.slice(0, 200)}` });
+      return "failed" as const;
+    }
+    return ambiguous ? ("uncertain" as const) : ("retry" as const);
+  }
+}
+
+/**
+ * Retire Atlas-owned mailbox drafts for an email draft (after a send, a rejection or a newer version).
+ * A draft is deleted only if its current message is still exactly the one Atlas created; a draft the
+ * user edited in Gmail is kept and flagged. Atlas never touches drafts it did not create.
+ */
+export async function retireMailboxDrafts(sql: Db, workspaceId: string, draftId: string, provider?: EmailProvider, opts: { keepOutboxId?: string } = {}) {
+  const rows = await sql`select o.*, a.status as account_status from outbox_jobs o join email_accounts a on a.id = o.email_account_id
+    where o.workspace_id = ${workspaceId} and o.draft_id = ${draftId} and o.action = 'provider_draft' and o.status = 'succeeded'
+      and o.mailbox_state = 'active' ${opts.keepOutboxId ? sql`and o.id <> ${opts.keepOutboxId}` : sql``}`;
+  const results: string[] = [];
+  for (const r of rows) {
+    if (r.account_status !== "connected") continue;
+    const p = provider ?? providerFor(sql, await getEmailAccount(sql, workspaceId, r.email_account_id));
+    const current = await p.getDraft(r.provider_draft_id);
+    let state: "retired" | "kept_user_edited" | "missing";
+    if (!current) state = "missing";
+    else if (current.messageId === r.provider_message_id) { await p.deleteDraft(r.provider_draft_id); state = "retired"; }
+    else state = "kept_user_edited";
+    await sql`update outbox_jobs set mailbox_state = ${state}, updated_at = now() where id = ${r.id}`;
+    if (state === "kept_user_edited") {
+      await emitEvent(sql, { workspaceId, type: "draft.mailbox_kept", severity: "warning", message: "An older Gmail draft was edited in Gmail, so Atlas left it in place. Delete it yourself if it's no longer needed.", metadata: { draftId } });
+    }
+    results.push(state);
+  }
+  return results;
+}
+
+/**
+ * The user checked their Sent folder and tells Atlas what happened to an uncertain send.
+ * "confirmed_sent" records it as sent (no resend ever). "confirmed_not_sent" returns the draft to approved,
+ * so it can be sent again with a fresh Message-ID.
+ */
+export async function resolveUncertainSend(sql: Sql, workspaceId: string, userId: string, outboxId: string, resolution: "confirmed_sent" | "confirmed_not_sent", provider?: EmailProvider) {
+  const [o0] = await sql`select * from outbox_jobs where id = ${outboxId} and workspace_id = ${workspaceId} and action = 'send'`;
+  if (!o0) throw new Error("Send not found");
+  if (o0.status !== "uncertain") throw new Error(`This send is ${o0.status}, not uncertain.`);
+  const account = await getEmailAccount(sql, workspaceId, o0.email_account_id);
+  // One last automatic look, outside the transaction, so a confirmed send gets real ids when possible.
+  let found: { messageId: string; threadId: string } | null = null;
+  try { found = await (provider ?? providerFor(sql, account)).findByRfcMessageId(o0.rfc_message_id); } catch { /* resolution still allowed */ }
+  if (found && resolution === "confirmed_not_sent") throw new Error("Gmail shows this email in Sent. It was sent; nothing was changed.");
+  await sql.begin(async (tx) => {
+    const [o] = await tx`select * from outbox_jobs where id = ${outboxId} and status = 'uncertain' for update`;
+    if (!o) throw new Error("This send was already resolved.");
+    const [v] = await tx`select v.*, d.project_id, d.contact_id, d.kind, p.email_config from draft_versions v join email_drafts d on d.id = v.draft_id
+      join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
+    if (resolution === "confirmed_sent") {
+      await recordSent(tx, o, v, account, found ?? { messageId: null, threadId: null });
+    } else {
+      await tx`update outbox_jobs set status = 'failed', last_error = 'You confirmed it was not sent', updated_at = now() where id = ${o.id}`;
+      await tx`update email_drafts set status = 'approved', updated_at = now() where id = ${o.draft_id} and status in ('uncertain','failed','queued','sending')`;
+    }
+    await tx`update outbox_jobs set resolution = ${resolution}, resolved_by = ${userId} where id = ${o.id}`;
+    await audit(tx, { workspaceId, userId, action: `email.${resolution}`, entity: "outbox", entityId: o.id });
+    await emitEvent(tx, { workspaceId, projectId: v.project_id, type: "email.resolved", message: resolution === "confirmed_sent" ? `Marked as sent: email to ${v.to_email}` : `Marked as not sent: email to ${v.to_email} is ready to send again` });
+  });
 }

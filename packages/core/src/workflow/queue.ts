@@ -3,7 +3,11 @@ import { redact } from "../security/crypto";
 
 /** Durable PostgreSQL job queue with leases (FOR UPDATE SKIP LOCKED) and retry backoff. */
 
-export type JobType = "project.step" | "outbox.process" | "mail.sync" | "draft.regenerate" | "followups.scan" | "agent.chat" | "provider.check";
+export type JobType = "project.step" | "outbox.process" | "mail.sync" | "mail.backfill" | "draft.regenerate" | "draft.retire" | "followups.scan" | "agent.chat" | "provider.check";
+
+/** Jobs that call an AI provider. A worker without a usable AI provider does not claim them. */
+export const AI_JOB_TYPES: JobType[] = ["project.step", "draft.regenerate", "agent.chat", "followups.scan"];
+export const ALL_JOB_TYPES: JobType[] = ["project.step", "outbox.process", "mail.sync", "mail.backfill", "draft.regenerate", "draft.retire", "followups.scan", "agent.chat", "provider.check"];
 
 export interface Job {
   id: string; workspace_id: string; project_id: string | null; type: JobType; payload: Record<string, unknown>;

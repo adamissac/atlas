@@ -15,6 +15,9 @@ export class SimulatedMailbox implements EmailProvider {
   history_: { h: number; id: string }[] = [];
   /** next send: 'timeout_after_commit' delivers then throws a timeout; 'timeout_before_commit' throws without delivering */
   failNextSend: null | "timeout_after_commit" | "timeout_before_commit" | "rate_limit" = null;
+  /** next draft create: 'timeout_after_commit' saves the draft then throws a timeout */
+  failNextDraft: null | "timeout_after_commit" | "timeout_before_commit" = null;
+  draftCreateCalls = 0;
   sendCalls = 0;
 
   constructor(public address = "me@simulated.test") {}
@@ -78,15 +81,67 @@ export class SimulatedMailbox implements EmailProvider {
     return [...this.messages.values()].filter((m) => m.threadId === threadId).sort((a, b) => +a.date - +b.date);
   }
 
+  async searchPage(query: string, pageToken?: string, pageSize = 100) {
+    const all = await this.search(query);
+    const start = Number(pageToken ?? 0);
+    const ids = all.slice(start, start + pageSize);
+    return { ids, nextPageToken: start + pageSize < all.length ? String(start + pageSize) : undefined };
+  }
+
+  async getDraft(draftId: string) {
+    const messageId = this.drafts.get(draftId);
+    const m = messageId ? this.messages.get(messageId) : undefined;
+    return m ? { draftId, messageId: m.id, threadId: m.threadId } : null;
+  }
+
+  async deleteDraft(draftId: string) {
+    const messageId = this.drafts.get(draftId);
+    if (messageId) this.messages.delete(messageId);
+    this.drafts.delete(draftId);
+  }
+
+  async findDraftByRfcMessageId(rfc: string) {
+    for (const [draftId, messageId] of this.drafts) {
+      const m = this.messages.get(messageId);
+      if (m?.rfcMessageId === rfc) return { draftId, messageId, threadId: m.threadId };
+    }
+    return null;
+  }
+
+  /** Test helper: the user edits a draft in the mailbox UI (Gmail replaces the draft's message). */
+  editDraftInMailbox(draftId: string, body: string) {
+    const old = this.messages.get(this.drafts.get(draftId)!)!;
+    this.messages.delete(old.id);
+    const m = { ...old, id: randomUUID(), bodyText: body, snippet: body.slice(0, 120) };
+    this.add(m);
+    this.drafts.set(draftId, m.id);
+    return m;
+  }
+
+  /** Test helper: the user presses Send on a draft in the mailbox UI. */
+  sendDraftFromMailbox(draftId: string) {
+    const m = this.messages.get(this.drafts.get(draftId)!)!;
+    this.drafts.delete(draftId);
+    this.messages.delete(m.id);
+    const sent = { ...m, id: randomUUID(), labels: ["SENT"], isDraft: false, date: new Date() };
+    this.add(sent);
+    return sent;
+  }
+
   async listDrafts() {
     return [...this.drafts.entries()].map(([draftId, messageId]) => ({ draftId, messageId }));
   }
 
   async createDraft(msg: OutgoingMessage) {
+    this.draftCreateCalls++;
+    const mode = this.failNextDraft;
+    this.failNextDraft = null;
+    if (mode === "timeout_before_commit") throw new ProviderError("timeout", "timeout");
     const m = this.materialize(msg, ["DRAFT"]);
     this.add(m);
     const draftId = randomUUID();
     this.drafts.set(draftId, m.id);
+    if (mode === "timeout_after_commit") throw new ProviderError("timeout", "timeout");
     return { draftId, messageId: m.id, threadId: m.threadId };
   }
 

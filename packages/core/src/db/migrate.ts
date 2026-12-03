@@ -3,19 +3,28 @@ import { resolve } from "node:path";
 import { repoRoot } from "../config";
 import type { Sql } from "./client";
 
+/**
+ * Applies pending migrations. Each migration runs in its own transaction holding a Postgres advisory lock,
+ * and re-checks whether it was applied, so a web server and a worker starting together cannot both apply it.
+ */
 export async function migrate(sql: Sql, dir = resolve(repoRoot(), "supabase/migrations")) {
-  await sql`create table if not exists atlas_migrations (name text primary key, applied_at timestamptz not null default now())`;
-  const applied = new Set((await sql<{ name: string }[]>`select name from atlas_migrations`).map((r) => r.name));
+  await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(727274)`;
+    await tx`create table if not exists atlas_migrations (name text primary key, applied_at timestamptz not null default now())`;
+  });
   const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
   const ran: string[] = [];
   for (const f of files) {
-    if (applied.has(f)) continue;
     const body = readFileSync(resolve(dir, f), "utf8");
-    await sql.begin(async (tx) => {
+    const applied = await sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(727274)`;
+      const [done] = await tx`select 1 from atlas_migrations where name = ${f}`;
+      if (done) return false;
       await tx.unsafe(body);
       await tx`insert into atlas_migrations (name) values (${f})`;
+      return true;
     });
-    ran.push(f);
+    if (applied) ran.push(f);
   }
   return ran;
 }

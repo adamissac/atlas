@@ -44,6 +44,12 @@ export interface SendResult {
   threadId: string;
 }
 
+export interface MailboxDraft {
+  draftId: string;
+  messageId: string;
+  threadId: string;
+}
+
 export interface HistoryResult {
   messageIds: string[];
   historyId: string;
@@ -66,7 +72,15 @@ export interface EmailProvider {
   search(query: string, max?: number): Promise<string[]>;
   getMessage(id: string): Promise<ProviderMessage>;
   getThread(threadId: string): Promise<ProviderMessage[]>;
+  /** One page of search results; used for resumable history backfill. */
+  searchPage(query: string, pageToken?: string, pageSize?: number): Promise<{ ids: string[]; nextPageToken?: string }>;
   listDrafts(max?: number): Promise<{ draftId: string; messageId: string }[]>;
+  /** Current state of a mailbox draft, or null if it no longer exists (sent or deleted). */
+  getDraft(draftId: string): Promise<MailboxDraft | null>;
+  /** Delete a mailbox draft. Only ever called for unmodified drafts Atlas created itself. */
+  deleteDraft(draftId: string): Promise<void>;
+  /** Locate a draft we previously created, by the Message-ID header we set (reconciles ambiguous creates). */
+  findDraftByRfcMessageId(rfcMessageId: string): Promise<MailboxDraft | null>;
   createDraft(msg: OutgoingMessage): Promise<{ draftId: string; messageId: string; threadId: string }>;
   send(msg: OutgoingMessage): Promise<SendResult>;
   /** Locate a message we previously submitted, by the Message-ID header we set. */

@@ -1,3 +1,6 @@
+import { assertOutreachAllowed } from "./policy";
+import { enqueue } from "../workflow/queue";
+import { newRfcMessageId } from "../email/mime";
 import type { Db, Sql } from "../db/client";
 import { sha256 } from "../security/crypto";
 import { verifyAttachments } from "./documents";
@@ -93,6 +96,7 @@ export async function createDraft(
     validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null;
   },
 ) {
+  await assertOutreachAllowed(sql, { workspaceId: d.workspaceId, projectId: d.projectId, email: d.to, contactId: d.contactId });
   try {
     return await sql.begin(async (tx) => {
       const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id)
@@ -173,6 +177,7 @@ export async function rejectDraft(sql: Sql, workspaceId: string, userId: string,
     await tx`update email_drafts set status = 'rejected', rejection_reason = ${reason || null}, updated_at = now() where id = ${draftId}`;
     await tx`update email_approvals set revoked_at = now() where draft_id = ${draftId} and revoked_at is null`;
     if (d.contact_id) await tx`update project_contacts set status = 'skipped', next_action = 'Draft rejected' where project_id = ${d.project_id} and contact_id = ${d.contact_id}`;
+    await enqueue(tx, { workspaceId, projectId: d.project_id, type: "draft.retire", payload: { draftId }, idempotencyKey: `retire-reject:${draftId}:${d.current_version}`, priority: 40 });
     await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.rejected", message: `Draft rejected${reason ? `: ${reason}` : ""}`, metadata: { draftId } });
     await audit(tx, { workspaceId, userId, action: "draft.rejected", entity: "draft", entityId: draftId });
   });
@@ -199,6 +204,14 @@ export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: st
     }
     await tx`update email_approvals set revoked_at = now() where draft_id = ${draftId} and revoked_at is null`;
     await tx`update email_drafts set current_version = ${next}, status = 'pending_approval', updated_at = now() where id = ${draftId}`;
+    // Keep the mailbox in step: save the new version as a Gmail draft (retiring the old one) if one existed.
+    const [pd] = await tx`select email_account_id from outbox_jobs where draft_id = ${draftId} and action = 'provider_draft' and status = 'succeeded' and mailbox_state = 'active' limit 1`;
+    if (pd) {
+      const [o] = await tx`insert into outbox_jobs (workspace_id, draft_id, draft_version_id, email_account_id, action, idempotency_key, rfc_message_id)
+        values (${workspaceId}, ${draftId}, ${nv.id}, ${pd.email_account_id}, 'provider_draft', ${`pdraft:${nv.id}:${pd.email_account_id}`}, ${newRfcMessageId("d" + String(nv.id).replace(/-/g, ""))})
+        on conflict (idempotency_key) do nothing returning id`;
+      if (o) await enqueue(tx, { workspaceId, projectId: d.project_id, type: "outbox.process", payload: { outboxId: o.id }, priority: 20, idempotencyKey: `outbox:${o.id}` });
+    }
     await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.revised", message: `Draft revised to v${next} by ${v.generatedBy === "ai" ? "agent" : "you"}; approval reset`, metadata: { draftId } });
     return next;
   });
