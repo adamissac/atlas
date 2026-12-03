@@ -55,6 +55,21 @@ export const ProjectInputSchema = z.object({
 });
 export type ProjectInput = z.input<typeof ProjectInputSchema>;
 
+/** Preserve the user's raw brief; missing fields are conveniences, not mandatory duplicates. */
+export function normalizeProjectBrief(input: ProjectInput): ProjectInput {
+  const title = input.title?.trim() ?? "";
+  const objective = input.objective?.trim() ?? "";
+  const prompt = input.master_prompt?.trim() ?? "";
+  const brief = prompt || objective;
+  if (!title && !brief) throw new Error("Write a project name or describe what you want to do.");
+  return {
+    ...input,
+    title: title || brief.replace(/\s+/g, " ").slice(0, 100),
+    objective: objective || prompt.slice(0, 5000),
+    master_prompt: prompt || objective,
+  };
+}
+
 export async function createProject(sql: Sql, workspaceId: string, userId: string | null, raw: ProjectInput) {
   const input = ProjectInputSchema.parse(raw);
   // Research and Opportunities projects never write email: force the mode so no draft path can run.
