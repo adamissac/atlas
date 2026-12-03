@@ -1,0 +1,190 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Sql } from "../src/db/client";
+import { freshDb } from "./helpers";
+import { createOwner } from "../src/domain/auth";
+import { createProject, getProject, updateProject } from "../src/domain/projects";
+import { normalizeUrl } from "../src/domain/normalize";
+import { RESULT_COLUMNS, resultRows, toCsv } from "../src/domain/tracker";
+import { getTemplate } from "../src/domain/templates";
+import { findingOnPage } from "../src/research/verify";
+import { startProject } from "../src/workflow/runs";
+import { handleJob } from "../src/workflow/handlers";
+import type { Job } from "../src/workflow/queue";
+import type { Verifier } from "../src/workflow/goal-loop";
+import { SimulatedProvider } from "../src/ai/simulated";
+import type { AIProvider, ExecuteRequest, ExecuteResult } from "../src/ai/types";
+
+let sql: Sql;
+let ws: string;
+let user: string;
+
+/** Scripted AI: findings answers come from a queue. */
+class Scripted implements AIProvider {
+  readonly id = "simulated" as const;
+  answers: unknown[] = [];
+  calls: { schema: string; input: string }[] = [];
+  getCapabilities() { return { persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true, usageReporting: "none" as const, costReporting: "none" as const, subscriptionBased: false, unsupported: [] }; }
+  async validateConnection() { return { ok: true, detail: "scripted" }; }
+  async execute(req: ExecuteRequest): Promise<ExecuteResult> {
+    this.calls.push({ schema: req.schemaName, input: req.input });
+    const output = this.answers.shift() ?? { search_summary: "nothing", exhausted: true, sources_to_explore: [], results: [] };
+    return { output, rawText: "", sessionId: null, model: "scripted", usage: null, usageSource: "unavailable", toolCalls: 0, durationMs: 1 };
+  }
+}
+const finding = (n: number, o: Record<string, unknown> = {}) => ({
+  title: `Result ${n}`, summary: "s", url: `https://www.example.org/r/${n}`, source_title: "src", evidence: `quoted text for result ${n} here`, confidence: 0.9,
+  organization: null, deadline: null, location: null, eligibility: null, ...o,
+});
+const answer = (results: unknown[], o: { exhausted?: boolean; sources?: unknown[] } = {}) => ({ search_summary: "s", exhausted: o.exhausted ?? false, sources_to_explore: o.sources ?? [], results });
+/** Verifier: results whose URL ends in /bad are "not on the page". */
+const checks: string[] = [];
+const verifier: Verifier = {
+  person: async () => { throw new Error("no people in this workflow"); },
+  email: async () => { throw new Error("no email in this workflow"); },
+  publication: async () => { throw new Error("no publications in this workflow"); },
+  finding: async (f) => { checks.push(f.url); return f.url.endsWith("/bad") ? { status: "unverified", detail: "quote not found" } : { status: "verified", detail: "quote found" }; },
+};
+
+async function newProject(workflow: "research" | "opportunities", extra: Record<string, unknown> = {}) {
+  return createProject(sql, ws, user, {
+    workflow, title: `P${Math.random()}`, objective: "o", master_prompt: "find things", targets: { topics: "batteries" },
+    execution_config: { provider: "simulated", max_candidates_per_step: 5, max_steps_per_run: 20, mode: "research_and_drafts", ...extra } as never,
+  });
+}
+async function step(projectId: string, provider: AIProvider, v: Verifier | undefined = verifier) {
+  const [j] = await sql<Job[]>`update workflow_jobs set status = 'running', locked_by = 'test', attempts = attempts + 1, lease_expires_at = now() + interval '1 minute'
+    where id = (select id from workflow_jobs where project_id = ${projectId} and type = 'project.step' and status = 'queued' order by created_at limit 1) returning *`;
+  if (!j) return false;
+  await handleJob(sql, j, { provider, verifier: v });
+  await sql`update workflow_jobs set status = 'succeeded' where id = ${j.id} and status = 'running'`;
+  return true;
+}
+const run = async (p: string) => (await sql`select * from ai_runs where project_id = ${p} order by created_at desc limit 1`)[0];
+const items = (p: string) => sql`select * from research_items where project_id = ${p} order by created_at`;
+
+beforeAll(async () => {
+  sql = await freshDb();
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "wf@example.com", password: "correct horse battery", name: "WF" }));
+});
+afterAll(async () => sql?.end());
+
+describe("Research and Opportunities projects", () => {
+  it("never draft email: mode is forced to research-only and no mailbox work is queued", async () => {
+    const p = await newProject("research");
+    const proj = await getProject(sql, ws, p);
+    expect(proj.workflow).toBe("research");
+    expect(proj.execution_config.mode).toBe("research_only");
+    await updateProject(sql, ws, p, { execution_config: { mode: "research_and_drafts" } as never });
+    expect((await getProject(sql, ws, p)).execution_config.mode).toBe("research_only");
+    expect(await sql`select type from workflow_jobs where project_id = ${p}`).toHaveLength(0); // no mailbox backfill
+  });
+
+  it("stores sourced findings with Atlas's own check, no people, contacts or drafts", async () => {
+    const p = await newProject("research");
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(1), finding(2, { url: "https://example.org/r/bad" }), { title: "x", url: "not a url" }], { sources: [{ name: "Some Archive", url: "https://example.org/a" }] }));
+    await startProject(sql, ws, p);
+    await step(p, ai);
+    const rows = await items(p);
+    expect(rows.map((r) => [r.kind, r.title, r.verification_status])).toEqual([["finding", "Result 1", "verified"], ["finding", "Result 2", "unverified"]]);
+    expect(rows[0].data).toMatchObject({ evidence: "quoted text for result 1 here", check: "quote found" });
+    expect(ai.calls[0].schema).toBe("research_findings");
+    expect(ai.calls[0].input).toContain("VERBATIM quote");
+    for (const t of ["project_candidates", "project_contacts", "email_drafts"]) expect(await sql`select 1 from ${sql(t)} where project_id = ${p}`).toHaveLength(0);
+    expect(await sql`select 1 from workflow_jobs where type = 'mail.sync' and project_id = ${p}`).toHaveLength(0);
+    expect((await sql`select kind, label from discovery_frontier where project_id = ${p}`)[0]).toMatchObject({ kind: "source", label: "Some Archive" });
+    expect((await run(p)).checkpoint).toMatchObject({ step: 1, qualified: 1 });
+  });
+
+  it("dedupes by normalized URL across steps (no second page fetch) and the next prompt lists what it has", async () => {
+    const p = await newProject("research");
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(7)]), answer([finding(7, { url: "http://example.org/r/7/?utm_source=x#top", title: "Same page again" }), finding(8)]));
+    await startProject(sql, ws, p);
+    await step(p, ai);
+    checks.length = 0;
+    await step(p, ai);
+    expect((await items(p)).map((r) => r.title)).toEqual(["Result 7", "Result 8"]);
+    expect(checks).toEqual(["https://www.example.org/r/8"]);
+    expect(ai.calls[1].input).toContain("ALREADY_SEEN_COUNT: 1");
+    expect(ai.calls[1].input).toContain("Result 7");
+  });
+
+  it("stops when the goal is reached, counting only results Atlas verified", async () => {
+    const p = await newProject("research", { max_qualified_total: 2 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(1, { url: "https://example.org/x/bad" }), finding(2)]), answer([finding(3), finding(4)]));
+    await startProject(sql, ws, p);
+    await step(p, ai);
+    expect((await run(p)).status).toBe("running");
+    await step(p, ai);
+    const r = await run(p);
+    expect(r.status).toBe("completed");
+    expect(r.stop_reason).toMatch(/Goal reached: 2 verified findings/);
+    expect(await items(p)).toHaveLength(3); // stopped before storing result 4
+  });
+
+  it("completes when nothing new is left to explore", async () => {
+    const p = await newProject("research");
+    await startProject(sql, ws, p);
+    await step(p, new Scripted()); // default answer: exhausted, no results, no sources
+    const r = await run(p);
+    expect(r.status).toBe("completed");
+    expect(r.stop_reason).toMatch(/No further findings/);
+  });
+
+  it("opportunities keep deadline, location and the user's status; bad deadlines become null; export uses result columns", async () => {
+    const p = await newProject("opportunities");
+    const ai = new Scripted();
+    ai.answers.push(answer([
+      finding(1, { title: "Fellowship A", organization: "Foundation A", deadline: "2027-03-01", location: "Remote", eligibility: "Undergraduates" }),
+      finding(2, { title: "Program B", deadline: "next spring" }),
+    ]));
+    await startProject(sql, ws, p);
+    await step(p, ai);
+    expect(ai.calls[0].input).toContain("currently open OPPORTUNITIES");
+    const rows = await items(p);
+    expect(rows.map((r) => [r.kind, r.user_status, r.data.deadline])).toEqual([["opportunity", "new", "2027-03-01"], ["opportunity", "new", null]]);
+    await sql`update research_items set user_status = 'applied' where id = ${rows[0].id}`;
+    const out = await resultRows(sql, ws, p);
+    expect(out[0]).toMatchObject({ title: "Fellowship A", organization: "Foundation A", deadline: "2027-03-01", user_status: "applied", verification_status: "verified" });
+    const csv = toCsv(out, RESULT_COLUMNS).split("\r\n");
+    expect(csv[0]).toBe(RESULT_COLUMNS.map(([, l]) => l).join(","));
+    expect(csv[1]).toContain("Fellowship A,Foundation A,2027-03-01,Remote");
+    expect(await resultRows(sql, "00000000-0000-0000-0000-000000000000", p)).toHaveLength(0); // scoped by workspace
+  });
+
+  it("runs end to end with the simulated provider", async () => {
+    const p = await newProject("opportunities", { max_candidates_per_step: 2 });
+    await startProject(sql, ws, p);
+    const sim = new SimulatedProvider();
+    for (let i = 0; i < 6 && (await step(p, sim, undefined)); i++);
+    expect((await run(p)).status).toBe("completed");
+    const rows = await items(p);
+    expect(rows).toHaveLength(5);
+    expect(rows.every((r) => r.kind === "opportunity" && r.data.deadline && r.verification_status === "verified")).toBe(true);
+  });
+
+  it("templates map to workflows", () => {
+    expect(getTemplate("general")?.workflow).toBe("research");
+    expect(getTemplate("internship")?.workflow).toBe("opportunities");
+    expect(getTemplate("undergrad_research")?.workflow).toBe("outreach");
+  });
+});
+
+describe("result checks", () => {
+  const html = `<html><body><h1>Summer Fellowship 2027</h1><p>Applications close on March 1, 2027. The fellowship is open to undergraduates in any field.</p></body></html>`;
+  const f = (evidence: string, title = "Unrelated title") => ({ url: "https://example.org/f", title, evidence });
+  it("verified only when the quote is on the page", () => {
+    expect(findingOnPage(html, f("Applications close on March 1, 2027.")).status).toBe("verified");
+    expect(findingOnPage(html, f("The fellowship is open to undergraduates in any field")).status).toBe("verified");
+    expect(findingOnPage(html, f("Applications close on April 30", "Summer Fellowship 2027")).status).toBe("partially_verified");
+    expect(findingOnPage(html, f("Applications close on April 30")).status).toBe("unverified");
+    expect(findingOnPage(html, f("close")).status).toBe("unverified"); // too short to count as a quote
+  });
+  it("normalizes URLs for dedupe", () => {
+    expect(normalizeUrl("http://WWW.Example.org/a/?utm_source=x&b=2&a=1#frag")).toBe("https://example.org/a?a=1&b=2");
+    expect(normalizeUrl("https://example.org/a/")).toBe(normalizeUrl("https://www.example.org/a"));
+    expect(normalizeUrl("https://example.org/")).toBe(normalizeUrl("https://example.org"));
+  });
+});

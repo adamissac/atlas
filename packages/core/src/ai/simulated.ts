@@ -70,6 +70,32 @@ export class SimulatedProvider implements AIProvider {
           };
         }),
       };
+    } else if (req.schemaName === "research_findings") {
+      const seen = Number(req.input.match(/ALREADY_SEEN_COUNT: (\d+)/)?.[1] ?? 0);
+      const max = Number(req.input.match(/MAX_RESULTS: (\d+)/)?.[1] ?? 2);
+      const opp = /currently open OPPORTUNITIES/.test(req.input);
+      const total = 5;
+      const n = Math.max(0, Math.min(max, total - seen));
+      output = {
+        search_summary: `Simulated search returned ${n} results`,
+        exhausted: seen + n >= total,
+        sources_to_explore: seen === 0 ? [{ name: "Simulated Archive", url: "https://example.org/archive" }] : [],
+        results: Array.from({ length: n }, (_, i) => {
+          const k = seen + i + 1;
+          return {
+            title: opp ? `Simulated Fellowship ${k}` : `Simulated Finding ${k}`,
+            summary: "Fictional result used for automated tests.",
+            url: `https://example.org/${opp ? "programs" : "reports"}/${k}`,
+            source_title: "Simulated source",
+            evidence: `This simulated page describes result number ${k} in detail.`,
+            confidence: 0.8,
+            organization: opp ? "Simulated Foundation" : null,
+            deadline: opp ? `2027-0${(k % 9) + 1}-15` : null,
+            location: opp ? "Remote" : null,
+            eligibility: opp ? "Undergraduates (simulated)" : null,
+          };
+        }),
+      };
     } else if (req.schemaName === "personalized_email") {
       const name = req.input.match(/RECIPIENT_NAME: (.+)/)?.[1] ?? "Professor";
       const paper = req.input.match(/PAPER_TITLE: (.+)/)?.[1] ?? "your recent work";

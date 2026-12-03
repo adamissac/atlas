@@ -1,4 +1,4 @@
-import { db, getProject, toCsv, toXlsx, trackerRows } from "@atlas/core";
+import { db, getProject, RESULT_COLUMNS, resultRows, toCsv, toXlsx, TRACKER_COLUMNS, trackerRows } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -7,11 +7,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   const p = await getProject(db(), s.workspaceId, id).catch(() => null);
   if (!p) return new Response("Not found", { status: 404 });
-  const rows = await trackerRows(db(), s.workspaceId, id);
+  const outreach = p.workflow === "outreach";
+  const rows = outreach ? await trackerRows(db(), s.workspaceId, id) : await resultRows(db(), s.workspaceId, id);
+  const columns = outreach ? TRACKER_COLUMNS : RESULT_COLUMNS;
   const fmt = new URL(req.url).searchParams.get("format") === "xlsx" ? "xlsx" : "csv";
   const name = `${p.title.replace(/[^\w\- ]+/g, "").trim() || "tracker"}-${new Date().toISOString().slice(0, 10)}`;
   if (fmt === "xlsx") {
-    return new Response(new Uint8Array(await toXlsx(rows, p.title)), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${name}.xlsx"` } });
+    return new Response(new Uint8Array(await toXlsx(rows, p.title, columns)), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${name}.xlsx"` } });
   }
-  return new Response("﻿" + toCsv(rows), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}.csv"` } });
+  return new Response("﻿" + toCsv(rows, columns), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}.csv"` } });
 }

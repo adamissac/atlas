@@ -29,7 +29,7 @@ async function guarded(fn: (ctx: core.SessionContext) => Promise<ActionState | v
 
 // ───────────── auth ─────────────
 async function setCookie(token: string) {
-  (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: core.SESSION_TTL_DAYS * 86400 });
+  (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: core.config.appUrl.startsWith("https:"), path: "/", maxAge: core.SESSION_TTL_DAYS * 86400 });
 }
 
 export async function setupAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -80,10 +80,10 @@ export async function createProjectAction(input: core.ProjectInput & { start?: b
   const ctx = await requireSession();
   try {
     // The project form's required fields, enforced here too (the form is only a convenience).
-    const drafts = input.execution_config?.mode !== "research_only";
+    const drafts = (input.workflow ?? "outreach") === "outreach" && input.execution_config?.mode !== "research_only";
     const missing = [
       !input.title?.trim() && "title", !input.objective?.trim() && "objective", !input.master_prompt?.trim() && "master prompt",
-      !Object.entries(input.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) && "who to find",
+      !Object.entries(input.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) && "what to look for",
       drafts && !input.documents?.length && "a document",
       drafts && !input.email_config?.account_id && "an email account",
     ].filter(Boolean);
@@ -95,6 +95,16 @@ export async function createProjectAction(input: core.ProjectInput & { start?: b
   } catch (e) {
     return { error: fail(e)!.error };
   }
+}
+
+/** The user's own tracking state for a Research / Opportunities result. */
+export async function resultStatusAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const status = z.enum(["new", "interested", "applied", "dismissed"]).parse(s(fd, "status"));
+    const r = await db()`update research_items set user_status = ${status} where id = ${s(fd, "itemId")} and workspace_id = ${ctx.workspaceId} and kind in ('finding','opportunity') returning id`;
+    if (!r.length) throw new Error("Result not found");
+    return done(status === "dismissed" ? "Dismissed" : "Saved");
+  });
 }
 
 export async function updateProjectAction(_: ActionState, fd: FormData) {

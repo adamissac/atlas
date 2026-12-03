@@ -75,6 +75,52 @@ export const ResearchZ = z.object({
   candidates: z.array(z.unknown()),
 });
 
+/** Research and Opportunities projects: sourced results, no people/contact schema. */
+export const FindingsSchemaJson = obj({
+  search_summary: str,
+  exhausted: { type: "boolean", description: "true if nothing further worth finding remains for this objective" },
+  sources_to_explore: {
+    type: "array",
+    description: "websites, databases or sub-topics worth searching in later steps (not yet covered)",
+    items: obj({ name: str, url: nstr }),
+  },
+  results: {
+    type: "array",
+    items: obj({
+      title: str,
+      summary: { ...str, description: "what this is and why it matters for the objective" },
+      url: { ...str, description: "the primary source page (official posting, paper, dataset, report)" },
+      source_title: nstr,
+      evidence: { ...str, description: "a short verbatim quote from that page that supports the result" },
+      confidence: { ...num, description: "0-1" },
+      organization: { ...nstr, description: "opportunities: who offers it" },
+      deadline: { ...nstr, description: "opportunities: application deadline as YYYY-MM-DD if published, else null" },
+      location: { ...nstr, description: "opportunities: place or 'remote'" },
+      eligibility: nstr,
+    }),
+  },
+});
+export const FindingZ = z.object({
+  title: z.string().min(2).max(300),
+  summary: z.string().max(3000),
+  url: z.string().url().refine((u) => /^https?:/i.test(u), "http(s) only"),
+  source_title: z.string().max(300).nullable(),
+  evidence: z.string().max(1000),
+  confidence: z.number().min(0).max(1),
+  organization: z.string().max(200).nullable(),
+  deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().catch(null),
+  location: z.string().max(200).nullable(),
+  eligibility: z.string().max(1000).nullable(),
+});
+export type Finding = z.infer<typeof FindingZ>;
+export const FindingSourceZ = z.object({ name: z.string().min(2).max(200), url: z.string().url().nullable().optional() });
+export const FindingsZ = z.object({
+  search_summary: z.string(),
+  exhausted: z.boolean(),
+  sources_to_explore: z.array(z.unknown()).optional().default([]),
+  results: z.array(z.unknown()),
+});
+
 export const EmailSchemaJson = obj({
   subject: str,
   body: { ...str, description: "plain text email body, without signature placeholder brackets" },

@@ -70,12 +70,13 @@ export function ProjectFiles({ projectId, docs, assigned }: { projectId: string;
 
 type Cfg = Record<string, string | number>;
 export function ProjectSettings({ projectId, project, accounts, providers }: {
-  projectId: string; project: { title: string; description: string; objective: string; success_criteria: string; priority: string; targets: Record<string, string>; email: Cfg; exec: Cfg };
+  projectId: string; project: { workflow: string; title: string; description: string; objective: string; success_criteria: string; priority: string; targets: Record<string, string>; email: Cfg; exec: Cfg };
   accounts: { id: string; email: string; provider: string }[]; providers: { id: string; label: string }[];
 }) {
   const [p, setP] = useState(project);
   const [targets, setTargets] = useState(Object.entries(project.targets).map(([k, v]) => `${k}: ${v}`).join("\n"));
   const e = (k: string, v: string | number) => setP({ ...p, email: { ...p.email, [k]: v } });
+  const outreach = project.workflow === "outreach";
   const x = (k: string, v: string | number) => setP({ ...p, exec: { ...p.exec, [k]: v } });
   const patch = JSON.stringify({
     title: p.title, description: p.description, objective: p.objective, success_criteria: p.success_criteria, priority: p.priority,
@@ -91,8 +92,8 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
           <Select value={String(p.exec.provider)} onChange={(ev) => x("provider", ev.target.value)}>{providers.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
         </Field>
         <Field label="Goal" className="md:col-span-2"><Textarea rows={2} value={p.objective} onChange={(ev) => setP({ ...p, objective: ev.target.value })} /></Field>
-        <Field label="Who to find (one “field: value” per line)" className="md:col-span-2"><Textarea rows={4} value={targets} onChange={(ev) => setTargets(ev.target.value)} className="font-mono text-[12px]" /></Field>
-        <Field label="Send from">
+        <Field label={`${outreach ? "Who to find" : "What to look for"} (one “field: value” per line)`} className="md:col-span-2"><Textarea rows={4} value={targets} onChange={(ev) => setTargets(ev.target.value)} className="font-mono text-[12px]" /></Field>
+        {outreach && <><Field label="Send from">
           <Select value={String(p.email.account_id ?? "")} onChange={(ev) => e("account_id", ev.target.value)}><option value="">Not set</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</Select>
         </Field>
         <Field label="What should it do?">
@@ -100,10 +101,10 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
             <option value="research_and_drafts">Find people and write emails</option><option value="research_only">Just find people</option>
             <option value="research_with_approved_outreach">Find, write, and send after I approve</option>
           </Select>
-        </Field>
+        </Field></>}
       </div>
 
-      <More title="Email details">
+      {outreach && <More title="Email details">
         <div className="grid gap-4 md:grid-cols-3">
           <Field label="Your name"><Input value={String(p.email.sender_name ?? "")} onChange={(ev) => e("sender_name", ev.target.value)} /></Field>
           <Field label="Tone"><Input value={String(p.email.tone ?? "")} onChange={(ev) => e("tone", ev.target.value)} /></Field>
@@ -113,7 +114,7 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
           <Field label="Gmail search for past emails"><Input value={String(p.email.historical_search_query ?? "")} onChange={(ev) => e("historical_search_query", ev.target.value)} /></Field>
           <Field label="Signature" className="md:col-span-3"><Textarea rows={3} value={String(p.email.signature ?? "")} onChange={(ev) => e("signature", ev.target.value)} /></Field>
         </div>
-      </More>
+      </More>}
 
       <More title="Advanced">
         <div className="grid gap-4 md:grid-cols-3">
@@ -122,9 +123,9 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
           <Field label="Priority"><Select value={p.priority} onChange={(ev) => setP({ ...p, priority: ev.target.value })}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></Select></Field>
           <Field label="Model"><Input value={String(p.exec.model ?? "")} placeholder="default" onChange={(ev) => x("model", ev.target.value)} /></Field>
           <Field label="Effort"><Select value={String(p.exec.reasoning_effort)} onChange={(ev) => x("reasoning_effort", ev.target.value)}><option>minimal</option><option>low</option><option>medium</option><option>high</option></Select></Field>
-          <Field label="Stop after N people"><Input type="number" value={p.exec.max_qualified_total} onChange={(ev) => x("max_qualified_total", num(ev.target.value))} /></Field>
+          <Field label={outreach ? "Stop after N people" : "Stop after N verified results"}><Input type="number" value={p.exec.max_qualified_total} onChange={(ev) => x("max_qualified_total", num(ev.target.value))} /></Field>
           <Field label="Max minutes per run"><Input type="number" value={p.exec.max_runtime_minutes} onChange={(ev) => x("max_runtime_minutes", num(ev.target.value))} /></Field>
-          <Field label="People checked per step"><Input type="number" value={p.exec.max_candidates_per_step} onChange={(ev) => x("max_candidates_per_step", num(ev.target.value))} /></Field>
+          <Field label={outreach ? "People checked per step" : "Results per step"}><Input type="number" value={p.exec.max_candidates_per_step} onChange={(ev) => x("max_candidates_per_step", num(ev.target.value))} /></Field>
           <Field label="Max steps per run"><Input type="number" value={p.exec.max_steps_per_run} onChange={(ev) => x("max_steps_per_run", num(ev.target.value))} /></Field>
           <Field label="Token limit (0 = none)"><Input type="number" value={p.exec.token_budget} onChange={(ev) => x("token_budget", num(ev.target.value))} /></Field>
           <Field label="Max spend, USD (OpenAI API)"><Input type="number" step="0.5" value={p.exec.budget_usd} onChange={(ev) => x("budget_usd", num(ev.target.value))} /></Field>

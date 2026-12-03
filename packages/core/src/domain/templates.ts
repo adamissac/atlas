@@ -2,6 +2,7 @@
 
 export interface ProjectTemplate {
   key: string;
+  workflow: "outreach" | "research" | "opportunities";
   name: string;
   type: string;
   title: string;
@@ -33,6 +34,7 @@ Email guidance: introduce me naturally, reference one real paper and what is int
 export const TEMPLATES: ProjectTemplate[] = [
   {
     key: "undergrad_research",
+    workflow: "outreach",
     name: "Undergraduate Research",
     type: "undergraduate_research",
     title: "Undergraduate AI/ML Research Outreach",
@@ -53,19 +55,21 @@ export const TEMPLATES: ProjectTemplate[] = [
   },
   {
     key: "internship",
+    workflow: "opportunities",
     name: "Internship Search",
     type: "internship",
     title: "Summer Internships",
-    description: "Discover internship openings that match my skills and prepare tailored applications/outreach.",
+    description: "Discover open internship postings that match my skills, with deadlines and links.",
     objective: "Land a software engineering or AI/ML internship.",
     successCriteria: "Interviews with at least 3 target companies.",
-    targets: { target_roles: "Software Engineering Intern, ML Engineering Intern, Research Intern", target_industries: "AI, developer tools, infrastructure", geographic_restrictions: "US or remote", min_relevance: "65" },
+    targets: { opportunity_types: "Software Engineering Intern, ML Engineering Intern, Research Intern", fields: "AI, developer tools, infrastructure", locations: "US or remote" },
     emailConfig: { tone: "direct, professional", target_length: "120-180 words", follow_up_days: 7, daily_send_limit: 10, approval_policy: "every_email" },
     executionMode: "research_only",
-    masterPrompt: `Find currently open internship postings that match my profile. For each posting record: company, role, official posting URL, location/remote, deadline, eligibility requirements, and the recruiter or hiring-team contact only if officially published. Distinguish confirmed open postings from speculative opportunities. Never invent postings, deadlines or contacts.`,
+    masterPrompt: `Find currently open internship postings that match my profile. For each posting record: company, role, official posting URL, location/remote, deadline and eligibility requirements. Only include postings that are open now. Never invent postings or deadlines.`,
   },
   {
     key: "customer_discovery",
+    workflow: "outreach",
     name: "Startup Customer Discovery",
     type: "customer_discovery",
     title: "Startup Customer Discovery",
@@ -79,6 +83,7 @@ export const TEMPLATES: ProjectTemplate[] = [
   },
   {
     key: "networking",
+    workflow: "outreach",
     name: "Professional Networking",
     type: "networking",
     title: "Professional Networking",
@@ -92,13 +97,14 @@ export const TEMPLATES: ProjectTemplate[] = [
   },
   {
     key: "general",
+    workflow: "research",
     name: "General Research",
     type: "general_research",
     title: "Research Project",
     description: "Autonomous research with source-backed findings. No outreach.",
     objective: "",
     successCriteria: "",
-    targets: { min_relevance: "50" },
+    targets: {},
     emailConfig: { approval_policy: "every_email", daily_send_limit: 0 },
     executionMode: "research_only",
     masterPrompt: "Research the objective thoroughly. Every finding must cite a primary source URL. Separate verified facts from speculation.",

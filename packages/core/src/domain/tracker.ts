@@ -43,22 +43,39 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
 
 const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));
 
-export function toCsv(rows: Record<string, unknown>[]) {
+type Columns = readonly (readonly [string, string])[];
+
+/** Research / Opportunities results as rows. */
+export const RESULT_COLUMNS = [
+  ["title", "Title"], ["organization", "Organization"], ["deadline", "Deadline"], ["location", "Location"], ["eligibility", "Eligibility"],
+  ["summary", "Summary"], ["url", "Source"], ["evidence", "Quoted evidence"], ["verification_status", "Verification"], ["check", "Check detail"],
+  ["user_status", "Your status"], ["found_at", "Found"],
+] as const;
+
+export async function resultRows(sql: Db, workspaceId: string, projectId: string) {
+  return sql`select title, data->>'organization' as organization, data->>'deadline' as deadline, data->>'location' as location,
+      data->>'eligibility' as eligibility, summary, url, data->>'evidence' as evidence, verification_status, data->>'check' as check,
+      user_status, created_at as found_at
+    from research_items where workspace_id = ${workspaceId} and project_id = ${projectId} and kind in ('finding','opportunity')
+    order by (data->>'deadline') nulls last, created_at`;
+}
+
+export function toCsv(rows: Record<string, unknown>[], columns: Columns = TRACKER_COLUMNS) {
   const esc = (s: string) => {
     const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // prevent CSV formula injection
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
-  const head = TRACKER_COLUMNS.map(([, l]) => esc(l)).join(",");
-  return [head, ...rows.map((r) => TRACKER_COLUMNS.map(([k]) => esc(cell(r[k]))).join(","))].join("\r\n");
+  const head = columns.map(([, l]) => esc(l)).join(",");
+  return [head, ...rows.map((r) => columns.map(([k]) => esc(cell(r[k]))).join(","))].join("\r\n");
 }
 
-export async function toXlsx(rows: Record<string, unknown>[], sheetName = "Tracker"): Promise<Buffer> {
+export async function toXlsx(rows: Record<string, unknown>[], sheetName = "Tracker", columns: Columns = TRACKER_COLUMNS): Promise<Buffer> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName.slice(0, 31).replace(/[\\/?*[\]:]/g, " "));
-  ws.columns = TRACKER_COLUMNS.map(([k, l]) => ({ header: l, key: k, width: Math.min(60, Math.max(12, l.length + 4)) }));
+  ws.columns = columns.map(([k, l]) => ({ header: l, key: k, width: Math.min(60, Math.max(12, l.length + 4)) }));
   ws.getRow(1).font = { bold: true };
   ws.views = [{ state: "frozen", ySplit: 1 }];
-  for (const r of rows) ws.addRow(Object.fromEntries(TRACKER_COLUMNS.map(([k]) => [k, r[k] instanceof Date ? r[k] : r[k] === null ? "" : String(r[k] ?? "")])));
+  for (const r of rows) ws.addRow(Object.fromEntries(columns.map(([k]) => [k, r[k] instanceof Date ? r[k] : r[k] === null ? "" : String(r[k] ?? "")])));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

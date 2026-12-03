@@ -1,20 +1,20 @@
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
 import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
-import { CandidateZ, EmailSchemaJson, EmailZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
+import { CandidateZ, EmailSchemaJson, EmailZ, FindingSourceZ, FindingsSchemaJson, FindingsZ, FindingZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { linkProjectContact, upsertContact } from "../domain/contacts";
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
 import { emitEvent } from "../domain/events";
-import { normalizeEmail, normalizeName, normalizeOrg } from "../domain/normalize";
+import { normalizeEmail, normalizeName, normalizeOrg, normalizeUrl } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { isWorkspacePaused, PolicyError } from "../domain/policy";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
 import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
-import { verifyEmailOnPage, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
+import { verifyEmailOnPage, verifyFinding, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
 import { enqueue, RetryLater, type Job } from "./queue";
 import { stopRun } from "./runs";
 
@@ -26,11 +26,13 @@ export interface Verifier {
   person(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult>;
   email(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult>;
   publication(p: { title: string; url: string }, authorName: string): Promise<VerificationResult>;
+  /** Research / Opportunities results: the quoted evidence must be on the cited page. */
+  finding?(f: { url: string; title: string; evidence: string }): Promise<VerificationResult>;
 }
-export const webVerifier: Verifier = { person: verifyPerson, email: verifyEmailOnPage, publication: verifyPublication };
+export const webVerifier: Verifier = { person: verifyPerson, email: verifyEmailOnPage, publication: verifyPublication, finding: verifyFinding };
 /** Used only with the simulated provider, whose example.edu pages do not exist. Clearly labelled. */
 const sim: VerificationResult = { status: "verified", detail: "Simulated verification (test data)" };
-export const simulatedVerifier: Verifier = { person: async () => sim, email: async () => sim, publication: async () => sim };
+export const simulatedVerifier: Verifier = { person: async () => sim, email: async () => sim, publication: async () => sim, finding: async () => sim };
 
 export interface StepDeps {
   verifier?: Verifier;
@@ -88,6 +90,12 @@ async function countQualified(sql: Sql, projectId: string) {
   return r.n as number;
 }
 
+/** Results that count toward a Research / Opportunities project's goal: Atlas found the quoted evidence itself. */
+async function countResults(sql: Sql, projectId: string) {
+  const [r] = await sql`select count(*)::int as n from research_items where project_id = ${projectId} and kind in ('finding','opportunity') and verification_status = 'verified'`;
+  return r.n as number;
+}
+
 async function pendingCandidates(sql: Sql, projectId: string, limit: number) {
   return sql`select * from project_candidates where project_id = ${projectId}
     and (stage in ('discovered','ready') or (stage = 'failed' and attempts < ${MAX_CANDIDATE_ATTEMPTS}))
@@ -136,9 +144,10 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
   const scope = projectScope(project, run.id);
 
   // ── STOP CONDITIONS ──
-  cp.qualified = await countQualified(sql, run.project_id);
+  const outreach = project.workflow === "outreach";
+  cp.qualified = outreach ? await countQualified(sql, run.project_id) : await countResults(sql, run.project_id);
   if (run.step_count >= cfg.max_steps_per_run) return stopRun(sql, run, "completed", `Step limit reached (${cfg.max_steps_per_run} steps).`, "run.completed");
-  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} qualified people.`, "run.completed");
+  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} ${outreach ? "qualified people" : "verified results"}.`, "run.completed");
   if (cp.started_at && Date.now() - Date.parse(cp.started_at) > cfg.max_runtime_minutes * 60_000) return stopRun(sql, run, "paused", `Time limit for this run reached (${cfg.max_runtime_minutes} min). Resume to continue.`, "run.window_ended");
   const budget = await budgetStatus(sql, scope);
   if (budget) return stopRun(sql, run, "paused", budget, "budget.reached", "warning");
@@ -153,6 +162,8 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
   const stepNo = run.step_count + 1;
   const log: Log = (type, message, metadata = {}, severity = "info") =>
     emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type, message, metadata, severity });
+
+  if (!outreach) return resultsStep(sql, run, job, { ctx: ctx0, cp, provider, scope, stepNo, log, deps, verifier });
 
   // ── RECONCILE ── keep mailbox state fresh before deciding anything about outreach
   // Every mailbox that isn't explicitly disconnected is part of the duplicate check; one that needs reconnecting
@@ -403,6 +414,117 @@ async function processCandidate(
     if (e instanceof PolicyError) return setStage("skipped", {}, e.message);
     throw e;
   }
+}
+
+/**
+ * Research / Opportunities step: DISCOVER sourced results from the frontier → VERIFY each against its cited
+ * page → store (deduped by normalized URL) → CHECKPOINT → CONTINUE. No contacts, mailboxes or drafts.
+ */
+async function resultsStep(
+  sql: Sql, run: Run, job: Job,
+  o: { ctx: Awaited<ReturnType<typeof assembleContext>>; cp: Checkpoint; provider: AIProvider; scope: AIScope; stepNo: number; log: Log; deps: StepDeps; verifier: Verifier },
+) {
+  const { cp, stepNo, log } = o;
+  const project = o.ctx.project;
+  const cfg = project.execution_config;
+  const kind = project.workflow === "opportunities" ? "opportunity" : "finding";
+  const noun = kind === "opportunity" ? "opportunities" : "findings";
+  const check = o.verifier.finding ?? verifyFinding;
+
+  let ctx = o.ctx;
+  const temp = await sql`select id, content from agent_messages where project_id = ${run.project_id} and kind = 'temporary_instruction' and status in ('new','consumed') and created_at > ${run.created_at} order by created_at`;
+  if (temp.length) ctx = await assembleContext(sql, run.workspace_id, run.project_id, { temporaryInstructions: temp.map((t) => t.content) });
+  const [focus] = await sql`select * from discovery_frontier where project_id = ${run.project_id} and status = 'pending' order by visits, created_at limit 1`;
+  const [{ known }] = await sql`select count(*)::int as known from research_items where project_id = ${run.project_id} and kind = ${kind}`;
+  const recent = await sql`select title, url from research_items where project_id = ${run.project_id} and kind = ${kind} order by created_at desc limit 80`;
+  const explored = await sql`select label, status from discovery_frontier where project_id = ${run.project_id} order by updated_at desc limit 30`;
+  await sql`update projects set current_step = ${`Step ${stepNo}: searching${focus ? ` ${focus.label}` : ""}`} where id = ${run.project_id}`;
+  await log("research.started", `Step ${stepNo}: looking for up to ${cfg.max_candidates_per_step} new ${noun}${focus ? ` in ${focus.label}` : ""}`);
+  const what = kind === "opportunity"
+    ? "currently open OPPORTUNITIES (postings, programs, grants, competitions…) that match the objective. Give the organization, official posting URL, deadline (YYYY-MM-DD, only if published), location and eligibility"
+    : "FINDINGS that answer the objective (facts, papers, datasets, reports, tools). Each must come from a primary source";
+  const input = `${ctx.text}
+
+## TASK
+Find up to MAX_RESULTS: ${cfg.max_candidates_per_step} NEW ${what}.
+${focus ? `FOCUS THIS STEP ON: ${focus.label}${focus.url ? ` (${focus.url})` : ""}.` : "Pick a promising source that is not in the explored list below."}
+Atlas already has ALREADY_SEEN_COUNT: ${known} results for this project. Do not return any of these (most recent shown):
+${recent.map((r) => `- ${r.title} (${r.url ?? ""})`).join("\n") || "(none)"}
+Sources already explored or queued:
+${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
+For every result give the exact page URL and a short VERBATIM quote from that page as evidence: Atlas opens the page and checks the quote.
+Never invent results, deadlines or URLs. In sources_to_explore, list other sources worth searching later. Set "exhausted": true only if nothing further exists.`;
+
+  let out: ExecuteResult;
+  try {
+    out = await execWithEvents(sql, o.provider, run, o.scope, { sessionId: null, instructions: `${SECURITY_POLICY}\n\nYou are the research agent for this project.`, input, schema: FindingsSchemaJson, schemaName: "research_findings", model: cfg.model || undefined, reasoningEffort: cfg.reasoning_effort, webSearch: true }, o.deps);
+  } catch (e) {
+    return handleProviderError(sql, run, job, e);
+  }
+  const parsed = FindingsZ.safeParse(out.output);
+  if (!parsed.success) {
+    await log("research.invalid_output", "Agent returned output that failed validation; retrying", {}, "warning");
+    throw new Error("Invalid research output");
+  }
+  if (temp.length) await sql`update agent_messages set status = 'consumed' where id in ${sql(temp.map((t) => t.id))} and status = 'new'`;
+  for (const raw of parsed.data.sources_to_explore.slice(0, 10)) {
+    const src = FindingSourceZ.safeParse(raw);
+    if (!src.success) continue;
+    await sql`insert into discovery_frontier (workspace_id, project_id, kind, key, label, url)
+      values (${run.workspace_id}, ${run.project_id}, 'source', ${normalizeOrg(src.data.name)}, ${src.data.name}, ${src.data.url ?? null})
+      on conflict (project_id, kind, key) do nothing`;
+  }
+
+  let added = 0;
+  for (const raw of parsed.data.results.slice(0, cfg.max_candidates_per_step * 2)) {
+    if (await o.deps.shouldAbort?.()) break; // pause/cancel: what's stored stays
+    if ((await countResults(sql, run.project_id)) >= cfg.max_qualified_total) break;
+    const r = FindingZ.safeParse(raw);
+    if (!r.success) { await log("research.candidate_rejected", "Discarded a result with malformed or unsourced data", { issues: r.error.issues.slice(0, 3).map((i) => i.path.join(".") + ": " + i.message) }, "warning"); continue; }
+    const f = r.data;
+    const key = normalizeUrl(f.url);
+    const [dupe] = await sql`select 1 from research_items where project_id = ${run.project_id} and kind = ${kind} and key = ${key}`;
+    if (dupe) continue; // already have it: don't spend a page fetch
+    const v = await check({ url: f.url, title: f.title, evidence: f.evidence });
+    const [ins] = await sql`insert into research_items (workspace_id, project_id, kind, key, title, url, summary, data, confidence, verification_status, run_id, user_status)
+      values (${run.workspace_id}, ${run.project_id}, ${kind}, ${key}, ${f.title}, ${f.url}, ${f.summary},
+        ${sql.json({ source_title: f.source_title, evidence: f.evidence, organization: f.organization, deadline: f.deadline, location: f.location, eligibility: f.eligibility, check: v.detail } as never)},
+        ${f.confidence}, ${v.status}, ${run.id}, ${kind === "opportunity" ? "new" : null})
+      on conflict (project_id, kind, key) where key is not null do nothing returning id`;
+    if (!ins) continue;
+    await sql`insert into research_claims (workspace_id, project_id, research_item_id, claim, source_url, source_title, evidence, confidence, verification_status)
+      values (${run.workspace_id}, ${run.project_id}, ${ins.id}, ${f.title}, ${f.url}, ${f.source_title}, ${f.evidence}, ${f.confidence}, ${v.status})`;
+    added++;
+    await log("research.result", `${v.status === "verified" ? "Verified" : "Found (unverified)"}: ${f.title}`, { itemId: ins.id, check: v.detail }, v.status === "verified" ? "info" : "warning");
+  }
+
+  if (focus) {
+    await sql`update discovery_frontier set visits = visits + 1, new_candidates = new_candidates + ${added},
+      status = case when ${added} = 0 then 'exhausted' else status end, updated_at = now() where id = ${focus.id}`;
+  }
+  const [{ left }] = await sql`select count(*)::int as left from discovery_frontier where project_id = ${run.project_id} and status = 'pending'`;
+  cp.last_summary = parsed.data.search_summary.slice(0, 1000);
+  let outcome: NonNullable<Checkpoint["outcome"]>;
+  if (added > 0) { outcome = "new"; cp.no_new_streak = 0; }
+  else {
+    cp.no_new_streak = (cp.no_new_streak ?? 0) + 1;
+    outcome = (parsed.data.exhausted && left === 0) || (cp.no_new_streak >= MAX_NO_NEW_STREAK && left === 0) ? "exhausted" : "no_new";
+  }
+  if (outcome !== "new") await log("research.result", outcome === "exhausted" ? `No new ${noun} and nothing left to explore` : `No new ${noun} this step; ${left} source(s) left to explore`, { added, left });
+
+  // ── CHECKPOINT ── fenced like the outreach loop
+  cp.step = stepNo;
+  cp.qualified = await countResults(sql, run.project_id);
+  cp.outcome = outcome;
+  cp.exhausted = outcome === "exhausted";
+  const saved = await sql`update ai_runs set step_count = ${stepNo}, checkpoint = checkpoint || ${sql.json(cp as never)}
+    where id = ${run.id} and generation = ${run.generation} and status = 'running' returning id`;
+  if (!saved.length) return;
+  await sql`update projects set current_step = ${`Step ${stepNo} done: ${cp.qualified} verified so far`} where id = ${run.project_id}`;
+  await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${cp.qualified} verified ${noun})`, { step: stepNo });
+  if (cp.exhausted) return stopRun(sql, run, "completed", `No further ${noun} found for this objective.`, "run.completed");
+  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} verified ${noun}.`, "run.completed");
+  await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 
 /** Research records for a person, with each claim's verification status set from Atlas's own checks. */

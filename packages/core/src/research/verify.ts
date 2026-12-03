@@ -241,6 +241,31 @@ export async function verifyPublication(p: { title: string; url: string }, autho
   return { status: "unverified", detail: "Title not found on the cited page." };
 }
 
+/**
+ * Result verification (Research / Opportunities projects): the cited page must load and contain the quoted
+ * evidence (its first words, normalized) or the result's title. The model's own claim never counts.
+ */
+export async function verifyFinding(f: { url: string; title: string; evidence: string }): Promise<VerificationResult> {
+  const page = await fetchPublicPage(f.url);
+  if (!page.text) return { status: "unverified", detail: `Could not open the source (${page.error}).`, unreachable: true };
+  return findingOnPage(page.text, f);
+}
+
+/** The page-matching part of verifyFinding: quote first, then title. */
+export function findingOnPage(html: string, f: { url: string; title: string; evidence: string }): VerificationResult {
+  const flat = (t: string) => pageText(t).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const text = flat(html);
+  const head = (t: string, n: number) => flat(t).split(" ").slice(0, n).join(" ");
+  const quote = head(f.evidence, 12);
+  const title = head(f.title, 8);
+  const quoteFound = quote.split(" ").length >= 4 && text.includes(quote);
+  const titleFound = title.split(" ").length >= 2 && text.includes(title);
+  const host = new URL(f.url).hostname;
+  if (quoteFound) return { status: "verified", detail: `Quoted evidence found on ${host}.` };
+  if (titleFound) return { status: "partially_verified", detail: `Title found on ${host}, quote not found.` };
+  return { status: "unverified", detail: `Neither the quote nor the title was found on ${host}.` };
+}
+
 /** Kept for callers that only need a name check. */
 /** Test helpers. */
 export function clearPageCache() {

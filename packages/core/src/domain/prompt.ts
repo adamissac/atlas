@@ -36,7 +36,7 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   const pc = project.personal_context as Record<string, string>;
 
   const sections: { title: string; body: string }[] = [];
-  sections.push({ title: "PROJECT", body: `Title: ${project.title}\nType: ${project.type}\nObjective: ${project.objective}\nSuccess criteria: ${project.success_criteria ?? ""}` });
+  sections.push({ title: "PROJECT", body: `Title: ${project.title}\nWorkflow: ${project.workflow}\nType: ${project.type}\nObjective: ${project.objective}\nSuccess criteria: ${project.success_criteria ?? ""}` });
   const targets = Object.entries(project.targets ?? {}).filter(([, v]) => String(v).trim());
   if (targets.length) sections.push({ title: "TARGET CRITERIA", body: targets.map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("\n") });
   sections.push({ title: "MASTER PROMPT (user's project instructions)", body: prompt.content || "(none)" });
@@ -67,7 +67,9 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   }
   sections.push({
     title: "EXECUTION",
-    body: `Mode: ${project.execution_config.mode.replace(/_/g, " ")}\nMinimum relevance score: ${project.targets?.min_relevance || "60"}\nEmail tone: ${project.email_config.tone}\nEmail length: ${project.email_config.target_length}`,
+    body: project.workflow === "outreach"
+      ? `Mode: ${project.execution_config.mode.replace(/_/g, " ")}\nMinimum relevance score: ${project.targets?.min_relevance || "60"}\nEmail tone: ${project.email_config.tone}\nEmail length: ${project.email_config.target_length}`
+      : `Mode: collect sourced results only (no people records, no emails)`,
   });
   const text = sections.map((s) => `## ${s.title}\n${s.body}`).join("\n\n");
   return { project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text };

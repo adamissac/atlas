@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { deleteProjectAction, resolveChangeRequestAction, runControlAction, savePromptAction, sendChatAction } from "@/app/actions";
+import { deleteProjectAction, resolveChangeRequestAction, resultStatusAction, runControlAction, savePromptAction, sendChatAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { DraftReview } from "@/components/draft-review";
 import { LiveFeed, type FeedEvent } from "@/components/live-feed";
@@ -12,7 +12,7 @@ import { requireSession } from "@/lib/session";
 import { ProjectFiles, ProjectSettings, PromptEditor } from "./client";
 
 export const metadata = { title: "Project" };
-const TABS = ["overview", "emails", "people", "replies", "research", "chat", "setup"] as const;
+const TABS = ["overview", "emails", "people", "replies", "research", "results", "chat", "setup"] as const;
 const OLD: Record<string, string> = { contacts: "people", tracker: "people", inbox: "replies", agent: "chat", prompt: "setup", files: "setup", settings: "setup" };
 const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
@@ -23,8 +23,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const sql = core.db();
   const p = await core.getProject(sql, s.workspaceId, id).catch(() => null);
   if (!p) notFound();
+  const outreach = p.workflow === "outreach";
   const want = OLD[sp.tab ?? ""] ?? sp.tab ?? "";
-  const tab = (TABS as readonly string[]).includes(want) ? want : "overview";
+  const allowed: readonly string[] = outreach ? TABS.filter((t) => t !== "results") : ["overview", "results", "chat", "setup"];
+  const tab = allowed.includes(want) ? want : "overview";
   const [[counts], run] = await Promise.all([
     sql`select
       (select count(*)::int from project_contacts where project_id = ${id}) as contacts,
@@ -34,6 +36,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       (select count(*)::int from sent_messages where project_id = ${id} and source = 'atlas') as sent,
       (select count(distinct m.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id where l.project_id = ${id} and m.direction = 'inbound') as replies,
       (select count(*)::int from research_items where project_id = ${id}) as research,
+      (select count(*)::int from research_items where project_id = ${id} and kind in ('finding','opportunity') and coalesce(user_status, '') <> 'dismissed') as results,
+      (select count(*)::int from research_items where project_id = ${id} and kind in ('finding','opportunity') and verification_status = 'verified') as verified_results,
+      (select count(*)::int from research_items where project_id = ${id} and kind = 'opportunity' and user_status = 'applied') as applied,
+      (select count(*)::int from research_items where project_id = ${id} and kind = 'opportunity' and (data->>'deadline') >= to_char(now(), 'YYYY-MM-DD') and coalesce(user_status, '') not in ('dismissed','applied')) as upcoming,
       (select count(*)::int from thread_project_links where project_id = ${id}) as threads`,
     sql`select * from ai_runs where project_id = ${id} order by created_at desc limit 1`.then((r) => r[0]),
   ]);
@@ -48,12 +54,17 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         sub={<span className="flex flex-wrap items-center gap-2"><Badge tone={statusTone(running ? "running" : p.status)}>{running ? <><Dot tone="ok" pulse /> Working</> : label(p.status)}</Badge><span>{AI_NAME[p.execution_config.provider] ?? label(p.execution_config.provider)}</span></span>}
         actions={<RunControls id={id} status={p.status} runStatus={run?.status} />}
       />
-      <Tabs base={base} active={tab} tabs={[
+      <Tabs base={base} active={tab} tabs={outreach ? [
         { key: "overview", label: "Overview" },
         { key: "emails", label: "Emails", count: counts.pending || undefined },
         { key: "people", label: "People", count: counts.contacts },
         { key: "replies", label: "Replies", count: counts.replies },
         { key: "research", label: "Research", count: counts.research },
+        { key: "chat", label: "Chat" },
+        { key: "setup", label: "Setup" },
+      ] : [
+        { key: "overview", label: "Overview" },
+        { key: "results", label: p.workflow === "opportunities" ? "Opportunities" : "Findings", count: counts.results },
         { key: "chat", label: "Chat" },
         { key: "setup", label: "Setup" },
       ]} />
@@ -62,6 +73,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {tab === "people" && <PeopleTab ws={s.workspaceId} id={id} />}
       {tab === "replies" && <InboxTab id={id} />}
       {tab === "research" && <ResearchTab ws={s.workspaceId} id={id} />}
+      {tab === "results" && <ResultsTab ws={s.workspaceId} p={p} />}
       {tab === "chat" && <AgentTab ws={s.workspaceId} id={id} />}
       {tab === "setup" && <SetupTab ws={s.workspaceId} p={p} />}
     </>
@@ -95,12 +107,21 @@ async function Overview({ s, p, counts, run }: { s: { workspaceId: string }; p: 
   const candidates = stages.reduce((a, r) => a + r.n, 0);
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="People found" value={counts.contacts} href={`/projects/${p.id}?tab=people`} />
-        <Stat label="Need your OK" value={counts.pending} href={`/projects/${p.id}?tab=emails`} />
-        <Stat label="Sent" value={counts.sent} href={`/projects/${p.id}?tab=people`} />
-        <Stat label="Replies" value={counts.replies} href={`/projects/${p.id}?tab=replies`} />
-      </div>
+      {p.workflow === "outreach" ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Stat label="People found" value={counts.contacts} href={`/projects/${p.id}?tab=people`} />
+          <Stat label="Need your OK" value={counts.pending} href={`/projects/${p.id}?tab=emails`} />
+          <Stat label="Sent" value={counts.sent} href={`/projects/${p.id}?tab=people`} />
+          <Stat label="Replies" value={counts.replies} href={`/projects/${p.id}?tab=replies`} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Stat label={p.workflow === "opportunities" ? "Opportunities" : "Findings"} value={counts.results} href={`/projects/${p.id}?tab=results`} />
+          <Stat label="Verified by Atlas" value={counts.verified_results} href={`/projects/${p.id}?tab=results`} />
+          {p.workflow === "opportunities" && <Stat label="Deadline ahead" value={counts.upcoming} href={`/projects/${p.id}?tab=results`} />}
+          {p.workflow === "opportunities" && <Stat label="Applied" value={counts.applied} href={`/projects/${p.id}?tab=results`} />}
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
         <Card>
           <CardHeader title="Goal" action={<Link href={`/projects/${p.id}?tab=setup`} className="text-xs text-muted hover:text-fg">Edit</Link>} />
@@ -133,6 +154,53 @@ const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral"]> = {
   pending_approval: ["Review", "warn"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
   queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"], draft: ["Draft", "neutral"],
 };
+
+const USER_STATUS: [string, string][] = [["new", "New"], ["interested", "Interested"], ["applied", "Applied"], ["dismissed", "Dismissed"]];
+
+async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
+  const opp = p.workflow === "opportunities";
+  const items = await core.db()`select * from research_items where project_id = ${p.id} and workspace_id = ${ws} and kind in ('finding','opportunity')
+    order by coalesce(user_status, '') = 'dismissed', ${opp ? core.db()`(data->>'deadline') nulls last,` : core.db()``} created_at desc limit 500`;
+  if (!items.length) return <Card><Empty title={opp ? "No opportunities yet" : "No findings yet"}>Start the project. Each result shows its source, and Atlas opens that page to check the quoted evidence.</Empty></Card>;
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-end gap-2 text-xs">
+        <a href={`/api/projects/${p.id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
+        <a href={`/api/projects/${p.id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
+      </div>
+      {items.map((r) => {
+        const d = r.data as Record<string, string | null>;
+        const past = !!d.deadline && d.deadline < today;
+        return (
+          <Card key={r.id} className={r.user_status === "dismissed" ? "p-4 opacity-50" : "p-4"}>
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:text-accent">{r.title}<ExternalLink size={11} /></a>
+              {d.organization && <span className="text-xs text-muted">· {d.organization}</span>}
+              {r.verification_status === "verified" ? <Badge tone="ok">Verified</Badge> : r.verification_status === "partially_verified" ? <Badge tone="warn">Partly verified</Badge> : <Badge tone="warn">Unverified</Badge>}
+              {d.deadline && <Badge tone={past ? "err" : "neutral"}>{past ? "Closed " : "Due "}{d.deadline}</Badge>}
+              {d.location && <span className="text-xs text-muted">{d.location}</span>}
+              {opp && (
+                <ActionForm action={resultStatusAction} hidden={{ itemId: r.id }} className="ml-auto flex items-center gap-1">
+                  <Select name="status" defaultValue={r.user_status ?? "new"} className="h-7 w-32 text-xs">{USER_STATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+                  <Submit variant="secondary">Save</Submit>
+                </ActionForm>
+              )}
+              {!opp && <span className="ml-auto text-[11px] text-muted">{ago(r.created_at)}</span>}
+            </div>
+            {r.summary && <p className="mt-1.5 text-xs text-muted">{r.summary}</p>}
+            {d.eligibility && <p className="mt-1 text-xs text-muted">Eligibility: {d.eligibility}</p>}
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer text-muted hover:text-fg">Source · {host(r.url)}</summary>
+              {d.evidence && <blockquote className="mt-2 border-l-2 border-line pl-2 text-muted">“{d.evidence}”</blockquote>}
+              {d.check && <p className="mt-1 text-muted">Atlas check: {d.check}</p>}
+            </details>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
 
 async function ResearchTab({ ws, id }: { ws: string; id: string }) {
   const sql = core.db();
@@ -348,7 +416,7 @@ async function SetupTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
       <Card className="p-5">
         <h3 className="mb-3 text-[13px] font-semibold">Basics</h3>
         <ProjectSettings projectId={p.id} accounts={accounts.map((a) => ({ id: a.id, email: a.email, provider: a.provider }))} providers={providers}
-          project={{ title: p.title, description: p.description, objective: p.objective, success_criteria: p.success_criteria, priority: p.priority, targets: p.targets, email: p.email_config as never, exec: p.execution_config as never }} />
+          project={{ workflow: p.workflow, title: p.title, description: p.description, objective: p.objective, success_criteria: p.success_criteria, priority: p.priority, targets: p.targets, email: p.email_config as never, exec: p.execution_config as never }} />
       </Card>
       <Card className="p-5">
         <h3 className="mb-3 text-[13px] font-semibold">Instructions for the AI</h3>

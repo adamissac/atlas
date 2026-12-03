@@ -71,3 +71,14 @@ export function normalizeOrg(name: string): string {
 }
 
 /** Domain of an email, used for organization-level outreach checks. */
+
+/** Dedupe key for a source URL: https, host without www, no fragment or tracking parameters, no trailing slash. */
+export function normalizeUrl(raw: string): string {
+  const u = new URL(raw.trim());
+  u.protocol = "https:";
+  u.hostname = u.hostname.toLowerCase().replace(/^www\./, "");
+  u.hash = "";
+  for (const k of Array.from(u.searchParams.keys())) if (/^(utm_|gclid$|fbclid$|ref$|source$)/i.test(k)) u.searchParams.delete(k);
+  u.searchParams.sort();
+  return u.toString().replace(/\/(?=$|\?)/, "");
+}

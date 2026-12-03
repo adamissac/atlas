@@ -32,7 +32,12 @@ export const EmailConfigSchema = z.object({
 });
 export type EmailConfig = z.infer<typeof EmailConfigSchema>;
 
+/** outreach: people → verified email → draft. research: sourced findings. opportunities: postings with deadlines. */
+export const WORKFLOWS = ["outreach", "research", "opportunities"] as const;
+export type Workflow = (typeof WORKFLOWS)[number];
+
 export const ProjectInputSchema = z.object({
+  workflow: z.enum(WORKFLOWS).default("outreach"),
   title: z.string().min(1).max(200),
   description: z.string().max(5000).optional().default(""),
   type: z.string().max(50).default("custom"),
@@ -52,11 +57,13 @@ export type ProjectInput = z.input<typeof ProjectInputSchema>;
 
 export async function createProject(sql: Sql, workspaceId: string, userId: string | null, raw: ProjectInput) {
   const input = ProjectInputSchema.parse(raw);
+  // Research and Opportunities projects never write email: force the mode so no draft path can run.
+  if (input.workflow !== "outreach") input.execution_config.mode = "research_only";
   return sql.begin(async (tx) => {
     const [p] = await tx`
-      insert into projects (workspace_id, title, description, type, objective, success_criteria, priority, start_date, deadline,
+      insert into projects (workspace_id, workflow, title, description, type, objective, success_criteria, priority, start_date, deadline,
         targets, personal_context, email_config, execution_config)
-      values (${workspaceId}, ${input.title}, ${input.description}, ${input.type}, ${input.objective}, ${input.success_criteria},
+      values (${workspaceId}, ${input.workflow}, ${input.title}, ${input.description}, ${input.type}, ${input.objective}, ${input.success_criteria},
         ${input.priority}, ${input.start_date || null}, ${input.deadline || null}, ${tx.json(input.targets)},
         ${tx.json(input.personal_context as never)}, ${tx.json(input.email_config)}, ${tx.json(input.execution_config)})
       returning id`;
@@ -67,8 +74,8 @@ export async function createProject(sql: Sql, workspaceId: string, userId: strin
     }
     await emitEvent(tx, { workspaceId, projectId: p.id, type: "project.created", message: `Project “${input.title}” created` });
     await audit(tx, { workspaceId, userId, action: "project.created", entity: "project", entityId: p.id });
-    // Every new project searches its own mailbox history (paginated, resumable) for past correspondence.
-    await (await import("../email/backfill")).startProjectBackfill(tx, workspaceId, p.id);
+    // Every new outreach project searches its own mailbox history (paginated, resumable) for past correspondence.
+    if (input.workflow === "outreach") await (await import("../email/backfill")).startProjectBackfill(tx, workspaceId, p.id);
     return p.id as string;
   });
 }
@@ -86,18 +93,19 @@ export async function updateProject(sql: Db, workspaceId: string, projectId: str
     email_config: EmailConfigSchema.parse({ ...p.email_config, ...(patch.email_config ?? {}) }),
     execution_config: ExecutionConfigSchema.parse({ ...p.execution_config, ...(patch.execution_config ?? {}) }),
   };
+  if (p.workflow !== "outreach") merged.execution_config.mode = "research_only";
   await sql`update projects set title = ${merged.title}, description = ${merged.description}, objective = ${merged.objective},
     success_criteria = ${merged.success_criteria}, priority = ${merged.priority}, targets = ${sql.json(merged.targets as never)},
     personal_context = ${sql.json(merged.personal_context as never)}, email_config = ${sql.json(merged.email_config)},
     execution_config = ${sql.json(merged.execution_config)}, updated_at = now()
     where id = ${projectId} and workspace_id = ${workspaceId}`;
-  if ((merged.email_config.historical_search_query ?? "") !== (p.email_config.historical_search_query ?? "")) {
+  if (p.workflow === "outreach" && (merged.email_config.historical_search_query ?? "") !== (p.email_config.historical_search_query ?? "")) {
     await (await import("../email/backfill")).startProjectBackfill(sql, workspaceId, projectId);
   }
 }
 
 export interface ProjectRow {
-  id: string; workspace_id: string; title: string; description: string; type: string; objective: string; success_criteria: string;
+  id: string; workspace_id: string; workflow: Workflow; title: string; description: string; type: string; objective: string; success_criteria: string;
   priority: string; status: string; start_date: string | null; deadline: string | null; targets: Record<string, string>;
   personal_context: Record<string, unknown>; email_config: EmailConfig; execution_config: ExecutionConfig; current_step: string | null;
   last_activity_at: Date | null; created_at: Date; updated_at: Date;
@@ -117,6 +125,7 @@ export async function listProjects(sql: Db, workspaceId: string, opts: { include
       (select count(*)::int from project_contacts pc where pc.project_id = p.id) as contacts,
       (select count(*)::int from project_contacts pc where pc.project_id = p.id and pc.status not in ('discovered','skipped')) as qualified,
       (select count(*)::int from sent_messages s where s.project_id = p.id and s.source = 'atlas') as sent,
+      (select count(*)::int from research_items r where r.project_id = p.id and r.kind in ('finding','opportunity') and coalesce(r.user_status, '') <> 'dismissed') as results,
       (select count(distinct l.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id
          where l.project_id = p.id and m.direction = 'inbound') as replies,
       (select count(*)::int from email_drafts d where d.project_id = p.id and d.status = 'pending_approval') as pending_approval,
