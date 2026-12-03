@@ -317,13 +317,10 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
               {r.verification_status === "verified" ? <Badge tone="ok">Verified</Badge> : r.verification_status === "partially_verified" ? <Badge tone="warn">Partly verified</Badge> : <Badge tone="warn">Unverified</Badge>}
               {d.deadline && <Badge tone={past ? "err" : "neutral"}>{past ? "Closed " : "Due "}{d.deadline}</Badge>}
               {d.location && <span className="text-xs text-muted">{d.location}</span>}
-              {opp && (
-                <ActionForm action={resultStatusAction} hidden={{ itemId: r.id }} className="ml-auto flex items-center gap-1">
-                  <Select name="status" defaultValue={r.user_status ?? "new"} className="h-7 w-32 text-xs">{USER_STATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
-                  <Submit variant="secondary">Save</Submit>
-                </ActionForm>
-              )}
-              {!opp && <span className="ml-auto text-[11px] text-muted">{ago(r.created_at)}</span>}
+              <ActionForm action={resultStatusAction} hidden={{ itemId: r.id }} className="ml-auto flex items-center gap-1">
+                <Select name="status" defaultValue={r.user_status ?? "new"} className="w-32" aria-label="Your mark">{USER_STATUS.filter(([v]) => opp || v !== "applied").map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+                <Submit variant="secondary">Save</Submit>
+              </ActionForm>
             </div>
             {r.summary && <p className="mt-1.5 text-xs text-muted">{r.summary}</p>}
             {d.eligibility && <p className="mt-1 text-xs text-muted">Eligibility: {d.eligibility}</p>}

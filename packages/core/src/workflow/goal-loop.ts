@@ -456,6 +456,7 @@ ${recent.map((r) => `- ${r.title} (${r.url ?? ""})`).join("\n") || "(none)"}
 Sources already explored or queued:
 ${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
 For every result give the exact page URL and a short VERBATIM quote from that page as evidence: Atlas opens the page and checks the quote.
+In the summary, say what the page states, then (marked as your reading) why it matters for the objective, then what is still unknown. Do not repeat the web address in the summary.
 Never invent results, deadlines or URLs. In sources_to_explore, list other sources worth searching later. Set "exhausted": true only if nothing further exists.`;
 
   let out: ExecuteResult;

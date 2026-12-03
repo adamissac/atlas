@@ -78,6 +78,8 @@ export function ProjectForm(props: Props) {
   const applyTemplate = (key: string) => {
     const t = props.templates.find((x) => x.key === key);
     if (!t) return;
+    // A template replaces the goal, who to find and the instructions. Say so before wiping what was typed.
+    if ((f.objective.trim() || f.master_prompt.trim() || Object.values(f.targets).some((v) => v.trim())) && !window.confirm(`Use “${t.name}”? It replaces the goal, who to find and the instructions you have typed.`)) return;
     const resume = docs.find((d) => d.isDefaultResume) ?? docs.find((d) => d.category === "resume");
     const { min_relevance, ...targets } = t.targets;
     set({
