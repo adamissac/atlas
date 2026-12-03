@@ -92,7 +92,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
   const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
   const stuck = (m: Message) => pending(m) && m.stale;
-  const waiting = !!messages?.some((m) => pending(m) && !stuck(m));
+  const waiting = !past && !!messages?.some((m) => pending(m) && !stuck(m)); // an earlier chat is only read, never waited on
   const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
   useEffect(() => {
     setMessages(null);
@@ -113,6 +113,8 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     if (answered > seen.current && seen.current > 0) router.refresh();
     seen.current = answered;
   }, [answered, router]);
+  // Moving to another page or selection is another conversation: leave the earlier-chats view and don't mistake its messages for new answers.
+  useEffect(() => { setPast(null); setFind(""); seen.current = 0; }, [where]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages?.length, waiting]);
   useEffect(() => { input.current?.focus(); }, []);
 
@@ -183,7 +185,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         {past !== "list" && messages?.map((m) => (
           <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
-            {m.role === "user" && (m.status === "failed" || stuck(m)) && (
+            {m.role === "user" && !past && (m.status === "failed" || stuck(m)) && (
               <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
             )}
             {m.actions.map((a) => (
