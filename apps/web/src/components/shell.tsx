@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, CheckCircle2, FileText, FolderKanban, Home, Inbox, LogOut, Menu, Moon, Search, Settings, Sun, Users, X } from "lucide-react";
+import { Bell, CheckCircle2, FileText, FolderKanban, Home, Inbox, LogOut, Menu, MessageCircle, Moon, Search, Settings, Sun, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
 import { CommandPalette } from "./command-palette";
+import { ProjectAssistant } from "./project-assistant";
 
 /** Six places for daily work. Connections, profile and history live under Settings. */
 const NAV: { href: string; label: string; icon: ReactNode; countKey?: string }[] = [
@@ -36,6 +37,8 @@ export function Shell({ children, productName, workspace, status }: { children: 
   const [dark, setDark] = useState(true);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [assistant, setAssistant] = useState(false);
+  const activeProject = path.match(/^\/projects\/([^/]+)/)?.[1];
   useEffect(() => setDark(document.documentElement.classList.contains("dark")), []);
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -91,6 +94,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
       {/* Phone: top bar */}
       <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-line bg-panel px-4 md:hidden">
         <Link href="/" className="mr-auto text-[15px] font-semibold">{productName}</Link>
+        <button onClick={() => { setMenu(false); setAssistant((x) => !x); }} className={iconBtn} title="Ask Atlas" aria-label="Ask Atlas" aria-expanded={assistant}><MessageCircle size={18} /></button>
         <button onClick={() => setPalette(true)} className={iconBtn} title="Search"><Search size={18} /></button>
         <Link href="/activity?view=notifications" className={iconBtn} title="Notifications"><Bell size={18} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
       </header>
@@ -109,6 +113,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
             <Search size={14} /> Search <kbd className="ml-auto rounded border border-line px-1 font-mono text-[11px]">⌘K</kbd>
           </button>
         </div>
+        <div className="px-3 pb-2"><button type="button" onClick={() => setAssistant((x) => !x)} aria-expanded={assistant} className="flex h-9 w-full items-center gap-2 rounded-md border border-line px-2 text-sm hover:bg-panel-2"><MessageCircle size={16} /> Ask Atlas</button></div>
         {nav}
       </aside>
 
@@ -126,6 +131,8 @@ export function Shell({ children, productName, workspace, status }: { children: 
       <main className="min-w-0 flex-1 pb-20 md:pb-0">
         <div className="mx-auto max-w-[1280px] px-4 py-5 md:px-8 md:py-7">{children}</div>
       </main>
+
+      {assistant && <ProjectAssistant projects={status.projects} activeProject={activeProject} onClose={() => setAssistant(false)} />}
 
       {/* Phone: bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
