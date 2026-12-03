@@ -15,7 +15,7 @@
     "lint": "oxlint --deny-warnings apps packages"
   },
   "engines": {
-    "node": ">=22 <23"
+    "node": ">=22"
   },
   "devDependencies": {
     "oxlint": "^1.96.0"

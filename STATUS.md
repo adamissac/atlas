@@ -2,6 +2,10 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): Owner ran `./atlas cloud`. Data is on Supabase, Vercel secrets are set for the remediation
+  branch, and the Mac's .env points at the Session pooler. The Mac has Node 24, so the launcher now accepts Node 22 or
+  newer. Web + worker run on the Mac against Supabase; autostart is on.
+
 - 2026-12-03 (Mac session): Checked `./atlas cloud` on the Mac before running it. Fixed two things that would have
   stopped it: pg_dump wasn't on PATH (Postgres.app links only psql), and the Vercel CLI (68.x) wants
   `env add NAME --environment preview --git-branch BRANCH --force --yes` (not live-tested: Vercel is signed out here).
