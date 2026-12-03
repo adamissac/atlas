@@ -292,6 +292,8 @@ async function processCandidate(
   // ── VERIFY (once; stored, so a retry skips straight to drafting) ──
   if (!v || !contactId) {
     const person = await o.verifier.person({ fullName: cand.full_name, organization: cand.organization, profileUrl: cand.profile_url, email: cand.email });
+    // A page that didn't load says nothing about the person: fail the candidate so a later step retries it.
+    if (person.unreachable) throw new Error(person.detail);
     const email = cand.email ? await o.verifier.email(cand.email, cand.email_source_url, cand.profile_url) : { status: "unverified" as const, detail: "No published address found." };
     const publications: Verification["publications"] = [];
     for (const p of cand.publications.slice(0, 3)) publications.push({ ...(await o.verifier.publication(p, cand.full_name)), title: p.title, url: p.url, summary: p.summary });

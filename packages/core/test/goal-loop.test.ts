@@ -218,6 +218,23 @@ describe("F11 verification decides, not the model", () => {
     expect(ai.count("personalized_email")).toBe(0);
   });
 
+  it("a profile page that didn't load is retried, not parked in review", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Grace Hopper", "Yale University", "hopper@yale.edu")]));
+    let down = true;
+    const flaky: Verifier = { ...allVerified, person: async () => (down ? { status: "unverified", detail: "Could not open the profile page (timeout).", unreachable: true } : { status: "verified", detail: "ok" }) };
+    await startProject(sql, ws, p);
+    await runStep(p, ai, flaky);
+    const [c1] = await sql`select stage, attempts, contact_id from project_candidates where project_id = ${p}`;
+    expect(c1).toMatchObject({ stage: "failed", attempts: 1, contact_id: null });
+    down = false;
+    await runStep(p, ai, flaky);
+    const [c2] = await sql`select stage from project_candidates where project_id = ${p}`;
+    expect(c2.stage).toBe("drafted");
+    expect(ai.count("research_candidates")).toBe(1); // resumed, not rediscovered
+  });
+
   it("unverified papers are never given to the writer", async () => {
     const p = await newProject();
     const ai = new Scripted();

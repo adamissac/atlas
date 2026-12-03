@@ -10,7 +10,7 @@ import { normalizeName, normalizeOrg } from "../domain/normalize";
  * own claims are never taken as verification.
  */
 
-export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string };
+export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean };
 
 const MAX_BYTES = 2_000_000;
 const CACHE_MAX = 200;
@@ -200,7 +200,7 @@ function mentionsOrg(text: string, org: string) {
  */
 export async function verifyPerson(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult> {
   const p = await fetchPublicPage(c.profileUrl);
-  if (!p.text) return { status: "unverified", detail: `Could not open the profile page (${p.error}).` };
+  if (!p.text) return { status: "unverified", detail: `Could not open the profile page (${p.error}).`, unreachable: true };
   const text = pageText(p.text);
   const name = textMentionsPerson(text, c.fullName);
   const host = baseDomain(new URL(c.profileUrl).hostname);
