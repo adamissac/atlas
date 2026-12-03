@@ -40,6 +40,7 @@ export * from "./workflow/queue";
 export * from "./workflow/runs";
 export * from "./workflow/goal-loop";
 export * from "./workflow/handlers";
+export * from "./workflow/run";
 export * from "./domain/policy";
 export * from "./ai/gate";
 export * from "./email/backfill";

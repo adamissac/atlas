@@ -265,6 +265,20 @@ describe("job queue durability", () => {
     await completeJob(sql, b!.id, "worker-B");
   });
 
+  it("the cloud worker takes mail jobs and API-key projects, and leaves ChatGPT-plan work for the Mac", async () => {
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
+    const plan = await createProject(sql, ws, user, { title: "Plan", execution_config: { provider: "codex_local" } as never, master_prompt: "x" });
+    const api = await createProject(sql, ws, user, { title: "API", execution_config: { provider: "openai_api" } as never, master_prompt: "x" });
+    await enqueue(sql, { workspaceId: ws, projectId: plan, type: "agent.chat", priority: 1 });
+    const apiJob = await enqueue(sql, { workspaceId: ws, projectId: api, type: "agent.chat", priority: 2 });
+    const mailJob = await enqueue(sql, { workspaceId: ws, type: "mail.sync", priority: 3 });
+    expect((await claimJob(sql, "cloud", 60, undefined, { cloud: true }))?.id).toBe(apiJob);
+    expect((await claimJob(sql, "cloud", 60, undefined, { cloud: true }))?.id).toBe(mailJob);
+    expect(await claimJob(sql, "cloud", 60, undefined, { cloud: true })).toBeNull();
+    expect((await claimJob(sql, "mac", 60))?.project_id).toBe(plan);
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
+  });
+
   it("defers on provider rate limits without losing the checkpoint", async () => {
     const p = await createProject(sql, ws, user, { title: "RL", execution_config: { provider: "simulated" } as never, master_prompt: "x" });
     await startProject(sql, ws, p);

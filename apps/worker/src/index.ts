@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import {
-  claimJob, CodexLocalProvider, completeJob, config, createSql, deferJob, emitEvent, extendLease, failJob, handleJob, heartbeat,
-  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
+  claimJob, CodexLocalProvider, config, createSql, emitEvent, heartbeat,
+  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
 
 /**
@@ -55,37 +55,9 @@ async function beat() {
 async function runJob(job: Job) {
   const ac = new AbortController();
   active.set(job.id, ac);
-  const leaseTimer = setInterval(() => {
-    extendLease(sql, job.id, WORKER_ID, LEASE_SECONDS).then((ok) => { if (!ok) ac.abort(); }).catch(() => {});
-  }, (LEASE_SECONDS / 3) * 1000);
-  const started = Date.now();
   try {
-    await handleJob(sql, job, {
-      shouldAbort: async () => {
-        if (ac.signal.aborted || stopping) return true;
-        if (job.type !== "project.step") return false;
-        const [r] = await sql`select status, generation from ai_runs where id = ${job.payload.runId as string}`;
-        const gen = job.payload.generation as number | undefined;
-        return !r || !["queued", "running"].includes(r.status) || (gen !== undefined && r.generation !== gen);
-      },
-    });
-    await completeJob(sql, job.id, WORKER_ID);
-    log(`✓ ${job.type} ${job.id.slice(0, 8)} (${Date.now() - started} ms)`);
-  } catch (e) {
-    if (e instanceof RetryLater) {
-      await deferJob(sql, job, WORKER_ID, e.delaySeconds, e.message);
-      log(`↻ ${job.type} ${job.id.slice(0, 8)} deferred: ${e.message}`);
-    } else {
-      const retried = await failJob(sql, job, WORKER_ID, e);
-      log(`✗ ${job.type} ${job.id.slice(0, 8)}: ${redact((e as Error).message)}${retried ? " (will retry)" : " (giving up)"}`);
-      if (!retried && job.type === "project.step") {
-        const { stopRun } = await import("@atlas/core");
-        const [run] = await sql`select * from ai_runs where id = ${job.payload.runId as string}`;
-        if (run) await stopRun(sql, run, "paused", `Paused after repeated errors: ${redact((e as Error).message).slice(0, 200)}`, "run.error", "error");
-      }
-    }
+    await runClaimedJob(sql, job, { workerId: WORKER_ID, leaseSeconds: LEASE_SECONDS, signal: ac.signal, shouldStop: () => stopping, log });
   } finally {
-    clearInterval(leaseTimer);
     active.delete(job.id);
   }
 }

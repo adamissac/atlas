@@ -34,7 +34,11 @@ export async function enqueue(
  * Claim one runnable job. Jobs whose lease expired (worker crashed / laptop slept) are reclaimed.
  * `types` lets a worker only take work it can execute (e.g. a cloud worker without Codex).
  */
-export async function claimJob(sql: Db, workerId: string, leaseSeconds: number, types?: JobType[]): Promise<Job | null> {
+export async function claimJob(sql: Db, workerId: string, leaseSeconds: number, types?: JobType[], o: { cloud?: boolean } = {}): Promise<Job | null> {
+  // The cloud has no ChatGPT plan: it takes AI jobs only for projects set to the OpenAI API key.
+  const cloud = o.cloud
+    ? sql`and (type not in ${sql(AI_JOB_TYPES)} or exists (select 1 from projects p where p.id = workflow_jobs.project_id and p.execution_config->>'provider' = 'openai_api'))`
+    : sql``;
   const [j] = await sql<Job[]>`
     update workflow_jobs set status = 'running', locked_by = ${workerId}, attempts = attempts + 1,
       lease_expires_at = now() + ${leaseSeconds + " seconds"}::interval, updated_at = now()
@@ -42,6 +46,7 @@ export async function claimJob(sql: Db, workerId: string, leaseSeconds: number, 
       select id from workflow_jobs
       where ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_expires_at < now()))
         ${types?.length ? sql`and type in ${sql(types)}` : sql``}
+        ${cloud}
       order by priority, run_at
       for update skip locked limit 1)
     returning *`;
@@ -86,13 +91,15 @@ export async function heartbeat(sql: Db, w: { workerId: string; hostname: string
       capabilities = excluded.capabilities, active_jobs = excluded.active_jobs, last_seen_at = now()`;
 }
 
-export const WORKER_OFFLINE_AFTER_SECONDS = 45;
+export const WORKER_OFFLINE_AFTER_SECONDS = 45; // the cloud worker reports once a minute, so it gets 150
 
 export async function workerStatus(sql: Db) {
   const rows = await sql<{ worker_id: string; hostname: string; mode: string; version: string; capabilities: Record<string, unknown>; active_jobs: number; started_at: Date; last_seen_at: Date; online: boolean }[]>`
-    select *, last_seen_at > now() - ${WORKER_OFFLINE_AFTER_SECONDS + " seconds"}::interval as online
+    select *, last_seen_at > now() - (case when mode = 'cloud' then 150 else ${WORKER_OFFLINE_AFTER_SECONDS} end * interval '1 second') as online
     from worker_heartbeats order by last_seen_at desc limit 10`;
   const [q] = await sql`select count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
     count(*) filter (where status = 'failed' and updated_at > now() - interval '24 hours')::int as failed_24h from workflow_jobs`;
-  return { workers: rows, online: rows.some((r) => r.online), queue: q as { queued: number; running: number; failed_24h: number } };
+  const macOnline = rows.some((r) => r.online && r.mode !== "cloud");
+  const cloudOnline = rows.some((r) => r.online && r.mode === "cloud");
+  return { workers: rows, online: macOnline || cloudOnline, macOnline, cloudOnline, queue: q as { queued: number; running: number; failed_24h: number } };
 }
