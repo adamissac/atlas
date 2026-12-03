@@ -11,7 +11,7 @@ import { support } from "../domain/quality";
  * own claims are never taken as verification.
  */
 
-export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean; /** publications: whether the summary's content is on the cited page */ summarySupported?: boolean };
+export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean; /** publications: whether the summary's content is on the cited page */ summarySupported?: boolean; /** people: which of the claimed interests appear on the profile page */ interestsOnPage?: string[] };
 
 const MAX_BYTES = 2_000_000;
 const CACHE_MAX = 200;
@@ -199,14 +199,16 @@ function mentionsOrg(text: string, org: string) {
  * Person verification: the cited profile page must show the full name AND the affiliation (named on the page,
  * or the page is on the same institutional domain as the person's published email).
  */
-export async function verifyPerson(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult> {
+export async function verifyPerson(c: { fullName: string; organization: string; profileUrl: string; email?: string | null; interests?: string[] }): Promise<VerificationResult> {
   const p = await fetchPublicPage(c.profileUrl);
   if (!p.text) return { status: "unverified", detail: `Could not open the profile page (${p.error}).`, unreachable: true };
   const text = pageText(p.text);
   const name = textMentionsPerson(text, c.fullName);
   const host = baseDomain(new URL(c.profileUrl).hostname);
   const affiliation = mentionsOrg(text, c.organization) || (!!c.email && baseDomain(c.email.split("@")[1] ?? "") === host);
-  if (name.full && affiliation) return { status: "verified", detail: `Name and affiliation found on ${new URL(c.profileUrl).hostname}.` };
+  // What the model says they work on is a claim like any other: keep only the interests whose words are on their own page.
+  const interestsOnPage = c.interests?.filter((i) => support(i, [text]) >= 0.5);
+  if (name.full && affiliation) return { status: "verified", detail: `Name and affiliation found on ${new URL(c.profileUrl).hostname}.`, interestsOnPage };
   if (name.full) return { status: "partially_verified", detail: `Name found on ${host}, but the affiliation “${c.organization}” was not confirmed.` };
   if (name.lastOnly) return { status: "partially_verified", detail: "Only the last name appears on the page." };
   return { status: "unverified", detail: "Name not found on the cited page." };

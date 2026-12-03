@@ -298,6 +298,24 @@ describe("F11 verification decides, not the model", () => {
     expect(ai.count("research_candidates")).toBe(1); // resumed, not rediscovered
   });
 
+  it("a paper summary or an interest that is not on the page is never given to the writer as fact", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Barbara Liskov", "MIT", "liskov@mit.edu")]));
+    const picky: Verifier = {
+      ...allVerified,
+      person: async () => ({ status: "verified", detail: "ok", interestsOnPage: [] }), // none of the claimed interests were on the page
+      publication: async () => ({ status: "verified", detail: "Title and author found", summarySupported: false }),
+    };
+    await startProject(sql, ws, p);
+    await runStep(p, ai, picky);
+    const prompt = ai.calls.find((c) => c.schema === "personalized_email")!.input;
+    const recipient = prompt.slice(prompt.indexOf("## RECIPIENT"));
+    expect(recipient).toContain("could not be confirmed on their page");
+    expect(recipient).toContain("Summary: NOT CONFIRMED on the page");
+    expect(recipient).toContain("PAPER_TITLE:"); // the paper itself was verified, so it may be named
+  });
+
   it("unverified papers are never given to the writer", async () => {
     const p = await newProject();
     const ai = new Scripted();
