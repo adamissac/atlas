@@ -6,7 +6,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 167 tests (45 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 168 tests (46 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
@@ -92,10 +92,10 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Global search | Part | ⌘K as before; Ask Atlas searches people, mail and drafts by the words in the question |
 | Inbox: relevant conversations, unassigned queue | Done | Reply now comes before project assignment |
 | Follow-ups: snooze, dismiss | Done | On each person, and from Ask Atlas |
-| Notes, next step | Done | Inline, and from Ask Atlas. No owner or deadline fields, no bulk edit |
+| Notes, next step, reminder date | Done | Inline, and from Ask Atlas. No owner field, no bulk edit |
 | Never claim an action that did not happen | Done | Replies show only what the backend recorded: done, proposed or failed |
 | Assistant actions | Done | remember, never mention, project instruction, rewrite one email, rewrite all unsent (asks first), note, next step, follow up later, no follow-up, mark a result, pause, start (asks first), new project, draft a reply |
-| Assistant: research a person, compare opportunities, set a reminder | Part | It looks a person or company up on the web and cites pages, and compares from stored results. It does not add them to a project from chat. No reminders |
+| Assistant: research a person, compare opportunities, set a reminder | Part | It looks a person or company up on the web and cites pages, and compares from stored results. It does not add them to a project from chat. Reminders: a date on a person, set on the page or by asking, shown on Home when due |
 | "What happened", "who hasn't replied", "find the email" | Done | Real run |
 | Cross-workspace safety | Done | Every id re-checked against the workspace; test included |
 

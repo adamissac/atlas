@@ -34,6 +34,10 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `70f4429` Reminders: "Remind me on" date on each person (migration 0010, one nullable column), "remind me about her next friday" in
+  Ask Atlas, and a Home row when the day comes. Past dates are refused.
+- `5469bb4` MCP servers with plain quoted names are switched off too.
+
 - `eedebbb` Rejecting an email with a reason offers that reason, in your words, as a rule for the rest of the project (yes / no in
   Ask Atlas; nothing applied without yes). No AI call involved.
 
@@ -114,7 +118,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 167 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
+- `pnpm test`: 168 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
@@ -166,7 +170,7 @@ simulated mailbox that cannot send.
 - Not merged or deployed on purpose: the newest code has no independent review, and the instruction was not to deploy unreviewed work.
 - Only you can judge the generated emails against how you write (the "blinded human review" in the contract).
 - Merging PR https://github.com/adamissac/atlas/pull/4 into `remediation` deploys it. Run `./atlas restart` on the Mac first so
-  migration 0009 is applied.
+  migrations 0009 and 0010 are applied.
 
 - Gmail is not connected, so nothing can be checked against a real mailbox (sync, drafts in Gmail, replies).
 - No résumé or facts in the real workspace, so real personalization is unchecked there.
