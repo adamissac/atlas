@@ -91,6 +91,7 @@ export function ProjectForm(props: Props) {
   const drafts = outreach && f.mode !== "research_only";
   const issues = useMemo(() => validate(f, props, drafts), [f, props, drafts]);
   const blocking = issues.filter((i) => i.level === "error");
+  const hasBrief = !!(f.title.trim() || f.objective.trim() || f.master_prompt.trim());
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
@@ -152,8 +153,8 @@ export function ProjectForm(props: Props) {
       </div>
       <Card>
         <Section n={1} title="Project">
-          <Field label="Title"><Input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Summer research 2027" /></Field>
-          <Field label="Objective"><Textarea rows={2} value={f.objective} onChange={(e) => set({ objective: e.target.value })} placeholder="e.g. Join an AI research lab as an undergrad this summer" /></Field>
+          <Field label="Title"><Input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="Optional — Atlas can name it from your request" /></Field>
+          <Field label="Objective"><Textarea rows={2} value={f.objective} onChange={(e) => set({ objective: e.target.value })} placeholder="Write what you want, even as rough notes" /></Field>
         </Section>
 
         <Section n={2} title={TARGETS[f.workflow].title}>
@@ -272,7 +273,7 @@ export function ProjectForm(props: Props) {
           )}
           {error && <p className="text-xs text-err">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" disabled={busy || blocking.length > 0} onClick={() => submit(false)}>Save without starting</Button>
+            <Button type="button" disabled={busy || !hasBrief} onClick={() => submit(false)}>Save without starting</Button>
             <Button type="button" variant="primary" disabled={busy || blocking.length > 0} onClick={() => submit(true)}>Create and start</Button>
           </div>
         </div>
@@ -297,12 +298,7 @@ type Form = ReturnType<typeof initial>;
 /** Errors block creation; warnings don't (the project waits until the missing piece is set up). */
 function validate(f: Form, p: Props, drafts: boolean) {
   const out: { level: "warn" | "error"; text: string }[] = [];
-  if (!f.title.trim()) out.push({ level: "error", text: "Add a title." });
-  if (!f.objective.trim()) out.push({ level: "error", text: "Add an objective." });
-  const t = TARGETS[f.workflow];
-  if (!t.fields.some(([k]) => f.targets[k]?.trim())) out.push({ level: "error", text: `${t.title}: fill in at least one of ${t.fields.map(([, l]) => l).join(", ")}.` });
-  if (!f.master_prompt.trim()) out.push({ level: "error", text: "Add a master prompt." });
-  if (drafts && !Object.values(f.docUsage).some(Boolean)) out.push({ level: "error", text: "Pick at least one document (usually your résumé)." });
+  if (!f.objective.trim() && !f.master_prompt.trim()) out.push({ level: "error", text: "Describe what you want to do before starting. You can save an unfinished project." });
   if (drafts && !p.accounts.some((a) => a.id === f.account_id)) out.push({ level: "error", text: "Connect and pick an email account." });
   if (f.provider === "openai_api" && !(f.budget_usd > 0)) out.push({ level: "error", text: "Set a max spend for the OpenAI API." });
   if (p.providers[f.provider] !== "connected") out.push({ level: "warn", text: "This AI isn't ready yet. The project will wait until it's connected in Integrations." });
