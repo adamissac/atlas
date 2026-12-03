@@ -5,7 +5,7 @@
 ```bash
 brew install node@22 pnpm postgresql@16   # or use Postgres.app
 brew services start postgresql@16
-git clone https://github.com/adamissac/atlas && cd atlas
+git clone --branch remediation https://github.com/adamissac/atlas && cd atlas
 ./atlas start                             # first run: installs, writes .env (0600), creates the "atlas" database, migrates, builds
 ```
 
@@ -29,6 +29,10 @@ scripts/launchd.sh uninstall
 ```
 
 Logs: `~/Library/Logs/Atlas/`.
+
+## Separate installations
+
+Atlas supports one owner per installation, not multiple users sharing a server. Each person must use their own OS account, independent database, .env, encryption key, file storage and Codex sign-in. Never share another person's .env, database dump, .atlas directory or Codex credentials. On separate computers the default database name is fine; on the same machine use distinct database names and ports and matching OAuth redirect URLs. The repository is private until the owner grants access.
 
 ## 2. Gmail (Google OAuth client)
 
@@ -78,7 +82,7 @@ Codex credentials stay in `~/.codex` on your machine. Don't copy them to a serve
 ## 5. Supabase (optional hosted database and storage)
 
 1. Create a free project at https://supabase.com.
-2. Apply `supabase/migrations/0001_init.sql` (SQL editor, or `pnpm db:migrate` with `DATABASE_URL` set to the project's **pooler** connection string).
+2. Run `pnpm db:migrate` with `DATABASE_URL` set to the project's **pooler** connection string; this applies all migrations in order.
 3. Storage: create a **private** bucket named `atlas-documents`, then set:
    ```
    ATLAS_STORAGE_DRIVER=supabase
