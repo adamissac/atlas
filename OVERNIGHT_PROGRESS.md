@@ -34,6 +34,9 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `eedebbb` Rejecting an email with a reason offers that reason, in your words, as a rule for the rest of the project (yes / no in
+  Ask Atlas; nothing applied without yes). No AI call involved.
+
 - `572c03d` Earlier chats can be searched by what was said in them. Browser check: 3 earlier chats, "gpa" found 2, "zebra" found none
   and said so.
 
@@ -109,7 +112,7 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 166 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
+- `pnpm test`: 167 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.

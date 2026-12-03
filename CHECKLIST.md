@@ -6,7 +6,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 166 tests (44 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 167 tests (45 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
@@ -59,7 +59,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Project rule beats general, newer beats older | Part | Stated to the AI in that order; conflicts are not detected by code |
 | Style from approved examples | Part | Save an approved email as an example; later emails get the two closest, and a draft much longer than the examples is pointed out. No automatic style extraction |
 | Task-relevant facts and passages, not the whole résumé | Done | Postgres full-text ranking; résumé passages by word overlap. No embeddings |
-| Learn from accept, edit, reject as proposals | Done | Ask Atlas proposes when it infers a preference; an email edited before approval is compared and a habit is proposed. Rejections are not used |
+| Learn from accept, edit, reject as proposals | Done | Ask Atlas proposes when it infers a preference; an email edited before approval is compared and a habit is proposed; a rejection reason is offered as a rule for that project |
 | Typos, shorthand, "him", "this" | Done | Real runs, including the ambiguous case (it asked one question and did nothing) |
 | No invented facts about the user | Part | Prompt rules, plus a check that flags a used fact not found in memory or résumé. A warning, not a block |
 | "Never mention" enforced | Done | A draft that breaks a rule fails validation and cannot be approved; applies to AI drafts, rewrites, replies and the owner's own edits |
