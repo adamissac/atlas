@@ -11,7 +11,8 @@ const g = globalThis as unknown as { __atlasSql?: Sql };
 
 /** Shared connection pool (survives Next.js hot reloads). */
 export function db(): Sql {
-  if (!g.__atlasSql) g.__atlasSql = createSql(config.databaseUrl);
+  // Serverless functions each hold their own pool, so keep it small when hosted.
+  if (!g.__atlasSql) g.__atlasSql = createSql(config.databaseUrl, config.isHosted ? 3 : 10);
   return g.__atlasSql;
 }
 

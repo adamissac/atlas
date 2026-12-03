@@ -1,5 +1,7 @@
 "use server";
 
+import { timingSafeEqual } from "node:crypto";
+
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -32,6 +34,12 @@ async function setCookie(token: string) {
 
 export async function setupAction(_: ActionState, fd: FormData): Promise<ActionState> {
   try {
+    const expected = core.config.setupToken;
+    if (core.config.isHosted && !expected) throw new Error("Setup is locked. Set ATLAS_SETUP_TOKEN on the server first.");
+    if (expected) {
+      const a = Buffer.from(s(fd, "setupToken")), b = Buffer.from(expected);
+      if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error("Wrong setup code.");
+    }
     const email = z.string().email().parse(s(fd, "email"));
     if (s(fd, "password") !== s(fd, "confirm")) throw new Error("Passwords do not match.");
     await core.createOwner(db(), { email, password: s(fd, "password"), name: s(fd, "name") || undefined, workspaceName: s(fd, "workspace") || undefined });

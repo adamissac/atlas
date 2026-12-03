@@ -89,7 +89,9 @@ Row Level Security is enabled on every table with no policies, so the anon/publi
 
 ## 6. Deploying the web app (optional)
 
-The web app is a standard Next.js app (`apps/web`) and needs `DATABASE_URL`, `ATLAS_ENCRYPTION_KEY`, `ATLAS_APP_URL`, the Google variables and, for files, Supabase storage. Local disk storage is not suitable on serverless hosts.
+The web app is a standard Next.js app (`apps/web`) and needs `DATABASE_URL`, `ATLAS_ENCRYPTION_KEY`, `ATLAS_APP_URL`, `ATLAS_SETUP_TOKEN`, the Google variables and, for files, Supabase storage. Local disk storage is not suitable on serverless hosts.
+
+When hosted, the setup page asks for `ATLAS_SETUP_TOKEN` before creating the owner account, so a stranger who finds the URL first can't claim it. Uploads on Vercel are limited to about 4 MB per request.
 
 - **Vercel:** import the repo, set root directory `apps/web`, add the environment variables, then add `https://<your-app>/api/oauth/google/callback` to the Google client's redirect URIs.
 - **Worker:** keep it on your Mac (required for Codex with your ChatGPT login). A cloud worker (e.g. Railway, `pnpm worker:start`, `ATLAS_WORKER_MODE=cloud`) can only use the OpenAI API provider.

@@ -44,6 +44,9 @@ export const config = {
     }
     return Buffer.from(v, "base64");
   },
+  /** One-time code required to create the owner account. Required on hosted deployments so a stranger can't claim the workspace first. */
+  get setupToken() { return env("ATLAS_SETUP_TOKEN"); },
+  get isHosted() { return !!process.env.VERCEL || env("ATLAS_HOSTED") === "1"; },
   get storageDriver() { return (env("ATLAS_STORAGE_DRIVER") || "local") as "local" | "supabase"; },
   get storageDir() { return env("ATLAS_STORAGE_DIR") || resolve(repoRoot(), ".atlas/storage"); },
   get googleClientId() { return env("GOOGLE_CLIENT_ID"); },
