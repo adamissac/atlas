@@ -52,6 +52,13 @@ describe("draft validation", () => {
     const v = validateDraftContent(base);
     expect(v.passed).toBe(true);
   });
+  it("accepts a paper referred to by its short name (found live: OmniTacTune)", () => {
+    const ref = (title: string, body: string) => validateDraftContent({ ...base, referenceTitles: [title], body }).checks.find((c) => c.name === "Research reference")?.status;
+    const body = "Dear Professor Doe,\n\n" + "In OmniTacTune, I was interested in how tactile feedback adjusts a visual policy. ".repeat(4);
+    expect(ref("OmniTacTune: Policy-Agnostic Real-World RL for Tactile Residual Adaptation of Visual Policies", body)).toBe("pass");
+    expect(ref("Some Other Paper: About Something", body)).toBe("warn");
+    expect(ref("RL: A Survey", body)).toBe("warn"); // too-short short names don't count
+  });
   it("fails unverified recipients, placeholders, and missing attachments", () => {
     expect(validateDraftContent({ ...base, to: "guess@mit.edu" }).passed).toBe(false);
     expect(validateDraftContent({ ...base, body: base.body + " [Professor Name]" }).passed).toBe(false);
