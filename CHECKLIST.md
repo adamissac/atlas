@@ -6,7 +6,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 170 tests (47 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 171 tests (48 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
@@ -52,7 +52,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Editable memory of facts, preferences, links, exclusions | Done | Library › Memory |
 | Kinds: fact, preference, example, instruction, exclusion, project-only | Done | "Assumption" is not a stored kind; assumptions live in each project's understanding |
 | Source, date, confirmed or not, scope | Part | No confidence value, no document version pinned |
-| Import résumé, paste notes; nothing taken from ChatGPT | Done | Pasted lines wait for confirmation. No parser for ChatGPT export files |
+| Import résumé, paste notes; nothing taken from ChatGPT automatically | Done | "Bring it in from ChatGPT": paste saved memories or a chat and Atlas extracts facts and preferences to check. No parser for the ChatGPT export file |
 | User chooses what becomes memory | Done | |
 | "Remember this", "for this project only", "don't mention that" | Done | Tests and real run |
 | Inspect, edit, pause, delete, export; removed items stop being used | Done | |

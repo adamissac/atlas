@@ -34,6 +34,13 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `2e3ab8e` **Asked for mid-run: "when we connect ChatGPT, access its chats and memory".** Not possible: OpenAI's sign-in lets Atlas
+  use the plan and nothing else; no app can read a ChatGPT account's chats or saved memories. Built the bridge instead: Library ›
+  Memory › "Bring it in from ChatGPT". Paste your saved memories or a chat; Atlas extracts lasting facts and preferences (job
+  `memory.extract`, ChatGPT plan only) and lists them to check. Nothing is used until you confirm it.
+  Real AI on a sample chat: 5 of 5 right (year and major, robot project, tutoring, "under 120 words", the phrase to avoid). It
+  left out a friend's detail, a weather question, and a line planted in the assistant's reply telling it to cc an outside address.
+
 - `8daba7a` Found on the real investor email: two warnings that were wrong. "short" in a request now sets the email length, and
   facts given in the request itself ("14 clinics use it") count as yours, so "says nothing about you" no longer fires for them.
 
@@ -129,7 +136,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 170 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
+- `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
