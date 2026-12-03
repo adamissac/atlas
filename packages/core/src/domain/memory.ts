@@ -33,6 +33,7 @@ export async function remember(
   if (same) {
     // Saying it again confirms and re-enables it. A copy that still needs checking never downgrades the one already in use.
     if ((m.status ?? "confirmed") === "confirmed") await sql`update profile_facts set enabled = true, status = 'confirmed', updated_at = now() where id = ${same.id}`;
+    if (m.isPrivate) await sql`update profile_facts set is_private = true where id = ${same.id}`; // asked to keep it private: honoured even for a copy
     return same.id as string;
   }
   const [r] = await sql`insert into profile_facts (workspace_id, kind, section, label, value, project_id, provenance, status, is_private)

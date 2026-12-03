@@ -63,11 +63,32 @@ describe("text checks", () => {
   it("is not fooled by an apostrophe, a list of things, or a plural, and does not join words from different sentences", () => {
     expect(exclusionHits("My GPA is 3.9", ["Don't mention my GPA"])).toHaveLength(1);
     expect(exclusionHits("My GPA is 3.9", ["my GPA or my SAT score"])).toHaveLength(1);
-    expect(exclusionHits("I scored 1500 on the SAT.", ["my GPA, my SAT score"])).toHaveLength(0); // "SAT score" needs both words
+    expect(exclusionHits("I took the SAT twice.", ["my GPA, my SAT score"])).toHaveLength(0); // "SAT score" needs both words
+    expect(exclusionHits("I scored 1500 on the SAT.", ["my GPA, my SAT score"])).toHaveLength(1); // "scored" is "score"
     expect(exclusionHits("My SAT score was 1500.", ["my GPA, my SAT score"])).toHaveLength(1);
     expect(exclusionHits("I took a class on compilers.", ["my classes"])).toHaveLength(1);
     expect(exclusionHits("In my current role I build tools. I hope to find a research job next summer.", ["my current job"])).toHaveLength(0);
     expect(exclusionHits("I would leave my current job for this.", ["my current job"])).toHaveLength(1);
+  });
+  it("handles the cases a second reviewer found: stems, slashes, 'nor', names with 'and', abbreviations, wrapped lines, scope words", () => {
+    const hit = (body: string, rule: string) => exclusionHits(body, [rule]).length === 1;
+    expect(hit("I failed two courses last year.", "a course I failed")).toBe(true);
+    expect(hit("There was a court case.", "my court cases")).toBe(true);
+    expect(hit("I am divorced.", "my divorce")).toBe(true);
+    expect(hit("My GPA is 3.2.", "SAT/ACT")).toBe(false);
+    expect(hit("My ACT was 30.", "SAT/ACT")).toBe(true);
+    expect(hit("My GPA is 3.2.", "GPA & SAT")).toBe(true);
+    expect(hit("My GPA is 3.2.", "neither my GPA nor my SAT")).toBe(true);
+    expect(hit("My GPA is 3.2.", "GPA and SAT")).toBe(true); // a list of two like things
+    expect(hit("As a young researcher I am curious.", "that I work at Ernst and Young")).toBe(false); // a name, not a list
+    expect(hit("I work at Ernst and Young.", "that I work at Ernst and Young")).toBe(true);
+    expect(hit("I do research on soft robots.", "my research and development internship")).toBe(false);
+    expect(hit("My Ph.D. advisor suggested I write.", "my Ph.D. advisor")).toBe(true);
+    expect(hit("I hold U.S. citizenship.", "my U.S. citizenship")).toBe(true);
+    expect(hit("My current\njob is at Acme.", "my current job")).toBe(true); // a wrapped line is one sentence
+    expect(hit("You can reach me by email.", "my email")).toBe(true); // "email" is a subject here, not a scope word
+    expect(hit("My GPA is 3.9.", "my gpa in this project")).toBe(true); // "in this project" says where the rule applies
+    expect(hit("My GPA is 3.9.", "my gpa in future emails")).toBe(true);
   });
   it("tells a supported claim from an unsupported one", () => {
     const record = ["Benchmarked Adam and SGD optimizers on small transformer language models"];
@@ -133,9 +154,12 @@ describe("memory", () => {
     expect((await retrieveMemory(sql, ws, {})).facts.length).toBe(before + 16);
     expect((await retrieveMemory(sql, ws, { focus: "robot grasping" })).facts.length).toBeLessThanOrEqual(14);
     const kept = await remember(sql, ws, { kind: "fact", text: "Tool number 3" });
-    expect(await remember(sql, ws, { kind: "fact", text: "tool number 3", status: "pending_review", isPrivate: true })).toBe(kept); // pasted again
-    const [f] = await sql`select status, is_private from profile_facts where id = ${kept}`;
-    expect([f.status, f.is_private]).toEqual(["confirmed", false]);
+    expect(await remember(sql, ws, { kind: "fact", text: "tool number 3", status: "pending_review" })).toBe(kept); // pasted again
+    let [f] = await sql`select status, is_private from profile_facts where id = ${kept}`;
+    expect([f.status, f.is_private]).toEqual(["confirmed", false]); // still in use, not sent back for checking
+    await remember(sql, ws, { kind: "fact", text: "Tool number 3", status: "pending_review", isPrivate: true }); // pasted with "private" ticked
+    [f] = await sql`select status, is_private from profile_facts where id = ${kept}`;
+    expect(f.is_private).toBe(true); // a request for privacy is always honoured
     await sql`delete from profile_facts where label like 'Skill %' or id = ${kept}`;
   });
 
@@ -234,6 +258,20 @@ describe("rough requests", () => {
     p = await getProject(sql, ws, id);
     expect(readUnderstanding(p)?.by).toBe("ai"); // read again, and not mistaken for a user edit
     expect(p.title).toBe("Simulated project");
+  });
+  it("applies the late AI reading around the user's edits, field by field", async () => {
+    const { updateProject, savePromptVersion } = await import("../src/domain/projects");
+    const id = await createProjectFromBrief(sql, ws, user, "email professors about type systems, be nice");
+    // Before the reading arrives the user picks a budget and writes their own instructions. Neither is a reason to drop the reading.
+    await updateProject(sql, ws, id, { execution_config: { budget_usd: 7 } as never });
+    await savePromptVersion(sql, ws, id, "My own instructions: only theory people.", "Edited by me");
+    await interpretProject(sql, ws, id);
+    const p = await getProject(sql, ws, id);
+    expect(p.title).toBe("Simulated project"); // untouched by the user, so the reading's title applies
+    expect(p.execution_config.budget_usd).toBe(7); // their budget survives
+    expect(p.email_config.tone).toBe("very warm"); // "be nice" understood
+    expect((await getCurrentPrompt(sql, id)).content).toBe("My own instructions: only theory people."); // their wording is never replaced
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
   });
   it("refuses to start a project that says nothing", async () => {
     const id = await createProject(sql, ws, user, { title: "Later" });
@@ -364,6 +402,35 @@ describe("Ask Atlas", () => {
     const [a] = await lastActions();
     expect([a.type, a.status]).toEqual(["pause_project", "proposed"]); // the same word, typed with no mail on screen, pauses at once (test above)
     await resolveAssistantAction(sql, ws, user, a.id, false);
+  });
+  it("stays careful in the turns after one that had mail in view", async () => {
+    // The previous test's reply was written with an email on screen, and that reply is replayed to the model in this turn.
+    await ask("pause", { projectId: project });
+    const [a] = await lastActions();
+    expect([a.type, a.status]).toEqual(["pause_project", "proposed"]);
+    await resolveAssistantAction(sql, ws, user, a.id, false);
+    const { startFreshConversation } = await import("../src/workflow/assistant");
+    await startFreshConversation(sql, ws, project); // a new chat no longer replays it
+    await sql`delete from agent_events where type like 'reply.%'`;
+    await ask("pause", { projectId: project });
+    expect((await lastActions())[0].status).toBe("done");
+  });
+  it("offers 'Ask again' only for a question nobody is answering", async () => {
+    const id = await postAssistantMessage(sql, ws, "who replied", { projectId: project });
+    const stale = async () => (await assistantThread(sql, ws, project)).find((m) => m.id === id)?.stale;
+    expect(await stale()).toBe(false); // a job is queued for it
+    await sql`update workflow_jobs set status = 'failed' where type = 'agent.chat' and payload->>'messageId' = ${id}`; // the worker died for good
+    expect(await stale()).toBe(true);
+    await sql`update agent_messages set status = 'answered' where id = ${id}`;
+  });
+  it("does not take 'I like X' as the user's words when they said they don't", async () => {
+    const { simulatedProvider } = await import("../src/ai/registry");
+    const real = simulatedProvider().execute.bind(simulatedProvider());
+    simulatedProvider().execute = async (req) => ({ ...(await real(req)), output: { reply: "ok", actions: [{ type: "remember_preference", target_id: null, text: "I like long emails", scope: "everywhere", explicit: true }] } });
+    await ask("i dont like long emails");
+    simulatedProvider().execute = real;
+    expect((await lastActions())[0].status).toBe("proposed");
+    await resolveAssistantAction(sql, ws, user, (await lastActions())[0].id, false);
   });
   it("refuses an id that is not an id instead of acting on whatever is selected", async () => {
     const { simulatedProvider } = await import("../src/ai/registry");

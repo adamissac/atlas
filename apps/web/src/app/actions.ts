@@ -206,9 +206,11 @@ export async function newChatAction(projectId: string | null): Promise<{ error?:
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();
-  // Failed, or stuck for ten minutes (the worker died while answering).
-  const [m] = await db()`update agent_messages set status = 'new' where id = ${messageId} and workspace_id = ${ctx.workspaceId} and role = 'user'
-    and (status = 'failed' or (status in ('new', 'pending_answer') and created_at < now() - interval '10 minutes')) returning id, project_id`;
+  // Failed, or stuck: marked as waiting while no job is queued or running for it (the worker died mid-answer). A question that
+  // is being answered right now is left alone, so a second click cannot produce a second answer.
+  const [m] = await db()`update agent_messages g set status = 'new' where g.id = ${messageId} and g.workspace_id = ${ctx.workspaceId} and g.role = 'user'
+    and (g.status = 'failed' or (g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat'
+      and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running')))) returning id, project_id`;
   if (!m) return { error: "Nothing to retry." };
   await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: m.project_id, type: "agent.chat", payload: { messageId: m.id }, priority: 5, maxAttempts: 3 });
   return {};

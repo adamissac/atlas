@@ -4,7 +4,9 @@ const STOP = new Set(("a an and are as at be been but by can could did do does d
   "pls please so some than that the their them then there these they this to too u up ur us was we were what when which who why will with would you your yall im ive id " +
   "about also any each more most much other should such very").split(" "));
 /** Words that say what to do with a thing, not what the thing is ("never mention my GPA" is about "gpa"). */
-const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing email emails never ever again anymore stop avoid future project".split(" "));
+const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing never ever again anymore stop avoid neither either nor".split(" "));
+/** "…in this project", "…in future emails": where a rule applies, not what it is about. */
+const SCOPE = /\b(in|from|for|on)\s+(this|the|these|those|future|all|any|my|our)?\s*(project|projects|emails?|messages?|drafts?|outreach)\b/gi;
 
 export function words(text: string): string[] {
   // Apostrophes go first, so "don't" is one word ("dont", a stop word) and not "don" plus "t".
@@ -14,26 +16,51 @@ export function words(text: string): string[] {
 export function keywords(text: string, max = 24): string[] {
   return [...new Set(words(text).filter((w) => w.length >= 3 && !STOP.has(w)))].slice(0, max);
 }
-/** Light stemming so "classes" matches "class" and "emails" matches "email". Never shortens a word below three letters. */
+/** Light stemming so a rule about "courses", "classes" or "my divorce" also catches "course", "class" and "divorced". Never shortens below three letters. */
 const stem = (w: string) => {
-  let s = w.replace(/(ing|ed)$/, (m) => (w.length - m.length >= 3 ? "" : m));
-  if (/(s|x|z|ch|sh)es$/.test(s)) s = s.slice(0, -2);
+  let s = w;
+  for (const end of ["ing", "ed"]) if (s.endsWith(end) && s.length - end.length >= 3) { s = s.slice(0, -end.length); break; }
+  if (/(ss|x|ch|sh)es$/.test(s)) s = s.slice(0, -2);
   else if (s.endsWith("s") && !s.endsWith("ss") && s.length > 3) s = s.slice(0, -1);
+  if (s.endsWith("e") && s.length > 3) s = s.slice(0, -1);
   return s;
 };
 
+/** Sentences, without breaking at an abbreviation ("Ph.D. advisor", "U.S. citizenship") or at a line that merely wraps. */
+function sentences(text: string): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\n\s*\n/)) {
+    let from = 0;
+    for (const m of para.matchAll(/(\S+)[.!?]+["”’)]*\s+(?=["“(]?[A-Z])/g)) {
+      const word = m[1];
+      if (word.includes(".") || word.replace(/[^A-Za-z]/g, "").length <= 3) continue; // an abbreviation or initial, not the end of a sentence
+      out.push(para.slice(from, m.index! + m[0].length));
+      from = m.index! + m[0].length;
+    }
+    out.push(para.slice(from));
+  }
+  return out.filter((t) => t.trim());
+}
+
+/** The things one "never mention" rule names. Usually one. "my GPA or my SAT score" is two; "that I work at Ernst and Young" is one. */
+function ruleSubjects(rule: string): string[][] {
+  const subject = (t: string) => keywords(t.replace(SCOPE, " ")).filter((w) => !VERBS.has(w)).slice(0, 6).map(stem);
+  const lists = rule.split(/[,;/&]|\bor\b|\bnor\b/i).flatMap((part) => {
+    // "and" joins a list only when both sides look alike ("GPA and SAT"); otherwise it is part of a name or phrase.
+    const sides = part.split(/\band\b/i).map(subject);
+    return sides.length > 1 && sides.every((x) => x.length > 0 && x.length === sides[0].length) ? sides : [subject(part)];
+  });
+  return lists.filter((x) => x.length > 0);
+}
+
 /**
- * Which "never mention" rules a text breaks. A rule may list several things ("my GPA or my SAT score"); it is broken when
- * every subject word of any one of them appears in the same sentence. One sentence, so "my current job" is not triggered
- * by "current" in one paragraph and "job" in another.
+ * Which "never mention" rules a text breaks. A rule is broken when every subject word of one of the things it names appears
+ * in the same sentence. One sentence, so "my current job" is not triggered by "current" in one paragraph and "job" in another.
+ * It errs toward flagging: a blocked email takes one edit to fix, a leaked one cannot be taken back.
  */
 export function exclusionHits(body: string, exclusions: string[]): string[] {
-  const sentences = body.split(/(?<=[.!?])\s+|\n+/).map((t) => new Set(words(t).map(stem)));
-  return exclusions.filter((rule) =>
-    rule.split(/[,;]|\bor\b|\band\b/i).some((part) => {
-      const subject = keywords(part).filter((w) => !VERBS.has(w)).slice(0, 4).map(stem);
-      return subject.length > 0 && sentences.some((have) => subject.every((w) => have.has(w)));
-    }));
+  const have = sentences(body).map((t) => new Set(words(t).map(stem)));
+  return exclusions.filter((rule) => ruleSubjects(rule).some((subject) => have.some((sentence) => subject.every((w) => sentence.has(w)))));
 }
 
 /** Share of a claim's content words found in the best-matching source text (0..1). */

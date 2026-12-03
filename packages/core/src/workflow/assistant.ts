@@ -134,14 +134,16 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   const memory = await retrieveMemory(sql, workspaceId, { projectId: m.project_id, focus: m.content, facts: 10, examples: 0 });
   out.push(`## WHAT ATLAS REMEMBERS ABOUT THE USER\n${[...memory.rules.map((r) => `- ${r.kind}${r.project_id ? " (this project)" : ""}: ${r.value}`), ...memory.facts.map((f) => `- ${f.label}: ${clip(f.value, 200)}`)].join("\n") || "(nothing saved yet)"}`);
 
-  const events = await sql`select e.message, e.created_at, p.title from agent_events e left join projects p on p.id = e.project_id
+  const events = await sql`select e.type, e.message, e.created_at, p.title from agent_events e left join projects p on p.id = e.project_id
     where e.workspace_id = ${workspaceId} and e.created_at > now() - interval '72 hours' and e.type not like 'tool.%' and e.type not like 'agent.%'
     ${m.project_id ? sql`and e.project_id = ${m.project_id}` : sql``} order by e.created_at desc limit 25`;
+  if (events.some((e) => String(e.type).startsWith("reply."))) outsideText = true; // these lines quote a sender's name and subject
   out.push(`## WHAT HAPPENED IN THE LAST 3 DAYS (newest first)\n${events.map((e) => `- ${new Date(e.created_at).toISOString().slice(0, 16).replace("T", " ")}${e.title && !m.project_id ? ` [${e.title}]` : ""}: ${clip(e.message, 200)}`).join("\n") || "(nothing)"}`);
 
-  const history = await sql`select g.id, g.role, g.content, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
+  const history = await sql`select g.id, g.role, g.content, g.context->>'outside' as outside, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and (g.archived_at is null or g.id = ${m.id}) and g.created_at <= (select created_at from agent_messages where id = ${m.id})
     order by g.created_at desc limit 14`;
+  if (history.some((h) => h.outside === "true")) outsideText = true; // an earlier reply was written with someone else's text in view and is replayed here
   out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${[...history].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
   out.push(`## TODAY\n${new Date().toISOString().slice(0, 10)}`);
   return { text: out.join("\n\n"), project, outsideText };
@@ -189,20 +191,26 @@ type Plan = { summary: string; ask?: boolean; run: () => Promise<{ result: strin
 type Turn = { said: string; outside: boolean };
 
 /** Every content word of `text` appears in what the user typed. Used to tell "the user said this" from "something else said this". */
-function inTheirWords(text: string, said: string) {
+function inTheirWords(text: string, said: string, keepNegation = true) {
   const want = keywords(text, 1000);
   const have = new Set(keywords(said, 1000));
-  return want.length > 0 && want.every((w) => have.has(w));
+  const no = (t: string) => /\b(not|no|never|dont|don't|doesnt|doesn't|wont|won't|cant|can't|stop|without)\b/i.test(t);
+  // "i dont like long emails" is not "I like long emails". (A never-mention rule is itself the negation: "dont mention my gpa" → "my gpa".)
+  return want.length > 0 && want.every((w) => have.has(w)) && (!keepNegation || no(text) === no(said));
 }
 
 /** Checks one requested action against the workspace and returns a plan for it. Throws, in the user's language, when it cannot be done. */
 async function plan(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext, turn: Turn): Promise<Plan> {
   const text = (a.text ?? "").trim();
   const projectId = ctx.projectId;
-  const needText = () => { if (!text) throw new Error("Atlas didn't get what to write there."); };
+  // What is confirmed is what runs: the card shows the whole text, so the text may not be longer than a card can show.
+  const needText = (max = 600) => {
+    if (!text) throw new Error("Atlas didn't get what to write there.");
+    if (text.length > max) throw new Error("That is too long for one step. Say it in a sentence or two.");
+  };
   /** The id the model named, or else the selected record. An id that is not an id is refused, never swapped for the selection. */
   const target = (fallback: string | undefined, what: string) => {
-    if (a.target_id !== null && !id(a.target_id)) throw new Error(`Atlas wasn't sure which ${what} was meant. Open it and ask again.`);
+    if (a.target_id?.trim() && !id(a.target_id)) throw new Error(`Atlas wasn't sure which ${what} was meant. Open it and ask again.`);
     const v = id(a.target_id) ?? fallback;
     if (!v) throw new Error(`Open the ${what} you mean, or name it.`);
     return v;
@@ -216,9 +224,9 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       if (a.type === "update_instructions" && !here) throw new Error("Open the project this is for first.");
       const where = here ? `for “${here.title}” only` : "for everything";
       return {
-        summary: `${kind === "exclusion" ? "Never mention" : kind === "fact" ? "Remember about you" : kind === "instruction" ? "New instruction" : "Remember"}: ${clip(text, 140)} (${where})`,
+        summary: `${kind === "exclusion" ? "Never mention" : kind === "fact" ? "Remember about you" : kind === "instruction" ? "New instruction" : "Remember"}: ${text} (${where})`,
         // Saved at once only when the user's own message says it. A rule the model wrote out, inferred, or took from an earlier turn is asked first.
-        ask: a.explicit === false || !inTheirWords(text, turn.said),
+        ask: a.explicit === false || !inTheirWords(text, turn.said, kind !== "exclusion"),
         run: async () => {
           await remember(sql, workspaceId, { kind, text, projectId: here?.id ?? null, source: "assistant" });
           return { result: here ? "Saved. It applies to this project's future emails and research." : "Saved to memory. It applies from now on.", link: "/profile" };
@@ -230,7 +238,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       const d = await getDraft(sql, workspaceId, target(ctx.draftId, "email"));
       if (["queued", "sending", "sent", "uncertain", "superseded", "rejected"].includes(d.draft.status)) throw new Error(`That email is ${d.draft.status.replace(/_/g, " ")}, so it can't be rewritten.`);
       return {
-        summary: `Rewrite the email to ${d.current.to_email}: ${clip(text, 120)}`,
+        summary: `Rewrite the email to ${d.current.to_email}: ${text}`,
         run: async () => {
           await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
           return { result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
@@ -243,7 +251,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       const drafts = await sql`select id from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
       if (!drafts.length) throw new Error("There are no unsent emails in this project.");
       return {
-        summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${clip(text, 120)}`,
+        summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${text}`,
         ask: true,
         run: async () => {
           for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
@@ -261,7 +269,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       if (a.type === "add_note" || a.type === "set_next_action") {
         needText();
         return {
-          summary: `${a.type === "add_note" ? "Note" : "Next step"} for ${name}: ${clip(text, 140)}`,
+          summary: `${a.type === "add_note" ? "Note" : "Next step"} for ${name}: ${text}`,
           run: async () => {
             if (a.type === "add_note") await sql`update project_contacts set notes = concat_ws(E'\n', nullif(notes, ''), ${text}::text), updated_at = now() where project_id = ${pid} and contact_id = ${cid}`;
             else await sql`update project_contacts set next_action = ${text.slice(0, 500)}, updated_at = now() where project_id = ${pid} and contact_id = ${cid}`;
@@ -314,9 +322,9 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       };
     }
     case "create_project": {
-      needText();
+      needText(2000);
       return {
-        summary: `New project: ${clip(text, 140)}`,
+        summary: `New project: ${text}`,
         run: async () => {
           const pid = await createProjectFromBrief(sql, workspaceId, userId, text);
           return { result: `Saved as a draft named “${(await getProject(sql, workspaceId, pid)).title}”. Open it to check what Atlas understood, then start it.`, link: `/projects/${pid}` };
@@ -324,7 +332,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       };
     }
     case "draft_reply": {
-      needText();
+      needText(6000); // a reply is a whole email; it is saved as a draft the user reads before approving
       const tid = target(ctx.threadId, "conversation");
       const [last] = await sql`select m.* from email_messages m where m.thread_id = ${tid} and m.workspace_id = ${workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
       if (!last) throw new Error("There is no message from them to reply to in that conversation.");
@@ -400,17 +408,24 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
       },
     });
     const turn = AssistantZ.parse(r.output);
+    if ((await sql`select 1 from agent_messages where id = ${messageId} and archived_at is not null`).length) { // "New chat" was pressed while this was being answered
+      await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
+      return;
+    }
     const [owner] = await sql`select user_id as id from workspace_members where workspace_id = ${workspaceId} order by role = 'owner' desc limit 1`;
-    const [reply] = await say("agent", turn.reply.trim() || "…");
+    const outside = outsideText || r.toolCalls > 0;
+    const [reply] = await sql`insert into agent_messages (workspace_id, project_id, role, content, context)
+      values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside })}) returning id`;
     const ctx: AssistantContext = { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined };
     for (const a of turn.actions) {
       let o: Outcome;
       try {
-        o = await decide(sql, workspaceId, owner?.id ?? null, a, ctx, false, { said: m.content, outside: outsideText || r.toolCalls > 0 });
+        o = await decide(sql, workspaceId, owner?.id ?? null, a, ctx, false, { said: m.content, outside });
       } catch (e) {
         o = { status: "failed", summary: a.type.replace(/_/g, " "), result: (e as Error).message.slice(0, 300) };
       }
-      await record(sql, workspaceId, m.project_id, reply.id, a, o);
+      // If only the bookkeeping fails, the message still ends "answered": asking again must not run a finished action twice.
+      await record(sql, workspaceId, m.project_id, reply.id, a, o).catch((e) => console.error("could not record an assistant action:", (e as Error).message));
     }
     await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
   } catch (e) {
@@ -441,7 +456,7 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
 
 /** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
 export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60) {
-  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, g.created_at < now() - interval '10 minutes' as stale, g.context->>'progress' as progress,
+  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is null

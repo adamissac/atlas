@@ -12,15 +12,21 @@ type Message = { id: string; role: "user" | "agent" | "system"; content: string;
 type Project = { id: string; title: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Turns [name](/path) into a link inside Atlas, and [name](https://…) into a link that opens in a new tab. Anything else stays text. */
+/**
+ * Turns [name](/path) into a link inside Atlas and [name](https://…) into a link that opens in a new tab with its site shown,
+ * so the label cannot hide where it goes. The path is resolved first: anything that leaves Atlas's pages (another host, /api/…,
+ * "/a/../api/…") stays plain text.
+ */
 function rich(text: string): ReactNode[] {
-  // A path must start with one slash and a letter (so "//host" and "/\\host" are not links), and never point at /api/.
-  return text.split(/(\[[^\]\n]+\]\((?:\/(?!api\/)[a-z][^)\s]*|https:\/\/[^)\s]+)\))/g).map((part, i) => {
-    const m = part.match(/^\[([^\]]+)\]\((\/(?!api\/)[a-z][^)\s]*|https:\/\/[^)\s]+)\)$/);
-    if (!m) return <Fragment key={i}>{part}</Fragment>;
-    return m[2].startsWith("/")
-      ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link>
-      : <a key={i} href={m[2]} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">{m[1]}</a>;
+  return text.split(/(\[[^\]\n]+\]\((?:\/|https:\/\/)[^)\s]*\))/g).map((part, i) => {
+    const m = part.match(/^\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]*)\)$/);
+    if (!m || !URL.canParse(m[2], "https://atlas.invalid")) return <Fragment key={i}>{part}</Fragment>;
+    const u = new URL(m[2], "https://atlas.invalid");
+    if (u.host === "atlas.invalid") {
+      if (!m[2].startsWith("/") || u.pathname === "/api" || u.pathname.startsWith("/api/")) return <Fragment key={i}>{m[1]}</Fragment>;
+      return <Link key={i} href={u.pathname + u.search} className="text-accent underline underline-offset-2">{m[1]}</Link>;
+    }
+    return <a key={i} href={u.href} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">{m[1]} <span className="text-muted">({u.host})</span></a>;
   });
 }
 
@@ -128,7 +134,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
         </div>
-        {!!messages?.length && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
+        {!!messages?.length && !waiting && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
         <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
       </div>
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>

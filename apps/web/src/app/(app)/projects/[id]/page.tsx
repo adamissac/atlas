@@ -177,14 +177,18 @@ function standing(r: core.TrackerRow): { key: string; text: string; tone: Tone }
   if (r.draft_status === "pending_approval") return { key: "review", text: "Needs your OK", tone: "accent" };
   if (r.draft_status === "approved") return { key: "review", text: "Ready to send", tone: "ok" };
   if (r.draft_status === "failed" || r.draft_status === "uncertain") return { key: "review", text: r.draft_status === "failed" ? "Send failed" : "Checking the send", tone: "warn" };
-  if (r.response_status) return { key: "replied", text: `Replied: ${label(r.response_status).toLowerCase()}`, tone: "ok" };
+  if (r.response_status === "delivery_failure") return { key: "bounced", text: "Bounced: address didn't work", tone: "err" };
+  if (r.response_status === "rejection") return { key: "declined", text: "Declined", tone: "neutral" };
+  if (r.response_status && r.response_status !== "automatic_response") return { key: "replied", text: `Replied: ${label(r.response_status).toLowerCase()}`, tone: "ok" };
   if (r.sent_date && r.follow_up_date && new Date(r.follow_up_date) <= new Date()) return { key: "followup", text: "Follow-up due", tone: "warn" };
   if (r.sent_date) return { key: "waiting", text: "Waiting for reply", tone: "neutral" };
   if (r.outreach_status === "existing_relationship") return { key: "skipped", text: "Already in touch", tone: "neutral" };
   if (r.outreach_status === "qualified") return { key: "found", text: "Good match, no email yet", tone: "neutral" };
   return { key: "skipped", text: label(r.outreach_status), tone: "neutral" };
 }
-const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["skipped", "Skipped"]];
+const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["declined", "Declined"], ["bounced", "Bounced"], ["skipped", "Skipped"]];
+/** Rare states get a filter only when someone is in them. */
+const RARE = new Set(["declined", "bounced"]);
 
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
 async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string }) {
@@ -202,7 +206,7 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <Segments items={SHOW.map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
+        <Segments items={SHOW.filter(([k]) => !RARE.has(k) || k === show || all.some((r) => standing(r).key === k)).map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
         <div className="flex gap-3 pt-2 text-xs">
           <a href={`/api/projects/${id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
           <a href={`/api/projects/${id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>

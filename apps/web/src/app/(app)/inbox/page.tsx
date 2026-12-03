@@ -3,6 +3,7 @@ import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
 import { assignThreadAction, createReplyDraftAction, emailAccountAction, markThreadReadAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
+import { OpenAsk } from "@/components/open-ask";
 import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, SectionTabs, Segments, Select, Split, Textarea } from "@/components/ui";
 import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
@@ -121,7 +122,7 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
       </Card>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="p-4">
-          <div className="mb-2 text-[13px] font-semibold">Reply</div>
+          <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[13px] font-semibold">Reply</span>{hasInbound && links.length > 0 && <OpenAsk className="text-xs text-accent underline underline-offset-2">Have Atlas draft it</OpenAsk>}</div>
           {!hasInbound ? <p className="text-xs text-muted">No reply yet.</p> : !links.length ? <p className="text-xs text-muted">Pick a project first.</p> : (
             <ActionForm action={createReplyDraftAction} hidden={{ threadId: id }} resetOnSuccess className="space-y-2">
               {links.length > 1 ? <Select name="projectId">{links.map((l) => <option key={l.project_id} value={l.project_id}>{l.title}</option>)}</Select> : <input type="hidden" name="projectId" value={links[0].project_id} />}
