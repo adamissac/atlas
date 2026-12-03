@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, BarChart3, Bell, BookOpen, Bot, CheckCircle2, FileText, FolderKanban, Inbox, LayoutDashboard, LogOut, Moon, Plug, Plus, Search,
-  Send, Settings, Sun, UserRound, Users, Workflow } from "lucide-react";
+  Activity, Bell, CheckCircle2, FileText, FolderKanban, Inbox, LayoutDashboard, LogOut, Moon, Plug, Plus, Search,
+  Settings, Sun, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
@@ -16,28 +16,22 @@ const NAV: { section: string; items: { href: string; label: string; icon: ReactN
     items: [
       { href: "/", label: "Overview", icon: <LayoutDashboard size={15} /> },
       { href: "/projects", label: "Projects", icon: <FolderKanban size={15} /> },
-      { href: "/inbox", label: "Unified Inbox", icon: <Inbox size={15} />, countKey: "unassigned_threads" },
+      { href: "/inbox", label: "Inbox", icon: <Inbox size={15} />, countKey: "unassigned_threads" },
       { href: "/contacts", label: "Contacts", icon: <Users size={15} /> },
-      { href: "/research", label: "Research Library", icon: <BookOpen size={15} /> },
-      { href: "/files", label: "File Library", icon: <FileText size={15} /> },
-      { href: "/agents", label: "AI Agents", icon: <Bot size={15} /> },
+      { href: "/files", label: "Files", icon: <FileText size={15} /> },
     ],
   },
   {
     section: "Operations",
     items: [
-      { href: "/approvals", label: "Approval Queue", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
-      { href: "/outbox", label: "Outbox", icon: <Send size={15} /> },
+      { href: "/approvals", label: "Approvals", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
       { href: "/activity", label: "Activity Log", icon: <Activity size={15} /> },
-      { href: "/analytics", label: "Analytics", icon: <BarChart3 size={15} /> },
-      { href: "/automations", label: "Automations", icon: <Workflow size={15} /> },
     ],
   },
   {
     section: "Configuration",
     items: [
       { href: "/integrations", label: "Integrations", icon: <Plug size={15} /> },
-      { href: "/profile", label: "User Profile", icon: <UserRound size={15} /> },
       { href: "/settings", label: "Settings", icon: <Settings size={15} /> },
     ],
   },
