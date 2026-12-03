@@ -10,23 +10,41 @@ export type VerificationResult = { status: "verified" | "partially_verified" | "
 
 const cache = new Map<string, { at: number; text: string | null; error?: string }>();
 
-function isPrivateAddress(ip: string) {
-  return /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|0\.|::1|fc|fd|fe80)/i.test(ip);
+export function isPrivateAddress(ip: string) {
+  const v = ip.toLowerCase().replace(/^::ffff:/, ""); // IPv4-mapped IPv6
+  return /^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|192\.0\.0\.|198\.1[89]\.|22[4-9]\.|2[3-5]\d\.)/.test(v)
+    || v === "::" || v === "::1" || /^(fc|fd|fe[89ab])/.test(v);
 }
 
-/** SSRF-safe fetch of public http(s) pages only, text up to 2 MB. */
+/** Throws unless every address the host resolves to is public. */
+async function assertPublicHost(u: URL) {
+  if (!/^https?:$/.test(u.protocol)) throw new Error("unsupported protocol");
+  if (u.username || u.password) throw new Error("credentials in URL not allowed");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (/^localhost$|\.localhost$|\.local$|\.internal$/i.test(host)) throw new Error("private address blocked");
+  const addrs = isIP(host) ? [host] : (await lookup(host, { all: true })).map((a) => a.address);
+  if (!addrs.length || addrs.some(isPrivateAddress)) throw new Error("private address blocked");
+}
+
+/** SSRF-safe fetch of public http(s) pages only, text up to 2 MB. Every redirect hop is re-validated. */
 export async function fetchPublicPage(url: string, timeoutMs = 12_000): Promise<{ text: string | null; error?: string }> {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
   let res: { text: string | null; error?: string };
   try {
-    const u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) throw new Error("unsupported protocol");
-    const host = u.hostname;
-    const addr = isIP(host) ? host : (await lookup(host)).address;
-    if (isPrivateAddress(addr) || /^localhost$/i.test(host)) throw new Error("private address blocked");
-    const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; AtlasResearchVerifier/1.0)", Accept: "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    let u = new URL(url);
+    const signal = AbortSignal.timeout(timeoutMs);
+    let r: Response | null = null;
+    for (let hop = 0; hop <= 5; hop++) {
+      await assertPublicHost(u);
+      r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; AtlasResearchVerifier/1.0)", Accept: "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.5" }, redirect: "manual", signal });
+      if (r.status < 300 || r.status >= 400) break;
+      const loc = r.headers.get("location");
+      if (!loc) break;
+      if (hop === 5) throw new Error("too many redirects");
+      u = new URL(loc, u);
+    }
+    if (!r || !r.ok) throw new Error(`HTTP ${r?.status ?? "?"}`);
     const type = r.headers.get("content-type") ?? "";
     if (!/text|html|xml|json/.test(type)) throw new Error(`non-text content (${type.split(";")[0]})`);
     const buf = Buffer.from(await r.arrayBuffer()).subarray(0, 2_000_000);

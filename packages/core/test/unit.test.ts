@@ -5,7 +5,8 @@ import { assertTransition, canTransition, DraftTransitions, OutboxTransitions, P
 import { contentHash, validateDraftContent, parseLengthRange } from "../src/domain/drafts";
 import { classifyMessage, stripQuoted } from "../src/email/classify";
 import { buildMime } from "../src/email/mime";
-import { pageContainsEmail } from "../src/research/verify";
+import { fetchPublicPage, isPrivateAddress, pageContainsEmail } from "../src/research/verify";
+import { createServer } from "node:http";
 import { toCsv } from "../src/domain/tracker";
 import { parseResumeText } from "../src/domain/profile";
 import { estimateCost } from "../src/ai/openai";
@@ -159,5 +160,27 @@ describe("misc", () => {
   it("parses structured output and rejects unsourced candidates", () => {
     expect(parseJsonOutput('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(CandidateZ.safeParse({ full_name: "X Y", organization: "O", department: null, role: null, profile_url: "not a url", email: null, email_source_url: null, research_interests: [], publications: [], claims: [], relevance_score: 50, alignment_rationale: "", eligibility_notes: null, remote_notes: null, opportunity_type: "speculative" }).success).toBe(false);
+  });
+});
+
+describe("SSRF protection", () => {
+  it("classifies private, reserved and mapped addresses", () => {
+    for (const ip of ["10.0.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "100.64.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1", "fd00::1", "fe80::1", "224.0.0.1"]) expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ["8.8.8.8", "140.82.112.3", "2606:4700::1111", "172.32.0.1"]) expect(isPrivateAddress(ip), ip).toBe(false);
+  });
+  it("refuses localhost and private hosts directly", async () => {
+    expect((await fetchPublicPage("http://127.0.0.1:1/")).error).toMatch(/private/);
+    expect((await fetchPublicPage("http://localhost/")).error).toMatch(/private/);
+    expect((await fetchPublicPage("file:///etc/passwd")).error).toMatch(/protocol/);
+  });
+  it("refuses a loopback server before following its redirect (per-hop check runs before every request)", async () => {
+    // Redirect targets are checked by the same assertPublicHost call on every hop; a local test server is loopback, so it is refused first.
+    const srv = createServer((_, res) => { res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" }); res.end(); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const port = (srv.address() as { port: number }).port;
+      // the first hop is itself loopback and therefore refused before any request is made
+      expect((await fetchPublicPage(`http://127.0.0.1:${port}/`)).error).toMatch(/private/);
+    } finally { srv.close(); }
   });
 });

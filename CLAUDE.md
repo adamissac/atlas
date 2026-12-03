@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+Guidance for AI coding agents working in this repository.
+
+## Layout
+
+- `packages/core/src`: all business logic (`db`, `domain`, `email`, `ai`, `research`, `workflow`, `security`, `storage`). Exported as TypeScript source via `@atlas/core` (`"./*": "./src/*.ts"`); `src/index.ts` re-exports everything.
+- `apps/web`: Next.js App Router. Pages are server components under `src/app/(app)`. Mutations are server actions in `src/app/actions.ts` with the signature `(prev: ActionState, fd: FormData) => Promise<ActionState>`, used through `ActionForm` / `ActionButton`.
+- `apps/worker/src/index.ts`: claims `workflow_jobs` and dispatches to `core/workflow/handlers.ts`.
+- `supabase/migrations`: SQL schema (applied by `pnpm db:migrate`).
+
+## Commands
+
+```bash
+pnpm typecheck        # must stay clean
+pnpm test             # vitest; needs Postgres at TEST_DATABASE_URL (default postgres://postgres@localhost:5432/atlas_test)
+pnpm build            # next build
+pnpm dev / pnpm worker:dev
+```
+
+## Invariants: do not break
+
+1. **No email leaves without approval** of the exact `draft_versions` row (`email_approvals` is bound to version + content hash). Editing creates a new version.
+2. **Sending goes through `outbox_jobs` only** (`requestSend` → `processOutbox`). Never call a provider's `send` elsewhere. Ambiguous results become `uncertain` and are reconciled by Message-ID before any retry.
+3. **Duplicate prevention:** run `checkDuplicateOutreach` before initial drafts and sends. Keep the partial unique index `email_drafts_one_initial_per_recipient`.
+4. **Never switch AI providers automatically**, and never invent usage limits or remaining quota. Paid API use requires a key plus a budget.
+5. **Privacy:** agents receive only confirmed, non-private profile facts and non-`internal` documents (`assembleContext`). Mail sync stores only relevant messages.
+6. **Secrets:** encrypt tokens with `encrypt()`, pass logs and errors through `redact()`, and never commit `.env`, uploads or personal files.
+7. **Every query is scoped by `workspace_id`.**
+8. Simulated providers stay behind `ATLAS_ENABLE_SIMULATED_PROVIDERS=1` and use fictional data only.
+9. Don't present unimplemented features as working. Show an honest "Not implemented" instead.
+
+## Conventions
+
+- `postgres` (porsager) tagged templates; use `sql.begin` for multi-statement invariants.
+- zod validates all external and AI input (`ai/schemas.ts`, `domain/projects.ts`).
+- Emit user-visible progress with `emitEvent`, and security-relevant actions with `audit`.
+- New background work = a new `JobType` + a handler in `workflow/handlers.ts`, made idempotent with `idempotencyKey`.
+- UI primitives live in `apps/web/src/components/ui.tsx`; colors come from the CSS variables in `globals.css` (light + dark).

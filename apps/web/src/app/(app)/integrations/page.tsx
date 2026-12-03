@@ -28,7 +28,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
           <div className="space-y-3 p-4 text-xs">
             {gmail.map((a) => <Account key={a.id} a={a} />)}
             {googleConfigured ? (
-              <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>{gmail.length ? "Connect another Gmail account" : "Connect Gmail"}</ButtonLink>
+              <ButtonLink href="/api/oauth/google/start" variant={gmail.length ? "secondary" : "primary"} prefetch={false}>{gmail.some((a) => a.status === "reauth_required") ? "Reconnect Gmail" : gmail.length ? "Connect another Gmail account" : "Connect Gmail"}</ButtonLink>
             ) : (
               <Notice tone="warn" title="Google OAuth client not configured">
                 Create an OAuth client (type “Web application”) in Google Cloud Console, enable the Gmail API, add <code className="font-mono">{core.config.appUrl}/api/oauth/google/callback</code> as a redirect URI, then set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in <code className="font-mono">.env</code>. Step-by-step instructions are in SETUP.md.

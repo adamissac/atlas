@@ -1,0 +1,103 @@
+# Setup
+
+## 1. Local installation (MacBook)
+
+```bash
+brew install node pnpm postgresql@16      # or use Postgres.app
+brew services start postgresql@16
+createdb atlas
+git clone <your private repo> atlas && cd atlas
+pnpm install
+pnpm bootstrap                             # writes .env (0600) and migrates
+```
+
+`pnpm bootstrap` never overwrites existing values. Back up `ATLAS_ENCRYPTION_KEY`; without it, stored OAuth tokens and API keys cannot be decrypted (you would just reconnect them).
+
+Run:
+
+```bash
+pnpm dev            # http://localhost:3000
+pnpm worker:dev     # second terminal
+```
+
+To keep both running in the background on macOS (they restart at login and on crash):
+
+```bash
+scripts/launchd.sh install     # builds, then installs com.atlas.web and com.atlas.worker
+scripts/launchd.sh status
+scripts/launchd.sh uninstall
+```
+
+Logs: `~/Library/Logs/Atlas/`.
+
+## 2. Gmail (Google OAuth client)
+
+Google does not let tools create Gmail OAuth clients automatically, so this is a one-time manual step (about 5 minutes, free):
+
+1. Open https://console.cloud.google.com/ and create a project (e.g. "Atlas").
+2. **APIs & Services → Library →** enable **Gmail API**.
+3. **APIs & Services → OAuth consent screen (Google Auth Platform):**
+   - User type **External**, app name "Atlas", your email as support and developer contact.
+   - **Data access / Scopes:** add `.../auth/gmail.readonly` and `.../auth/gmail.compose` (plus `openid`, `email`).
+   - **Audience → Test users:** add your own Gmail address.
+   - Leave publishing status as **Testing**.
+4. **Clients → Create client →** type **Web application**.
+   - Authorized redirect URI: `http://localhost:3000/api/oauth/google/callback` (add your deployed URL's equivalent too, if you deploy).
+5. Copy the client ID and secret into `.env`:
+   ```
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   ```
+6. Restart `pnpm dev`, open **Integrations → Connect Gmail**, and approve the consent screen.
+
+Notes:
+- In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "reconnect required" when that happens; click Connect Gmail again. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
+- Scopes: `gmail.readonly` lets Atlas find relevant mail (replies, prior contact with a recipient). `gmail.compose` lets it create drafts and send the emails you approve. Atlas never deletes, archives or relabels your messages.
+
+## 3. Codex (default AI provider, uses your ChatGPT plan)
+
+The worker runs Codex through the official `@openai/codex-sdk`, which bundles the Codex CLI. On the machine that runs the worker:
+
+```bash
+npx @openai/codex login              # opens a browser for "Sign in with ChatGPT"
+# headless machine: npx @openai/codex login --device-auth
+```
+
+(If you installed Codex globally, `codex login` works too; set `CODEX_PATH` to use that binary.)
+
+Then in Atlas: **Integrations → Codex → Check now**. The status becomes *Connected* only after the worker has run `codex --version` and `codex login status` successfully.
+
+Codex usage counts against your ChatGPT plan's Codex limits. OpenAI doesn't expose those limits to third-party apps, so Atlas doesn't display them. When Codex reports a limit, the project pauses with a checkpoint and you resume it later.
+
+Codex credentials stay in `~/.codex` on your machine. Don't copy them to a server; a cloud worker should use the OpenAI API provider instead.
+
+## 4. OpenAI API (optional, paid)
+
+**Integrations → OpenAI API →** paste a key from https://platform.openai.com/api-keys. Atlas verifies it (lists models) and stores it encrypted. A project uses it only if you choose "OpenAI API" as its provider **and** set a spending budget. Workspace-wide daily and monthly caps are in **Settings**.
+
+## 5. Supabase (optional hosted database and storage)
+
+1. Create a free project at https://supabase.com.
+2. Apply `supabase/migrations/0001_init.sql` (SQL editor, or `pnpm db:migrate` with `DATABASE_URL` set to the project's **pooler** connection string).
+3. Storage: create a **private** bucket named `atlas-documents`, then set:
+   ```
+   ATLAS_STORAGE_DRIVER=supabase
+   SUPABASE_URL=https://<ref>.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=...       # server/worker only
+   ```
+Row Level Security is enabled on every table with no policies, so the anon/public API key can read nothing. Only the server and worker, which connect with the database URL, have access.
+
+## 6. Deploying the web app (optional)
+
+The web app is a standard Next.js app (`apps/web`) and needs `DATABASE_URL`, `ATLAS_ENCRYPTION_KEY`, `ATLAS_APP_URL`, the Google variables and, for files, Supabase storage. Local disk storage is not suitable on serverless hosts.
+
+- **Vercel:** import the repo, set root directory `apps/web`, add the environment variables, then add `https://<your-app>/api/oauth/google/callback` to the Google client's redirect URIs.
+- **Worker:** keep it on your Mac (required for Codex with your ChatGPT login). A cloud worker (e.g. Railway, `pnpm worker:start`, `ATLAS_WORKER_MODE=cloud`) can only use the OpenAI API provider.
+
+Both the deployed app and your local worker must use the same `DATABASE_URL` and `ATLAS_ENCRYPTION_KEY`.
+
+## 7. Verifying the installation
+
+- `/onboarding` shows a live checklist and diagnostics (database, encryption key, storage, OAuth configuration).
+- `/api/health` returns `{"ok":true,"database":"up","worker":"online|offline"}`.
+- `pnpm test` runs 32 tests against a scratch database (`atlas_test`).

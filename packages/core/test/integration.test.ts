@@ -123,6 +123,17 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     const draftMsg = mb.messages.get([...mb.drafts.values()][0])!;
     expect(draftMsg.attachments[0].filename).toBe("Resume.pdf");
     expect(draftMsg.attachments[0].size).toBeGreaterThan(100);
+
+    // Re-checking a draft must not flag the mailbox draft Atlas itself saved for it…
+    const { providerFor } = await import("../src/email/accounts");
+    const [acct] = await sql`select * from email_accounts where id = ${accountId}`;
+    const providers = [{ label: "Simulated mailbox", provider: providerFor(sql, acct as never) }];
+    const own = drafts[0];
+    const recheck = await checkDuplicateOutreach(sql, ws, own.to_email, { excludeDraftId: own.id, providers });
+    expect(recheck.warnings.some((w) => /existing mailbox draft/.test(w))).toBe(false);
+    // …but a check for a new draft to the same person still sees it.
+    const fresh = await checkDuplicateOutreach(sql, ws, own.to_email, { providers });
+    expect(fresh.warnings.some((w) => /existing mailbox draft/.test(w))).toBe(true);
   });
 
   it("resumes from the checkpoint without repeating candidates or drafts", async () => {
