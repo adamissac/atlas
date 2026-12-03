@@ -76,16 +76,14 @@ export async function logoutAction() {
 export async function createProjectAction(input: core.ProjectInput & { start?: boolean }): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {
-    // The project form's required fields, enforced here too (the form is only a convenience).
-    const drafts = (input.workflow ?? "outreach") === "outreach" && input.execution_config?.mode !== "research_only";
-    const missing = [
-      !input.title?.trim() && "title", !input.objective?.trim() && "objective", !input.master_prompt?.trim() && "master prompt",
-      !Object.entries(input.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) && "what to look for",
-      drafts && !input.documents?.length && "a document",
-      drafts && !input.email_config?.account_id && "an email account",
-    ].filter(Boolean);
-    if (missing.length) throw new Error(`Missing: ${missing.join(", ")}.`);
-    const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, input);
+    const normalized = core.normalizeProjectBrief(input);
+    const drafts = (normalized.workflow ?? "outreach") === "outreach" && normalized.execution_config?.mode !== "research_only";
+    if (input.start) {
+      if (!normalized.objective?.trim() && !normalized.master_prompt?.trim()) throw new Error("Describe what you want Atlas to do before starting.");
+      if (drafts && !normalized.email_config?.account_id) throw new Error("Choose an email account before starting outreach.");
+      if (normalized.execution_config?.provider === "openai_api" && !(Number(normalized.execution_config.budget_usd) > 0)) throw new Error("Set a spending limit before starting paid AI.");
+    }
+    const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, normalized);
     if (input.start) await core.startProject(db(), ctx.workspaceId, id);
     revalidatePath("/", "layout");
     return { id };
