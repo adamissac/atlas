@@ -214,10 +214,10 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
         cols="lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
         list={
           <Card>
-            <form action={`/projects/${id}`} className="flex gap-2 border-b border-line p-2">
+            <form action={`/projects/${id}`} className="flex flex-wrap gap-2 border-b border-line p-2">
               <input type="hidden" name="tab" value="results" />{show && <input type="hidden" name="show" value={show} />}
-              <div className="min-w-0 flex-1"><Input name="q" defaultValue={q} placeholder="Search people, schools, notes" aria-label="Search this list" /></div>
-              <Select name="sort" defaultValue={sort} aria-label="Order" className="w-36"><option value="">Best match</option><option value="recent">Most recent</option><option value="name">Name</option></Select>
+              <div className="min-w-0 flex-1 basis-full sm:basis-40"><Input name="q" defaultValue={q} placeholder="Search people, schools, notes" aria-label="Search this list" /></div>
+              <Select name="sort" defaultValue={sort} aria-label="Order" className="min-w-0 flex-1 sm:w-36 sm:flex-none"><option value="">Best match</option><option value="recent">Most recent</option><option value="name">Name</option></Select>
               <Submit variant="secondary">Go</Submit>
             </form>
             {!rows.length ? <Empty title="Nobody here">{needle ? `Nothing matches “${q}”.` : "No one is in this state right now."}</Empty> : (

@@ -12,19 +12,39 @@ simulated mailbox that cannot send.
 
 ## Worklist (highest impact first)
 
-- [ ] 1. Independent review of the assistant-first code (security, correctness); fix findings — review running
+- [x] 1. Independent review of the assistant-first code: 20 findings, all fixed with tests (`b528f03`). Second review of the fixes: running
 - [x] 2. Ask Atlas answers questions that need the web, with sources
 - [x] 3. Ask Atlas: follow-up later / no follow-up / mark a result; New chat
 - [x] 4. Propose a preference from an email the owner edited before approving
 - [x] 5. Show what changed between versions of an email
 - [x] 6. People list: search, order, follow-up later and cancel
 - [x] 7a. Real-AI checks: ambiguous "his email", add-a-note re-run, web question, "do that for all future emails"
-- [ ] 7b. Real-AI runs for other project kinds (a research run, an opportunities run)
-- [ ] 8. Check that what a profile says a person works on is really on their page before the writer may use it
-- [ ] 9. Browser pass over every changed page, desktop and phone, after the review fixes
-- [ ] 10. Remaining "Part" and "No" rows in CHECKLIST.md
+- [ ] 7b. Real-AI runs for other project kinds (customer discovery research, internships): running
+- [x] 8. A person's claimed interests are checked against their own page before the writer may state them
+- [x] 9. Answer Atlas's one clarifying question on the project page (real AI asked "What does your startup do?")
+- [ ] 10. Fix whatever the second review finds
+- [ ] 11. Re-run the real-AI assistant questions on the post-review code
+- [ ] 12. Browser pass over every changed page after the last fixes; update CHECKLIST.md; push the branch and open a draft PR
+- [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- `cefbf2f` Test that approved emails reach the writer as a voice sample (closest first, "never reuse their sentences").
+- `b749f13` When Atlas has a question about a new request, the project page shows it with an answer box. The answer is added under
+  the original words and the request is read again. Real AI: "find companies that might need our startup…" → asked what the
+  startup does → answered in the browser → project became "Dental Clinic Customer Problem Research".
+- `35b8b1d`, `9b8db75` Interests the model claims for a person are kept only if their words are on the person's own page; otherwise
+  the writer is told not to state them. Test covers this and the withheld paper summary.
+- `b528f03` **All 20 review findings fixed.** The ones that mattered most:
+  - Injection: mail or a file on screen could make the assistant act with no click. Now any turn that had mail, a file or web
+    pages in front of the model holds every action for a yes, and such a turn gets no web access.
+  - A question asked outside a project could have run on a paid OpenAI key with no budget. Now ChatGPT plan only, else a clear error.
+  - A retried or double-run answer could repeat its actions (two projects, a note twice). Messages are now claimed before answering.
+  - "Never mention" missed `Don't mention my GPA` (apostrophe), `A or B` lists and plurals, and could block on words from two
+    different sentences. Rewritten and tested on those cases.
+  - A file marked private in a project reached the model when it was the file on screen. Fixed.
+  - The AI reading of a request could overwrite edits the user made while the Mac was off. Fixed.
+  - Reply links: `//host` and `/api/` links are no longer rendered.
 
 - `0bda0b3` Ask Atlas: web source links open in a new tab; generic words ("email", "shorter") no longer drive the record
   search (they made it ask about people from another project); pronouns stay inside the current project.
@@ -46,7 +66,7 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 147 passed (26 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after `0bda0b3`.
+- `pnpm test`: 157 passed (35 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after `cefbf2f`.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
   - "make his email shorter" in a fresh conversation with five people and nobody selected → "Which researcher's email should I
@@ -55,6 +75,8 @@ simulated mailbox that cannot send.
     no action.
   - "yeah do that for all future emails" → proposed ("Remember: keep all future emails short and direct"), not saved.
   - "dont follow up with him" when no follow-up was planned → reported as not done, with the reason.
+- Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
+  sideways overflow, no page errors.
 - Browser (1440 px): person detail shows the diff fold (7 added, 7 removed runs on a real rewrite), search box, saved note,
   Ask Atlas with "New chat". No page errors.
 
