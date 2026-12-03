@@ -167,6 +167,13 @@ describe("misc", () => {
   it("parses structured output and rejects unsourced candidates", () => {
     expect(parseJsonOutput('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(CandidateZ.safeParse({ full_name: "X Y", organization: "O", department: null, role: null, profile_url: "not a url", email: null, email_source_url: null, research_interests: [], publications: [], claims: [], relevance_score: 50, alignment_rationale: "", eligibility_notes: null, remote_notes: null, opportunity_type: "speculative" }).success).toBe(false);
+    // Found live: Codex returned one claim with a bad link and the whole person was discarded.
+    const good = { full_name: "X Y", organization: "O", department: null, role: null, profile_url: "https://o.edu/xy", email: null, email_source_url: null, research_interests: [], relevance_score: 50, alignment_rationale: "", eligibility_notes: null, remote_notes: null, opportunity_type: "speculative" };
+    const claim = { claim: "c", source_url: "https://o.edu/xy", source_title: null, evidence: "e", confidence: 0.9 };
+    const paper = { title: "T", url: "https://arxiv.org/abs/1", year: 2025, venue: null, summary: "s" };
+    const mixed = CandidateZ.parse({ ...good, claims: [claim, { ...claim, source_url: "Lab website" }], publications: [paper, { ...paper, url: "" }] });
+    expect(mixed.claims).toHaveLength(1);
+    expect(mixed.publications).toHaveLength(1);
   });
 });
 

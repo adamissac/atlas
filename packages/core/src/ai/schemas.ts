@@ -45,6 +45,10 @@ export const ResearchSchemaJson = obj({
 });
 
 const Claim = z.object({ claim: z.string().min(1), source_url: z.string().url(), source_title: z.string().nullable(), evidence: z.string(), confidence: z.number().min(0).max(1) });
+/** Keep the valid items of a list and drop the rest: one bad claim or paper link shouldn't discard a whole person. */
+const validItems = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(z.unknown()).transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data as z.infer<T>] : []; }));
+const Publication = z.object({ title: z.string(), url: z.string().url(), year: z.number().int().nullable(), venue: z.string().nullable(), summary: z.string() });
 export const CandidateZ = z.object({
   full_name: z.string().min(2),
   organization: z.string().min(1),
@@ -54,8 +58,8 @@ export const CandidateZ = z.object({
   email: z.string().email().nullable(),
   email_source_url: z.string().url().nullable(),
   research_interests: z.array(z.string()),
-  publications: z.array(z.object({ title: z.string(), url: z.string().url(), year: z.number().int().nullable(), venue: z.string().nullable(), summary: z.string() })),
-  claims: z.array(Claim),
+  publications: validItems(Publication),
+  claims: validItems(Claim),
   relevance_score: z.number().min(0).max(100),
   alignment_rationale: z.string(),
   eligibility_notes: z.string().nullable(),
