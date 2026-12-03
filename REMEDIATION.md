@@ -35,7 +35,7 @@ Statuses:
 | 08 | High | Worker claims every job type; lease owner = hostname | fixed | Lease owner is unique per process (`host-pid-random`); a worker with no usable AI provider doesn't claim AI jobs; `ATLAS_WORKER_TYPES` restricts a worker explicitly. Stale writes were already fenced by `locked_by`. |
 | 09 | High | Empty batch = done; `seen` name-only, last 200 | fixed | `goal-loop.test.ts` › F09: `discovery_frontier` + `project_candidates` tables; empty batch with sources left continues; normalized identity (name + org aliases) |
 | 10 | High | Candidate marked seen when generation fails | fixed | `goal-loop.test.ts` › F10: failed stage retried without rediscovery or re-verification; capped at 3 attempts |
-| 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed, checked live | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live: two Georgia Tech faculty verified against their own pages (name + affiliation + published email) and their papers against arXiv. A page that could not be loaded is retried later instead of being parked in review (`goal-loop.test.ts`). |
+| 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed, checked live | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live: two university faculty members verified against their own pages (name + affiliation + published email) and their papers against arXiv. A page that could not be loaded is retried later instead of being parked in review (`goal-loop.test.ts`). |
 | 12 | High | Per-project mail backfill capped at 200, not resumable | fixed | `email/backfill.ts`; `remediation.test.ts` › F12 (450 messages, interrupted mid-page, resumed from saved cursor, nothing stored twice, threads linked for review). Started on project create, query change and mailbox connect. |
 | 13 | High | Sync skips association for already-stored messages | fixed | `remediation.test.ts` › F13; also drafts sent from Gmail are reconciled (F06) |
 | 14 | High | Regenerate/chat/follow-ups bypass usage + budget | fixed | `ai/gate.ts` `runAI`; `goal-loop.test.ts` › F14 (regen refused before call; chat usage recorded; token limit stops run) |
@@ -43,7 +43,7 @@ Statuses:
 | 16 | High | SSRF via DNS rebinding; unbounded body/cache | fixed | `goal-loop.test.ts` › F16. Direct connections pin the checked address (`safeLookup`); streamed 2 MB cap; 200-entry LRU. When an egress proxy is configured, the proxy resolves DNS (documented). |
 | 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | fixed | `domain/policy.ts` on agent drafts, edits, regeneration, follow-ups, mailbox drafts, sends; tests in `remediation.test.ts` › F17/F18 |
 | 18 | High | Pause-all leaves drafts queued, follow-up scanner running | fixed | `workspaces.outreach_paused` checked before every send, follow-up and step; queued sends return to approved; `remediation.test.ts` › F18 |
-| 19 | High | Gmail and Codex never verified live | fixed, verified live (2026-12-03) | Codex: signed in with ChatGPT via the official device login (`codex login --device-auth`, in the dev container, not copied from the Mac); `login status` = "Logged in using ChatGPT"; usage reported by the provider, no API key. Gmail: your own Google OAuth client (scopes: `gmail.readonly`, `gmail.compose`, email), consent in your browser, account `adamissac08@gmail.com` connected; token refresh, `messages.list`, `drafts.create` with a PDF attachment, `drafts.list?q=` and live mailbox duplicate search all exercised. See "Live verification" below. |
+| 19 | High | Gmail and Codex never verified live | fixed, verified live (2026-12-03) | Codex: signed in with ChatGPT via the official device login (`codex login --device-auth`, in the dev container, not copied from the Mac); `login status` = "Logged in using ChatGPT"; usage reported by the provider, no API key. Gmail: your own Google OAuth client (scopes: `gmail.readonly`, `gmail.compose`, email), consent in your browser, the owner's Gmail account connected; token refresh, `messages.list`, `drafts.create` with a PDF attachment, `drafts.list?q=` and live mailbox duplicate search all exercised. See "Live verification" below. |
 | 20 | High | Outlook and Sheets missing | fixed (honest UI) | Integrations says plainly that Outlook and Sheets sync are not implemented and why (school Outlook needs IT approval of a Graph app). Unused Microsoft config removed. Duplicate check already warns that Outlook wasn't searched. No Outlook connector was built. |
 
 ## Maintainability
@@ -79,17 +79,17 @@ Statuses:
 |---|---|---|
 | GitHub repo `adamissac/atlas` (private) | GitHub | Source only. Branch `remediation` holds this work; `main` untouched. |
 | Postgres databases `atlas`, `atlas_test`, `atlas_sim` | Local Postgres in the temporary cloud dev container | Development and test only; gone when the container is reclaimed |
-| Session environment "atlas" | Claude Code cloud environment settings | Allows the OpenAI, arXiv, OpenAlex, Semantic Scholar, DBLP and Georgia Tech hosts (incl. `ic.gatech.edu`, `cc.gatech.edu`) |
+| Session environment "atlas" | Claude Code cloud environment settings | Allows the OpenAI, arXiv, OpenAlex, Semantic Scholar, DBLP hosts and the faculty-directory hosts used in the live test |
 | Network secret "Atlas Google OAuth client" | Same environment, host `oauth2.googleapis.com` | The OAuth client secret. Injected by the network proxy; never in `.env`, the repo or the chat |
-| Google OAuth client (Desktop/Web, client ID `577951655176-…`) | Your Google Cloud project | Created by you. Used only for your own Gmail |
+| Google OAuth client | The owner's Google Cloud project | Created by the owner. Used only for the owner's Gmail; never in the repository |
 | Codex sign-in | `~/.codex` in the dev container | Official device login. Remove with `codex logout` |
-| Gmail drafts to Harish Ravichandar and Danfei Xu (subjects "Undergraduate research in tactile robot learning", "Spring 2027 undergraduate research in robot imitation learning") | Your Gmail › Drafts | Test output, never sent. Delete them in Gmail (or reject them in Atlas) if you don't want them |
+| Two Gmail drafts to the faculty members from the live test | The owner's Gmail › Drafts | Test output, never sent. Delete them in Gmail (or reject them in Atlas) if you don't want them |
 
 No Supabase, Vercel, Railway or Google Cloud resources were created, changed or deleted by me in this pass.
 
 ## Live verification (Phase 6)
 
-Done on 2026-12-03 against your real Gmail (`adamissac08@gmail.com`) and your ChatGPT sign-in for Codex. **No email was sent.** Project: "Undergrad AI research (live test)", Georgia Tech, robot learning.
+Done on 2026-12-03 against the owner's real Gmail and ChatGPT sign-in for Codex. **No email was sent.** Project: undergraduate AI research outreach (live test), one university, robot learning.
 
 | # | Step | Result |
 |---|---|---|
@@ -99,15 +99,15 @@ Done on 2026-12-03 against your real Gmail (`adamissac08@gmail.com`) and your Ch
 | 4 | Connect Gmail (OAuth consent in your browser) | Pass |
 | 5 | First mail sync | Pass. 0 messages stored: nothing matched the project, so nothing private was kept |
 | 6 | Create the project on the single form, start research | Pass |
-| 7 | Codex researches with web search | Pass. Found Harish Ravichandar, Danfei Xu, Sonia Chernova (plus two discarded, see bug B2) |
-| 8 | Atlas verifies identity, email and paper on the real pages | Pass. Name + affiliation + email on `ic.gatech.edu`; papers on arXiv |
+| 7 | Codex researches with web search | Pass. Found three faculty members, A, B and C (plus two discarded, see bug B2) |
+| 8 | Atlas verifies identity, email and paper on the real pages | Pass. Name + affiliation + email on the university's own pages; papers on arXiv |
 | 9 | Personalized email passes all checks | Pass after fixing bug B1 |
-| 10 | Gmail draft with the résumé attached | Pass. Checked in Gmail: label DRAFT only, right recipient, `Adam_IssacResume.pdf` (112,898 bytes). 2 drafts total |
+| 10 | Gmail draft with the résumé attached | Pass. Checked in Gmail: label DRAFT only, right recipient, the owner's résumé PDF (byte size matches the upload). 2 drafts total (A and B) |
 | 11 | Pause mid-research | Pass. Nothing written after the pause |
-| 12 | Resume | Pass. Continued from the saved candidate; no new search, no second draft for Harish |
+| 12 | Resume | Pass. Continued from the saved candidate; no new search, no second draft for A |
 | 13 | Worker killed mid-step (`kill -9`) and restarted | Pass. Step reclaimed when its lease ran out (2 min), finished; no duplicates. The orphaned Codex process exited on its own within ~15 s |
-| 14 | Historical correspondence | Pass. Sonia Chernova was skipped because your Gmail already has a message you sent her |
-| 15 | Duplicate across projects | Pass. A new project is blocked for Harish by the Atlas draft and by the Gmail draft |
+| 14 | Historical correspondence | Pass. C was skipped because the owner's Gmail already has a message sent to C |
+| 15 | Duplicate across projects | Pass. A new project is blocked for A by the Atlas draft and by the Gmail draft |
 | 16 | Gmail access revoked (invalid refresh token) | Pass. Google said `invalid_grant`; Atlas marked Gmail "Reconnect needed", posted an alert, and blocked outreach because the mailbox couldn't be checked. Real token restored afterwards |
 | 17 | Codex usage runs out | Not triggered live (would need to use up your plan). Test: run pauses, progress kept, no switch to the paid API, no made-up reset time |
 | 18 | Ambiguous Gmail response | Not triggered live (can't force Gmail to time out). The lookups used to reconcile were run live and fixed (B5). Tests: ambiguous draft create and ambiguous send are reconciled, never blindly retried (F04, F06) |
@@ -115,7 +115,7 @@ Done on 2026-12-03 against your real Gmail (`adamissac08@gmail.com`) and your Ch
 | 20 | Export Excel / CSV | Pass. Both download; signed-out request gets 401 |
 
 Bugs found live and fixed (each with a test):
-- **B1** The draft check wanted the paper's full title in the email; the email used its short name ("OmniTacTune"). Short names now count.
+- **B1** The draft check wanted the paper's full title in the email; the email used its short name. Short names now count.
 - **B2** One claim with a bad link discarded the whole person. Bad claims and paper links are now dropped individually.
 - **B3** A profile page blocked by the network parked the person in "needs review" for good. A page that doesn't load is now retried (up to 3 times).
 - **B4** Google rejected the token request until the client secret was sent with HTTP Basic auth.

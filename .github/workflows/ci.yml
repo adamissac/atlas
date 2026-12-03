@@ -28,6 +28,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - run: node scripts/release-check.mjs   # no credentials or personal files in tracked files
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint

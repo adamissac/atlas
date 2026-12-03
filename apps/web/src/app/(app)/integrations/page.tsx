@@ -141,7 +141,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
         )}
       </div>
       <div className="mt-6 space-y-1 text-xs text-muted">
-        <p><b className="font-medium text-fg">Outlook: not implemented.</b> School Outlook accounts (like Georgia Tech) usually need the university&apos;s IT to approve a Microsoft Graph app before any outside tool can read or draft mail, and Atlas doesn&apos;t include an Outlook connector. Outlook mail is not checked for duplicates.</p>
+        <p><b className="font-medium text-fg">Outlook: not implemented.</b> School and work Outlook accounts usually need the university&apos;s IT to approve a Microsoft Graph app before any outside tool can read or draft mail, and Atlas doesn&apos;t include an Outlook connector. Outlook mail is not checked for duplicates.</p>
         <p><b className="font-medium text-fg">Google Sheets sync: not implemented.</b> Use the Excel or CSV export on each project.</p>
       </div>
     </>

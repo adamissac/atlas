@@ -18,7 +18,7 @@ type Props = {
 
 const TARGETS: [string, string, string][] = [
   ["target_roles", "Who", "e.g. professors and PhD students"],
-  ["institutions", "Where", "e.g. Georgia Tech, any US university"],
+  ["institutions", "Where", "e.g. MIT, any US university"],
   ["research_areas", "Topics", "e.g. robotics, machine learning"],
 ];
 const MORE_TARGETS: [string, string][] = [

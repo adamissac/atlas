@@ -66,7 +66,7 @@ export function validateDraftContent(input: {
 
   if (input.kind === "initial" && input.referenceTitles.length) {
     const lower = input.body.toLowerCase();
-    // A paper is often referred to by its short name ("OmniTacTune" for "OmniTacTune: Policy-Agnostic ..."), so accept either.
+    // A paper is often referred to by its short name ("GraspFlow" for "GraspFlow: Learning ..."), so accept either.
     const forms = (t: string) => { const full = t.toLowerCase().trim(); const short = full.split(/[:\u2014]| - /)[0].trim(); return [full.slice(0, 40), ...(short.length >= 4 && short !== full ? [short] : [])]; };
     const hit = input.referenceTitles.some((t) => t && forms(t).some((f) => lower.includes(f)));
     add("Research reference", hit ? "pass" : "warn", hit ? "References a verified publication/project from research." : "Does not reference any verified publication title from the research record.");

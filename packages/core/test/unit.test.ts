@@ -52,10 +52,10 @@ describe("draft validation", () => {
     const v = validateDraftContent(base);
     expect(v.passed).toBe(true);
   });
-  it("accepts a paper referred to by its short name (found live: OmniTacTune)", () => {
+  it("accepts a paper referred to by its short name (bug found in the live test)", () => {
     const ref = (title: string, body: string) => validateDraftContent({ ...base, referenceTitles: [title], body }).checks.find((c) => c.name === "Research reference")?.status;
-    const body = "Dear Professor Doe,\n\n" + "In OmniTacTune, I was interested in how tactile feedback adjusts a visual policy. ".repeat(4);
-    expect(ref("OmniTacTune: Policy-Agnostic Real-World RL for Tactile Residual Adaptation of Visual Policies", body)).toBe("pass");
+    const body = "Dear Professor Doe,\n\n" + "In GraspFlow, I was interested in how touch feedback adjusts a grasping policy. ".repeat(4);
+    expect(ref("GraspFlow: Learning Touch-Guided Grasp Corrections for Visual Policies", body)).toBe("pass");
     expect(ref("Some Other Paper: About Something", body)).toBe("warn");
     expect(ref("RL: A Survey", body)).toBe("warn"); // too-short short names don't count
   });
