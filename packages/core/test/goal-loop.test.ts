@@ -307,7 +307,7 @@ describe("F11 verification decides, not the model", () => {
     await runStep(p, ai, noPapers);
     const prompt = ai.calls.find((c) => c.schema === "personalized_email")!.input;
     expect(prompt).not.toContain("A Real Paper Title");
-    expect(prompt).toContain("Do NOT name or describe any specific paper");
+    expect(prompt).toContain("Do NOT name or describe one");
     const [item] = await sql`select verification_status from research_items where project_id = ${p} and kind = 'publication'`;
     expect(item.verification_status).toBe("unverified");
   });
