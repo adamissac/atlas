@@ -4,6 +4,9 @@ Guidance for AI coding agents working in this repository.
 
 ## Current direction (read first; updated 2026-12-03)
 
+- **Product: assistant first.** `PRODUCT_CONTRACT.md` is the source of truth; `CHECKLIST.md` says what works today. Keep both current.
+  Five places (Home, Projects, Inbox, Library, Settings) and Ask Atlas on every page. Powerful inside, simple to use.
+
 - Atlas is a **personal, single-user app** (one owner, local /setup + password login). Not a multi-tenant SaaS.
 - **Website on Vercel** (branch `remediation` → https://atlas-git-remediation-adams-projects-6cf40771.vercel.app,
   behind Vercel Authentication + the Atlas password), **data in Supabase** (project `ppzzydsceaimsivnzwyq`, Postgres +
@@ -19,6 +22,11 @@ Guidance for AI coding agents working in this repository.
 - `apps/web`: Next.js App Router. Pages are server components under `src/app/(app)`. Mutations are server actions in `src/app/actions.ts` with the signature `(prev: ActionState, fd: FormData) => Promise<ActionState>`, used through `ActionForm` / `ActionButton`.
 - `apps/worker/src/index.ts`: claims `workflow_jobs` and dispatches to `core/workflow/handlers.ts`.
 - `supabase/migrations`: SQL schema (applied by `pnpm db:migrate`).
+- Assistant-first pieces: `core/domain/memory.ts` (everything remembered lives in `profile_facts`; `retrieveMemory` picks what one task needs),
+  `core/domain/interpret.ts` (rough request → draft project; `project.interpret` job), `core/workflow/assistant.ts` (Ask Atlas: gather records →
+  one model turn → typed actions run or proposed by the backend), `core/domain/quality.ts` (deterministic draft checks),
+  `core/domain/tracker.ts` (`trackerRows`: the one list behind the project page, exports and Ask Atlas).
+- Real-AI checks on fictional data: `scripts/eval-assistant.mts`, `scripts/eval-writing.mts` (preview database only; they refuse any other).
 
 ## Commands
 

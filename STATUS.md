@@ -2,6 +2,13 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): Assistant-first pass per PRODUCT_CONTRACT.md (branch `assistant-first-impl`, merged to remediation).
+  PR #3's changes are folded in (permissive briefs, start guard, pending-change fix); its side panel is replaced by Ask Atlas.
+  Migration 0008 (additive): `projects.brief/understanding`, memory columns on `profile_facts`, global `agent_messages`,
+  `assistant_actions`. New: memory with retrieval, AI reading of rough requests, Ask Atlas with backend-run actions, one
+  people-and-emails list per project, nav cut to five. See CHECKLIST.md for what is done, partial and not built.
+  Fix worth knowing: Atlas now disables the Mac's own Codex MCP servers for its runs (they blocked every research step).
+
 - 2026-12-03 (Mac session): Emails personal to both sides. `EMAIL_RULES` (`domain/prompt.ts`) is in every email prompt:
   open with a specific verified thing about the recipient, tie it to concrete things the sender did, at most two profile
   links, nothing generic or invented. The main résumé is now background for every project unless that project marks it

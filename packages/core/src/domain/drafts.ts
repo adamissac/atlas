@@ -106,7 +106,11 @@ export function validateDraftContent(input: {
 
   if (input.duplicate) {
     if (!input.duplicate.allowed && input.kind === "initial") add("Duplicate check", "fail", input.duplicate.blockers.join(" "));
-    else add("Duplicate check", input.duplicate.warnings.length ? "warn" : "pass", input.duplicate.warnings.join(" ") || `Checked: ${input.duplicate.coverage.join(", ")}.`);
+    else {
+      // Atlas has no Outlook connector, so "Outlook was not checked" is true of every email. It is said in the detail, not raised as a thing to fix.
+      const actionable = input.duplicate.warnings.filter((w) => !/Outlook is not connected/.test(w));
+      add("Duplicate check", actionable.length ? "warn" : "pass", actionable.join(" ") || `Checked: ${input.duplicate.coverage.join(", ")}. Outlook mail is not checked.`);
+    }
   }
 
   return { passed: !checks.some((c) => c.status === "fail"), checks, validated_at: new Date().toISOString() };
