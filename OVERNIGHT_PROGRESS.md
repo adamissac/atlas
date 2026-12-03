@@ -34,6 +34,9 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `572c03d` Earlier chats can be searched by what was said in them. Browser check: 3 earlier chats, "gpa" found 2, "zebra" found none
+  and said so.
+
 - Self-review of the code no agent reviewed (after the usage limit):
   - `d237ac0` Bug: after you answered Atlas's question, the second reading could not replace Atlas's own earlier "who to find".
     Fixed, with a test that also proves a title you changed in between is kept.

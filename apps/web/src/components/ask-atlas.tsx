@@ -203,7 +203,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
           </div>
         ))}
         {waiting && <p className="text-xs text-muted">{!aiReady ? <>No AI is connected, so Atlas can&apos;t answer yet. <Link href="/integrations" className="text-accent underline">Connect one</Link></> : !macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
-        {!waiting && working && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
+        {!waiting && working && !past && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
         {error && <p role="alert" className="text-xs text-err">{error}</p>}
         <div ref={bottom} />
       </div>
