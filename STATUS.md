@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): Checked `./atlas cloud` on the Mac before running it. Fixed two things that would have
+  stopped it: pg_dump wasn't on PATH (Postgres.app links only psql), and the Vercel CLI (68.x) wants
+  `env add NAME --environment preview --git-branch BRANCH --force --yes` (not live-tested: Vercel is signed out here).
+  The Mac's database is empty (0 users, no Gmail), so the owner must do /setup at localhost:3000 before `./atlas cloud`.
+
 - 2026-12-03 (cloud session 01F3dz8P): Owner wants to open Atlas from their phone. Now: website on Vercel (remediation
   branch URL), data on Supabase, worker on the Mac. Added `./atlas cloud` (one-time move; tested the DB copy between two
   Postgres databases and the file copy against a mock storage server), DB-backed sign-in lockout, pooler URL support,

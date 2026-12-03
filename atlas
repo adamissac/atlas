@@ -11,6 +11,10 @@
 #   ./atlas cloud       one time: move your data to Supabase and put the website on Vercel (open it from your phone)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Postgres.app links only psql onto PATH; pg_dump sits next to the real psql.
+if ! command -v pg_dump >/dev/null 2>&1 && command -v psql >/dev/null 2>&1; then
+  PATH="$PATH:$(dirname "$(readlink "$(command -v psql)" || command -v psql)")"
+fi
 DATA="$ROOT/.atlas"
 RUN="$DATA/run"
 LOGS="$DATA/logs"
@@ -274,8 +278,7 @@ setenv() { # setenv KEY VALUE: replace or add a line in .env
 ask_secret() { local v; read -r -s -p "$1 " v; echo >&2; printf '%s' "$v"; }
 vercel() { npx -y vercel@latest "$@"; }
 vercel_env() { # vercel_env KEY VALUE: set a Preview variable for the Atlas branch only
-  vercel env rm "$1" preview "$VERCEL_BRANCH" --yes --scope "$VERCEL_SCOPE" >/dev/null 2>&1 || true
-  printf '%s' "$2" | vercel env add "$1" preview "$VERCEL_BRANCH" --scope "$VERCEL_SCOPE" >/dev/null || die "Couldn't save $1 on Vercel."
+  printf '%s' "$2" | vercel env add "$1" --environment preview --git-branch "$VERCEL_BRANCH" --force --yes --scope "$VERCEL_SCOPE" >/dev/null || die "Couldn't save $1 on Vercel."
 }
 
 cloud() {
