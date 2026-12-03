@@ -53,6 +53,16 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
   return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }));
 }
 
+/** Push a pending follow-up back, or call it off. Returns false when there was no pending follow-up for that person in that project. */
+export async function adjustFollowUp(sql: Db, workspaceId: string, projectId: string, contactId: string, op: "snooze" | "cancel", days = 7) {
+  const rows = op === "snooze"
+    ? await sql`update follow_up_tasks set due_at = greatest(due_at, now()) + ${`${Math.min(90, Math.max(1, Math.round(days)))} days`}::interval
+        where workspace_id = ${workspaceId} and project_id = ${projectId} and contact_id = ${contactId} and status = 'pending' returning id`
+    : await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'You chose not to follow up'
+        where workspace_id = ${workspaceId} and project_id = ${projectId} and contact_id = ${contactId} and status = 'pending' returning id`;
+  return rows.length > 0;
+}
+
 const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));
 
 type Columns = readonly (readonly [string, string])[];

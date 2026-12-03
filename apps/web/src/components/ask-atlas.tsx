@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, Check, RotateCcw, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { askAtlasAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, newChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
@@ -121,6 +121,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
         </div>
+        {!!messages?.length && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
         <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
       </div>
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>

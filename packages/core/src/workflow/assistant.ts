@@ -125,7 +125,7 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   out.push(`## WHAT HAPPENED IN THE LAST 3 DAYS (newest first)\n${events.map((e) => `- ${new Date(e.created_at).toISOString().slice(0, 16).replace("T", " ")}${e.title && !m.project_id ? ` [${e.title}]` : ""}: ${clip(e.message, 200)}`).join("\n") || "(nothing)"}`);
 
   const history = await sql`select g.id, g.role, g.content, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
-    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.created_at <= (select created_at from agent_messages where id = ${m.id})
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.archived_at is null and g.created_at <= (select created_at from agent_messages where id = ${m.id})
     order by g.created_at desc limit 14`;
   out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${[...history].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
   out.push(`## TODAY\n${new Date().toISOString().slice(0, 10)}`);
@@ -319,7 +319,14 @@ export async function assistantThread(sql: Sql, workspaceId: string, projectId: 
   const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
-    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat'
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is null
     order by g.created_at desc, g.id desc limit ${limit}`;
   return [...rows].reverse();
+}
+
+/** Start a conversation afresh. Nothing is deleted: the earlier messages just stop being shown and stop being sent to the model. */
+export async function startFreshConversation(sql: Sql, workspaceId: string, projectId: string | null) {
+  await sql`update agent_messages set archived_at = now() where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and kind = 'chat' and archived_at is null`;
+  await sql`update assistant_actions set status = 'declined', resolved_at = now() where workspace_id = ${workspaceId} and status = 'proposed'
+    and message_id in (select id from agent_messages where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and archived_at is not null)`;
 }

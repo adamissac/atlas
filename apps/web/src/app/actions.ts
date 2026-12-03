@@ -191,6 +191,13 @@ export async function resolveAtlasAction(actionId: string, accept: boolean): Pro
   return r ? { status: r.status, error: r.status === "failed" ? r.result ?? "That didn't work." : undefined } : { status: "already answered" };
 }
 
+export async function newChatAction(projectId: string | null): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.startFreshConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null);
+  revalidatePath("/", "layout");
+  return {};
+}
+
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();
@@ -226,6 +233,15 @@ export async function memoryAction(_: ActionState, fd: FormData) {
     else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else throw new Error("Unknown operation");
     return done("Saved");
+  });
+}
+
+export async function followUpAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const op = s(fd, "op") === "cancel" ? "cancel" : "snooze";
+    const ok = await core.adjustFollowUp(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "contactId"), op);
+    if (!ok) throw new Error("There is no follow-up waiting for this person.");
+    return done(op === "cancel" ? "No follow-up will be written" : "Moved back a week");
   });
 }
 

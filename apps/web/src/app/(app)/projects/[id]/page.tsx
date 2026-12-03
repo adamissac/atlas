@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { deleteProjectAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { deleteProjectAction, followUpAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -20,7 +20,7 @@ const OLD: Record<string, string> = {
 };
 const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
-export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string; q?: string; sort?: string }> }) {
   const s = await requireSession();
   const { id } = await params;
   const sp = await searchParams;
@@ -61,7 +61,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         { key: "instructions", label: "Instructions" },
       ]} />
       {tab === "overview" && <Overview ws={s.workspaceId} p={p} counts={counts} run={run} />}
-      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
+      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
       {tab === "instructions" && <InstructionsTab ws={s.workspaceId} p={p} />}
     </>
   );
@@ -176,11 +176,17 @@ function standing(r: core.TrackerRow): { key: string; text: string; tone: Tone }
 const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["skipped", "Skipped"]];
 
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
-async function PeopleAndEmails({ ws, id, item, show = "" }: { ws: string; id: string; item?: string; show?: string }) {
+async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string }) {
   const all = await core.trackerRows(core.db(), ws, id);
   if (!all.length) return <Card><Empty title="No one yet">People Atlas finds and checks show up here, each with the email it wrote for you to approve.</Empty></Card>;
-  const rows = all.filter((r) => !show || standing(r).key === show);
-  const href = (o: { item?: string; show?: string }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, item: o.item }).filter(([, v]) => v) as [string, string][])}`;
+  const needle = q.trim().toLowerCase();
+  const rows = all
+    .filter((r) => !show || standing(r).key === show)
+    .filter((r) => !needle || [r.contact_name, r.institution, r.email, r.subject, r.next_action, r.notes, r.alignment].some((v) => v?.toLowerCase().includes(needle)));
+  // Best match first unless asked otherwise.
+  if (sort === "name") rows.sort((a, b) => a.contact_name.localeCompare(b.contact_name));
+  if (sort === "recent") rows.sort((a, b) => +new Date(b.sent_date ?? b.updated_at) - +new Date(a.sent_date ?? a.updated_at));
+  const href = (o: { item?: string; show?: string; sort?: string }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, q, sort: o.sort ?? sort, item: o.item }).filter(([, v]) => v) as [string, string][])}`;
   const picked = item ? all.find((r) => r.contact_id === item) : undefined;
   return (
     <>
@@ -197,7 +203,13 @@ async function PeopleAndEmails({ ws, id, item, show = "" }: { ws: string; id: st
         cols="lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
         list={
           <Card>
-            {!rows.length ? <Empty title="Nobody here">No one is in this state right now.</Empty> : (
+            <form action={`/projects/${id}`} className="flex gap-2 border-b border-line p-2">
+              <input type="hidden" name="tab" value="results" />{show && <input type="hidden" name="show" value={show} />}
+              <div className="min-w-0 flex-1"><Input name="q" defaultValue={q} placeholder="Search people, schools, notes" aria-label="Search this list" /></div>
+              <Select name="sort" defaultValue={sort} aria-label="Order" className="w-36"><option value="">Best match</option><option value="recent">Most recent</option><option value="name">Name</option></Select>
+              <Submit variant="secondary">Go</Submit>
+            </form>
+            {!rows.length ? <Empty title="Nobody here">{needle ? `Nothing matches “${q}”.` : "No one is in this state right now."}</Empty> : (
               <Table>
                 <thead><tr>{["Person", "Match", "Where it stands", "Last", "Next"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i >= 3) && wideOnly, i >= 3 && picked && "lg:hidden")}>{h}</th>)}</tr></thead>
                 <tbody>
@@ -242,6 +254,13 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
                   <a href={c.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-accent">{host(c.source_url)}<ExternalLink size={10} /></a></li>
               ))}
             </ul>
+          )}
+          {r.follow_up_date && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{new Date(r.follow_up_date) <= new Date() ? "A follow-up is due now" : `A follow-up is planned for ${date(r.follow_up_date)}`}. Atlas drafts it for your OK and never sends it on its own.</span>
+              <ActionButton action={followUpAction} hidden={{ projectId: id, contactId: r.contact_id, op: "snooze" }} variant="ghost">Later (1 week)</ActionButton>
+              <ActionButton action={followUpAction} hidden={{ projectId: id, contactId: r.contact_id, op: "cancel" }} variant="ghost">Don&apos;t follow up</ActionButton>
+            </div>
           )}
           {r.thread_id && <p className="text-xs"><Link href={`/inbox?thread=${r.thread_id}`} className="text-accent underline">Open the conversation</Link>{r.response_status ? ` (they replied: ${label(r.response_status).toLowerCase()})` : ""}</p>}
         </div>
