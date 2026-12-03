@@ -149,7 +149,7 @@ simulated mailbox that cannot send.
 - A never-mention rule can still block a sentence that happens to contain all its words in another sense ("Current students say
   the job market is hard" against "my current job"). It errs toward blocking; the fix is one edit by the owner.
 - If the owner pastes an email's text into the chat box themselves, an instruction inside it counts as their own words.
-- An MCP server named with quotes in `~/.codex/config.toml` (`[mcp_servers."my server"]`) is not switched off. The research
+- An MCP server whose quoted name has a space or a dot in `~/.codex/config.toml` (`[mcp_servers."my server"]`) is not switched off (plain quoted names now are). The research
   turn then stops with a security block, as before; it does not run the tool.
 
 ## Blockers that need the owner
