@@ -16,7 +16,7 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
   const [rows, projects] = await Promise.all([core.listContacts(sql, s.workspaceId, { q: sp.q?.trim(), projectId: sp.project || undefined }), core.listProjects(sql, s.workspaceId, { includeArchived: true })]);
   return (
     <>
-      <PageHeader crumb="Workspace / Contacts" title="Contacts" sub="One global contact database shared by every project, used to prevent duplicate outreach." />
+      <PageHeader title="Contacts" sub="Everyone your projects found." />
       <form className="mb-4 flex gap-2" action="/contacts">
         <Input name="q" defaultValue={sp.q} placeholder="Search name, organization or email…" className="max-w-sm" />
         <Select name="project" defaultValue={sp.project ?? ""} className="w-56"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
@@ -24,7 +24,7 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
       </form>
       <div className={cn("grid gap-4", sp.contact && "xl:grid-cols-[1fr_480px]")}>
         <Card>
-          {!rows.length ? <Empty icon={<Users size={22} />} title="No contacts">Contacts are added when an agent verifies a person, or when mail sync finds an existing relationship.</Empty> : (
+          {!rows.length ? <Empty icon={<Users size={22} />} title="No contacts">People the AI finds show up here.</Empty> : (
             <Table>
               <thead><tr>{["Name", "Organization", "Email", "Projects", "Sent", "Verified"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
               <tbody>
@@ -102,7 +102,7 @@ async function ContactDetail({ ws, id, others }: { ws: string; id: string; other
         </Card>
       ))}
       <Card>
-        <CardHeader title="Outreach history" sub="Across all projects and historical mail" />
+        <CardHeader title="Outreach history" />
         <ul className="divide-y divide-line text-xs">
           {sent.map((m) => <li key={m.id} className="px-4 py-2">{dateTime(m.sent_at)} · {m.subject} <span className="text-muted">· {m.source === "historical" ? "found in mailbox history" : m.title ?? "Atlas"}</span></li>)}
           {!sent.length && <li className="px-4 py-2 text-muted">No emails sent to this contact.</li>}

@@ -305,7 +305,7 @@ export async function documentAction(_: ActionState, fd: FormData) {
       const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
       if (!x?.text) throw new Error("No extracted text available for this file.");
       const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
-      return done(`${n} facts extracted — review them in your profile before they are used`);
+      return done(`Found ${n} facts. Review them in your profile.`);
     }
     throw new Error("Unknown operation");
   });

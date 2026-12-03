@@ -38,8 +38,8 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] leading-snug">{e.message}</div>
                 <div className="mt-0.5 flex gap-2 text-[11px] text-muted">
-                  <span>{new Date(e.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
-                  <span className="font-mono">{e.type}</span>
+                  <span className="whitespace-nowrap">{new Date(e.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                  {showDebug && <span className="font-mono">{e.type}</span>}
                   {!projectId && e.project_id && <Link className="truncate hover:text-fg" href={`/projects/${e.project_id}`}>{e.project_title}</Link>}
                 </div>
               </div>

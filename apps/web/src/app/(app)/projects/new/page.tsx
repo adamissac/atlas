@@ -14,7 +14,7 @@ export default async function NewProject() {
   ]);
   return (
     <>
-      <PageHeader crumb="Projects / New" title="New project" sub="Configure once; the agent works within these limits until you pause it." />
+      <PageHeader title="New project" />
       <Wizard
         templates={TEMPLATES}
         savedPrompts={templates.map((t) => ({ id: t.id, name: t.name, content: t.content }))}

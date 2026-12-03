@@ -9,7 +9,7 @@ import { requireSession } from "@/lib/session";
 export const metadata = { title: "Automations" };
 
 const BUILT_IN = [
-  { type: "mail.sync", name: "Mailbox sync", schedule: "Every 15 minutes per connected account", what: "Imports only project-relevant messages, associates replies, classifies them and cancels follow-ups when someone replies." },
+  { type: "mail.sync", name: "Mailbox sync", schedule: "Every 15 minutes per connected account", what: "Pulls in replies to your outreach and stops follow-ups when someone answers." },
   { type: "followups.scan", name: "Follow-up preparation", schedule: "When follow-ups fall due (checked every 5 minutes)", what: "Prepares a follow-up draft for your approval if the contact has not replied. Never sends." },
   { type: "project.step", name: "Project goal loops", schedule: "Continuous while a project is active", what: "Researches, verifies and drafts within each project’s limits; checkpoints after every step." },
   { type: "outbox.process", name: "Outbox", schedule: "Immediately after you approve and send", what: "Sends or saves drafts idempotently; reconciles ambiguous results before any retry." },
@@ -32,10 +32,10 @@ export default async function Automations() {
   const retention = Number((w.settings as { retention_days?: number }).retention_days ?? 0);
   return (
     <>
-      <PageHeader crumb="Operations / Automations" title="Automations" sub="Background work the worker performs. All of it stops when you pause projects or stop the worker." actions={<ActionButton action={pauseAllAction} variant="danger" confirm="Pause all projects and cancel pending sends?">Pause all</ActionButton>} />
-      {!worker.online && <div className="mb-4"><Notice tone="warn">No worker is online, so nothing below is running right now. Queued work resumes when a worker starts.</Notice></div>}
+      <PageHeader title="Automations" sub="What runs in the background." actions={<ActionButton action={pauseAllAction} variant="danger" confirm="Pause all projects and cancel pending sends?">Pause all</ActionButton>} />
+      {!worker.online && <div className="mb-4"><Notice tone="warn">The worker is off, so nothing here is running. Work resumes when it starts.</Notice></div>}
       <Card>
-        <CardHeader title="Built-in automations" sub="Custom automation rules are not available in this version." />
+        <CardHeader title="Built-in automations" />
         <Table>
           <thead><tr>{["Automation", "Schedule", "What it does", "Last success", "Queue", "Last failure"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody>
@@ -55,7 +55,7 @@ export default async function Automations() {
             <tr>
               <td className={td}><div className="font-medium">Log retention</div></td>
               <td className={`${td} text-xs`}>Every 6 hours</td>
-              <td className={`${td} text-xs text-muted`}>Deletes agent events, read notifications and finished jobs older than the retention period.</td>
+              <td className={`${td} text-xs text-muted`}>Clears old logs (set in Settings).</td>
               <td className={`${td} text-xs`} colSpan={3}>{retention ? `Keeping ${retention} days` : <>Off — <Link href="/settings" className="underline">set a retention period</Link></>}</td>
             </tr>
           </tbody>

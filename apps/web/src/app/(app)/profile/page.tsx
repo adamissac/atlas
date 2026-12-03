@@ -17,7 +17,7 @@ export default async function Profile() {
   const bySection = core.PROFILE_SECTIONS.map((sec) => [sec, confirmed.filter((f) => f.section === sec)] as const).filter(([, fs]) => fs.length);
   return (
     <>
-      <PageHeader crumb="Configuration / User profile" title="User profile" sub="Reusable facts about you. Agents only see confirmed facts that are not marked private, and must not claim anything that isn’t here." />
+      <PageHeader title="User profile" sub="What the AI may say about you." />
       <div className="grid gap-4 xl:grid-cols-[420px_1fr]">
         <div className="space-y-4">
           <Card>
@@ -46,7 +46,7 @@ export default async function Profile() {
         <div className="space-y-4">
           {pending.length > 0 && (
             <Card>
-              <CardHeader title={`${pending.length} imported facts awaiting review`} sub="Extracted automatically from your résumé. Check each one; edit or delete anything wrong." action={<ActionButton action={factAction} hidden={{ op: "confirm_all" }} variant="primary">Confirm all</ActionButton>} />
+              <CardHeader title={`${pending.length} imported facts awaiting review`} sub="Pulled from your résumé. Fix anything wrong." action={<ActionButton action={factAction} hidden={{ op: "confirm_all" }} variant="primary">Confirm all</ActionButton>} />
               <ul className="divide-y divide-line">{pending.map((f) => <FactRow key={f.id} f={f} />)}</ul>
             </Card>
           )}

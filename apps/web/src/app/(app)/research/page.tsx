@@ -28,7 +28,7 @@ export default async function Research({ searchParams }: { searchParams: Promise
   ]);
   return (
     <>
-      <PageHeader crumb="Workspace / Research library" title="Research library" sub={`${summary.total} claims from ${summary.sources} sources · ${summary.verified} independently verified · ${summary.unverified} unverified`} />
+      <PageHeader title="Research library" sub={`${summary.total} facts · ${summary.verified} confirmed from their source`} />
       <form className="mb-4 flex flex-wrap gap-2" action="/research">
         <Input name="q" defaultValue={q} placeholder="Search claims, sources, people…" className="max-w-sm" />
         <Select name="project" defaultValue={sp.project ?? ""} className="w-52"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
@@ -37,7 +37,7 @@ export default async function Research({ searchParams }: { searchParams: Promise
         <Submit variant="secondary">Filter</Submit>
       </form>
       <Card>
-        {!claims.length ? <Empty icon={<Library size={22} />} title="No research yet">Every fact an agent relies on is stored here with its source URL, evidence and verification status.</Empty> : (
+        {!claims.length ? <Empty icon={<Library size={22} />} title="No research yet">Findings show up here with their sources.</Empty> : (
           <Table>
             <thead><tr>{["Claim", "About", "Source", "Status", "Project", "Retrieved"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
             <tbody>

@@ -26,8 +26,8 @@ const NAV: { section: string; items: { href: string; label: string; icon: ReactN
   {
     section: "Operations",
     items: [
-      { href: "/outbox", label: "Outbox", icon: <Send size={15} /> },
       { href: "/approvals", label: "Approval Queue", icon: <CheckCircle2 size={15} />, countKey: "awaiting_approval" },
+      { href: "/outbox", label: "Outbox", icon: <Send size={15} /> },
       { href: "/activity", label: "Activity Log", icon: <Activity size={15} /> },
       { href: "/analytics", label: "Analytics", icon: <BarChart3 size={15} /> },
       { href: "/automations", label: "Automations", icon: <Workflow size={15} /> },
@@ -108,7 +108,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
         <div className="space-y-1.5 border-t border-line px-4 py-3 text-[11px]">
           <Link href="/agents" className="flex items-center gap-2 text-muted hover:text-fg">
             <Dot tone={status.workerOnline ? "ok" : "err"} pulse={status.workerOnline} />
-            {status.workerOnline ? "Worker online" : status.workerLastSeen ? "Worker offline" : "No worker connected"}
+            {status.workerOnline ? "Worker running" : "Worker off"}
           </Link>
           <Link href="/integrations" className="flex items-center gap-2 text-muted hover:text-fg">
             <Dot tone={status.providerOk ? "ok" : "warn"} /> {status.providerLabel}

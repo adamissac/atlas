@@ -31,7 +31,7 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
   const maxClass = Math.max(0, ...a.classes.map((c) => c.n));
   return (
     <>
-      <PageHeader crumb="Operations / Analytics" title="Analytics" sub="Computed from recorded events, messages and usage — nothing is estimated or invented." />
+      <PageHeader title="Analytics" />
       <form className="mb-4 flex gap-2" action="/analytics">
         <Select name="days" defaultValue={String(days)} className="w-40">{[7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d} days</option>)}</Select>
         <Select name="project" defaultValue={sp.project ?? ""} className="w-56"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
@@ -53,7 +53,7 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
       </Card>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Daily activity" sub="Counts of recorded events per day" />
+          <CardHeader title="Daily activity" />
           {!a.daily.length ? <Empty title="No activity in this period" /> : (
             <Table className="text-xs">
               <thead><tr>{["Day", "Contacts found", "Drafts", "Sent", "Replies"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
@@ -74,7 +74,7 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
           )}
         </Card>
         <Card>
-          <CardHeader title="Source verification" sub="Research claims by verification status" />
+          <CardHeader title="Source verification" />
           {!a.sources.length ? <Empty title="No research in this period" /> : (
             <Table className="text-xs"><tbody>{a.sources.map((x) => <tr key={x.verification_status}><td className={td}>{label(x.verification_status)}</td><td className={`${td} tabular-nums`}>{x.n}</td></tr>)}</tbody></Table>
           )}

@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const codex = conns.find((c) => c.provider === "codex_local");
   const openai = conns.find((c) => c.provider === "openai_api");
   const providerOk = codex?.status === "connected" || openai?.status === "connected";
-  const providerLabel = codex?.status === "connected" ? "Codex ready" : openai?.status === "connected" ? "OpenAI API ready" : "No AI provider verified";
+  const providerLabel = codex?.status === "connected" ? "ChatGPT ready" : openai?.status === "connected" ? "OpenAI API ready" : "AI not connected";
   return (
     <Shell
       productName={config.productName}

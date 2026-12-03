@@ -1,66 +1,59 @@
 import Link from "next/link";
 import { Send } from "lucide-react";
 import { db } from "@atlas/core";
-import { Badge, Card, CardHeader, Empty, Notice, PageHeader, Table, td, th } from "@/components/ui";
-import { dateTime, label, statusTone } from "@/lib/format";
+import { Badge, Card, CardHeader, Empty, Notice, PageHeader } from "@/components/ui";
+import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Outbox" };
 
+const STATUS: Record<string, [string, "ok" | "warn" | "err" | "neutral"]> = {
+  pending: ["Waiting", "neutral"], processing: ["Sending", "neutral"], succeeded: ["Done", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"], cancelled: ["Cancelled", "neutral"],
+};
+
 export default async function Outbox() {
   const s = await requireSession();
   const sql = db();
-  const [jobs, sent, followups] = await Promise.all([
-    sql`select o.*, v.to_email, v.subject, a.email as account_email, a.provider, p.title as project_title, d.project_id
-      from outbox_jobs o join draft_versions v on v.id = o.draft_version_id join email_accounts a on a.id = o.email_account_id join email_drafts d on d.id = o.draft_id join projects p on p.id = d.project_id
+  const [jobs, followups] = await Promise.all([
+    sql`select o.id, o.action, o.status, o.last_error, o.created_at, o.updated_at, o.draft_id, v.to_email, v.subject, p.title as project_title, d.project_id
+      from outbox_jobs o join draft_versions v on v.id = o.draft_version_id join email_drafts d on d.id = o.draft_id join projects p on p.id = d.project_id
       where o.workspace_id = ${s.workspaceId} order by o.created_at desc limit 200`,
-    sql`select s.*, p.title as project_title from sent_messages s left join projects p on p.id = s.project_id where s.workspace_id = ${s.workspaceId} and s.source = 'atlas' order by s.sent_at desc limit 200`,
-    sql`select f.*, c.full_name, p.title as project_title from follow_up_tasks f left join contacts c on c.id = f.contact_id join projects p on p.id = f.project_id
+    sql`select f.id, f.due_at, c.full_name, p.title as project_title from follow_up_tasks f left join contacts c on c.id = f.contact_id join projects p on p.id = f.project_id
       where f.workspace_id = ${s.workspaceId} and f.status = 'pending' order by f.due_at limit 100`,
   ]);
-  const uncertain = jobs.filter((j) => j.status === "uncertain");
+  const uncertain = jobs.filter((j) => j.status === "uncertain").length;
   return (
     <>
-      <PageHeader crumb="Operations / Outbox" title="Outbox" sub="Every send is a durable, idempotent job. Ambiguous results are reconciled against your mailbox before any retry." />
-      {uncertain.length > 0 && <div className="mb-4"><Notice tone="warn" title={`${uncertain.length} send(s) with unknown outcome`}>The provider did not confirm these. Atlas searches your Sent folder for the Atlas Message-ID and will not resend until it is sure the email was not delivered.</Notice></div>}
-      <Card>
-        <CardHeader title="Send and draft jobs" />
-        {!jobs.length ? <Empty icon={<Send size={22} />} title="No outbound jobs">Approved emails you send, and drafts you save to your mailbox, appear here.</Empty> : (
-          <Table>
-            <thead><tr>{["Created", "Action", "To", "Subject", "Project", "Account", "Status", "Attempts", "Provider ID / error"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-            <tbody>
-              {jobs.map((j) => (
-                <tr key={j.id}>
-                  <td className={`${td} text-xs`}>{dateTime(j.created_at)}</td>
-                  <td className={`${td} text-xs`}>{j.action === "send" ? "Send" : "Save draft"}</td>
-                  <td className={`${td} text-xs`}>{j.to_email}</td>
-                  <td className={`${td} max-w-56 truncate text-xs`}><Link href={`/projects/${j.project_id}?tab=emails&draft=${j.draft_id}`} className="hover:text-accent">{j.subject}</Link></td>
-                  <td className={`${td} text-xs`}>{j.project_title}</td>
-                  <td className={`${td} text-xs`}>{j.provider === "mock" ? "Simulated" : "Gmail"} {j.account_email}</td>
-                  <td className={td}><Badge tone={statusTone(j.status)}>{label(j.status)}</Badge></td>
-                  <td className={`${td} tabular-nums`}>{j.attempts}</td>
-                  <td className={`${td} max-w-64 truncate font-mono text-[11px] text-muted`}>{j.last_error ?? j.provider_message_id ?? j.provider_draft_id ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <PageHeader title="Outbox" sub="Emails being sent and already sent." />
+      {uncertain > 0 && <div className="mb-4"><Notice tone="warn">{uncertain} email{uncertain > 1 ? "s" : ""} didn't confirm. Atlas is checking your Sent folder and won't resend unless it's sure it didn't go out.</Notice></div>}
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <Card>
-          <CardHeader title="Sent by Atlas" />
-          {!sent.length ? <Empty title="Nothing sent yet" /> : (
-            <Table><thead><tr>{["Sent", "To", "Subject", "Project"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-              <tbody>{sent.map((m) => <tr key={m.id}><td className={`${td} text-xs`}>{dateTime(m.sent_at)}</td><td className={`${td} text-xs`}>{m.to_email_normalized}</td><td className={`${td} max-w-56 truncate text-xs`}>{m.subject}</td><td className={`${td} text-xs`}>{m.project_title ?? "—"}</td></tr>)}</tbody>
-            </Table>
+          {!jobs.length ? <Empty icon={<Send size={22} />} title="Nothing sent yet">Emails you approve and send show up here.</Empty> : (
+            <ul className="divide-y divide-line">
+              {jobs.map((j) => {
+                const [txt, tone] = STATUS[j.status] ?? [j.status, "neutral"];
+                return (
+                  <li key={j.id}>
+                    <Link href={`/projects/${j.project_id}?tab=emails&draft=${j.draft_id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-panel-2/60">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px]"><span className="font-medium">{j.to_email}</span> <span className="text-muted">· {j.subject}</span></div>
+                        <div className="truncate text-xs text-muted">{j.action === "send" ? "Email" : "Saved to Gmail drafts"} · {j.project_title}{j.status === "failed" && j.last_error ? <span className="text-err"> · {j.last_error}</span> : null}</div>
+                      </div>
+                      <Badge tone={tone}>{j.action === "send" && j.status === "succeeded" ? "Sent" : txt}</Badge>
+                      <span className="w-14 text-right text-xs text-muted">{ago(j.updated_at)}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </Card>
-        <Card>
-          <CardHeader title="Scheduled follow-ups" sub="A follow-up draft is prepared (never sent) when due, unless the contact replied." />
-          {!followups.length ? <Empty title="No follow-ups scheduled" /> : (
-            <Table><thead><tr>{["Due", "Contact", "Project"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-              <tbody>{followups.map((f) => <tr key={f.id}><td className={`${td} text-xs`}>{dateTime(f.due_at)}</td><td className={`${td} text-xs`}>{f.full_name ?? "—"}</td><td className={`${td} text-xs`}>{f.project_title}</td></tr>)}</tbody>
-            </Table>
+        <Card className="self-start">
+          <CardHeader title="Follow-ups coming up" />
+          {!followups.length ? <p className="px-4 py-3 text-xs text-muted">None scheduled.</p> : (
+            <ul className="divide-y divide-line text-xs">
+              {followups.map((f) => <li key={f.id} className="flex justify-between gap-2 px-4 py-2"><span className="truncate">{f.full_name ?? "—"} <span className="text-muted">· {f.project_title}</span></span><span className="text-muted">{date(f.due_at)}</span></li>)}
+            </ul>
           )}
         </Card>
       </div>

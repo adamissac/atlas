@@ -17,7 +17,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
   const projects = await core.listProjects(sql, s.workspaceId, { includeArchived: true });
   return (
     <>
-      <PageHeader crumb="Operations / Activity log" title="Activity log" sub="Everything agents and you did, in order. Secrets and tokens are never logged." />
+      <PageHeader title="Activity log" sub="Everything that happened." />
       <div className="mb-4 flex gap-1 text-[13px]">
         {(["events", "notifications", "audit"] as const).map((v) => <Link key={v} href={`/activity?view=${v}`} className={cn("rounded-md px-3 py-1.5", v === view ? "bg-accent-soft font-medium" : "text-muted hover:text-fg")}>{v === "events" ? "Agent events" : v === "notifications" ? "Notifications" : "Audit trail"}</Link>)}
       </div>

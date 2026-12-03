@@ -33,10 +33,10 @@ export function Status({ state }: { state: ActionState }) {
   );
 }
 
-export function Submit({ children, variant = "primary", className, name, value, title }: { children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; className?: string; name?: string; value?: string; title?: string }) {
+export function Submit({ children, variant = "primary", className, name, value, title, disabled }: { children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; className?: string; name?: string; value?: string; title?: string; disabled?: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <Button type="submit" variant={variant} disabled={pending} className={className} name={name} value={value} title={title}>
+    <Button type="submit" variant={variant} disabled={pending || disabled} className={className} name={name} value={value} title={title}>
       {pending ? "Working…" : children}
     </Button>
   );

@@ -1,157 +1,159 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Check, ExternalLink, Paperclip, X } from "lucide-react";
 import { db, getDraft, listEmailAccounts } from "@atlas/core";
 import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
-import { Badge, Card, CardHeader, cn, Field, Input, Notice, Select, Textarea } from "./ui";
+import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
 import { dateTime, label, statusTone } from "@/lib/format";
 
 type Check_ = { name: string; status: "pass" | "warn" | "fail"; detail?: string };
 
-/** Full review surface for one draft: content, sources, validation, versions, approval and sending. */
+function Fold({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
+  return (
+    <details open={open} className="border-t border-line">
+      <summary className="cursor-pointer px-4 py-2.5 text-xs text-muted hover:text-fg">{title}</summary>
+      <div className="px-4 pb-4">{children}</div>
+    </details>
+  );
+}
+
+/** One email: what it says, what to do with it, and (folded away) why and how it was checked. */
 export async function DraftReview({ workspaceId, draftId }: { workspaceId: string; draftId: string }) {
   const sql = db();
   const d = await getDraft(sql, workspaceId, draftId).catch(() => null);
-  if (!d) return <Notice tone="err">Draft not found.</Notice>;
+  if (!d) return <Notice tone="err">Email not found.</Notice>;
   const accounts = (await listEmailAccounts(sql, workspaceId)).filter((a) => a.status === "connected");
-  const validation = (d.current.validation ?? {}) as { passed?: boolean; checks?: Check_[] };
+  const v = (d.current.validation ?? {}) as { passed?: boolean; checks?: Check_[] };
+  const checks = v.checks ?? [];
+  const problems = checks.filter((c) => c.status !== "pass");
   const approved = d.approvals.find((a) => a.draft_version_id === d.current.id && !a.revoked_at);
   const configured = (d.draft.email_config as { account_id?: string })?.account_id;
-  const defaultAccount = accounts.find((a) => a.id === configured)?.id ?? accounts[0]?.id ?? "";
+  const account = accounts.find((a) => a.id === configured)?.id ?? accounts[0]?.id ?? "";
   const live = ["queued", "sending", "sent", "uncertain"].includes(d.draft.status);
-  const editable = !live && d.draft.status !== "superseded";
+  const editable = !live && !["superseded", "rejected"].includes(d.draft.status);
+  const lastSend = d.outbox.find((o) => o.action === "send");
+  const inMailbox = d.outbox.some((o) => o.action === "provider_draft" && o.status === "succeeded" && o.draft_version_id === d.current.id);
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader
-          title={<span className="flex items-center gap-2">{d.current.subject}<Badge tone={statusTone(d.draft.status)}>{label(d.draft.status)}</Badge></span>}
-          sub={<>{label(d.draft.kind)} · {d.draft.project_title} · version {d.current.version} ({d.current.generated_by === "ai" ? "AI-generated" : "edited by you"}) · {dateTime(d.current.created_at)}</>}
-        />
-        <div className="space-y-3 p-4">
-          <div className="grid gap-1 text-[13px]">
-            <div><span className="inline-block w-16 text-muted">To</span>{d.current.to_email}{d.draft.contact_name && <span className="text-muted"> — {d.draft.contact_name}{d.draft.organization ? `, ${d.draft.organization}` : ""}</span>}</div>
-            <div><span className="inline-block w-16 text-muted">Subject</span>{d.current.subject}</div>
-          </div>
-          <pre className="max-h-[420px] overflow-auto rounded-md border border-line bg-panel-2/50 p-3 font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>
-          <div className="flex flex-wrap gap-2">
-            {d.attachments.length ? d.attachments.map((a) => (
-              <a key={a.document_version_id} href={`/api/files/${a.document_version_id}?inline=1`} target="_blank" className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:border-accent">
-                <Paperclip size={12} /> {a.filename} <span className="text-muted">sha256 {String(a.sha256).slice(0, 8)}</span>
-              </a>
-            )) : <span className="text-xs text-muted">No attachments</span>}
-          </div>
-          {d.current.rationale && <p className="text-xs text-muted"><span className="font-medium text-fg">Why this person: </span>{d.current.rationale}</p>}
+    <Card>
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium">{d.draft.contact_name ?? d.current.to_email}{d.draft.organization && <span className="font-normal text-muted"> · {d.draft.organization}</span>}</div>
+          <div className="text-xs text-muted">{d.current.to_email}</div>
         </div>
-      </Card>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader title="Validation" sub={validation.passed ? "All blocking checks passed" : "Blocking issues must be fixed before approval"} />
-          <ul className="space-y-1.5 p-4 text-xs">
-            {(validation.checks ?? []).map((c) => (
-              <li key={c.name} className={cn("flex items-start gap-2", c.status === "pass" ? "text-muted" : c.status === "warn" ? "text-warn" : "text-err")}>
-                {c.status === "pass" ? <Check size={13} className="mt-px text-ok" /> : <X size={13} className="mt-px" />}
-                <span><span className="text-fg">{c.name}</span>{c.detail ? ` — ${c.detail}` : ""}</span>
-              </li>
-            ))}
-            {!validation.checks?.length && <li className="text-muted">No validation recorded.</li>}
-          </ul>
-        </Card>
-        <Card>
-          <CardHeader title="Sources used" sub="Claims the agent relied on, with their verification status" />
-          <ul className="max-h-72 space-y-2 overflow-y-auto p-4 text-xs">
-            {d.claims.map((c) => (
-              <li key={c.id}>
-                <div className="flex items-start gap-2"><Badge tone={c.verification_status === "verified" ? "ok" : c.verification_status === "rejected" ? "err" : "warn"}>{label(c.verification_status)}</Badge><span>{c.claim}</span></div>
-                <a href={c.source_url} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-muted hover:text-accent">{c.source_title || c.source_url}<ExternalLink size={10} /></a>
-              </li>
-            ))}
-            {!d.claims.length && <li className="text-muted">No research claims are attached to this draft.</li>}
-          </ul>
-        </Card>
+        <Badge tone={statusTone(d.draft.status)}>{d.draft.status === "pending_approval" ? "Needs your OK" : label(d.draft.status)}</Badge>
       </div>
 
-      <Card>
-        <CardHeader title="Decision" sub={approved ? `Version ${d.current.version} approved ${dateTime(approved.created_at)} — bound to its content hash` : "Approval applies only to this exact version; any edit requires re-approval."} />
-        <div className="space-y-4 p-4">
-          <div className="flex flex-wrap items-start gap-2">
-            {editable && !approved && validation.passed === false && <span className="self-center text-xs text-err">Fix the failing checks (edit or regenerate) before approving.</span>}
-            {editable && !approved && validation.passed !== false && (
-              <ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">
-                Approve version {d.current.version}
-              </ActionButton>
-            )}
-            {approved && accounts.length > 0 && !live && (
-              <ActionForm action={sendDraftAction} hidden={{ draftId: d.draft.id, confirm: "yes" }} confirm={`Send this email to ${d.current.to_email} now? This sends a real email from the selected account.`} className="flex items-center gap-2">
-                <Select name="accountId" defaultValue={defaultAccount} className="w-64">{accounts.map((a) => <option key={a.id} value={a.id}>{a.provider === "mock" ? "Simulated" : "Gmail"} — {a.email}</option>)}</Select>
-                <Submit variant="primary">Send approved email</Submit>
-              </ActionForm>
-            )}
-            {accounts.length > 0 && editable && (
-              <ActionForm action={saveProviderDraftAction} hidden={{ draftId: d.draft.id }} className="flex items-center gap-2">
-                <input type="hidden" name="accountId" value={defaultAccount} />
-                <Submit variant="secondary" title="Creates a draft in your mailbox; nothing is sent">Save to mailbox drafts</Submit>
-              </ActionForm>
-            )}
-            {!accounts.length && <span className="text-xs text-muted">Connect a mailbox in <Link href="/integrations" className="underline">Integrations</Link> to save drafts or send.</span>}
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+        {editable && !approved && v.passed !== false && (
+          <ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">Approve</ActionButton>
+        )}
+        {editable && !approved && v.passed === false && <span className="text-xs text-err">Fix the problems below before approving.</span>}
+        {approved && !live && accounts.length > 0 && (
+          <ActionForm action={sendDraftAction} hidden={{ draftId: d.draft.id, confirm: "yes", accountId: account }} confirm={`Send this email to ${d.current.to_email} now?`} className="inline-block">
+            <Submit variant="primary">Send</Submit>
+          </ActionForm>
+        )}
+        {approved && !live && !accounts.length && <span className="text-xs text-muted"><Link href="/integrations" className="underline">Connect Gmail</Link> to send.</span>}
+        {editable && accounts.length > 0 && !inMailbox && (
+          <ActionForm action={saveProviderDraftAction} hidden={{ draftId: d.draft.id, accountId: account }} className="inline-block">
+            <Submit variant="secondary" title="Puts it in your Gmail drafts. Doesn't send.">Save to Gmail drafts</Submit>
+          </ActionForm>
+        )}
+        {inMailbox && !live && <span className="text-xs text-muted">Also in your mailbox drafts</span>}
+        {lastSend && (
+          <span className="text-xs text-muted">
+            {lastSend.status === "succeeded" ? `Sent ${dateTime(lastSend.updated_at)}` : lastSend.status === "uncertain" ? "Checking whether it went out…" : lastSend.status === "failed" ? `Couldn't send: ${lastSend.last_error ?? "unknown error"}` : "Sending…"}
+          </span>
+        )}
+      </div>
+
+      <div className="space-y-3 border-t border-line px-4 py-4">
+        <div className="text-[13px] font-medium">{d.current.subject}</div>
+        <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>
+        {d.attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {d.attachments.map((a) => (
+              <a key={a.document_version_id} href={`/api/files/${a.document_version_id}?inline=1`} target="_blank" className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:border-accent">
+                <Paperclip size={12} /> {a.filename}
+              </a>
+            ))}
           </div>
-          {d.outbox.length > 0 && (
-            <div className="space-y-1 text-xs">
-              {d.outbox.map((o) => (
-                <div key={o.id} className="flex flex-wrap items-center gap-2">
-                  <Badge tone={statusTone(o.status)}>{label(o.action)}: {label(o.status)}</Badge>
-                  <span className="text-muted">{dateTime(o.updated_at)} · attempts {o.attempts}{o.provider_message_id ? ` · provider id ${o.provider_message_id}` : ""}{o.last_error ? ` · ${o.last_error}` : ""}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {editable && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <details className="rounded-md border border-line">
-                <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Edit (creates version {d.versions.length + 1})</summary>
-                <ActionForm action={editDraftAction} hidden={{ draftId: d.draft.id }} className="space-y-2 p-3">
-                  <Field label="Subject"><Input name="subject" defaultValue={d.current.subject} /></Field>
-                  <Field label="Body"><Textarea name="body" rows={12} defaultValue={d.current.body_text} /></Field>
-                  <Submit>Save new version</Submit>
-                </ActionForm>
-              </details>
-              <div className="space-y-3">
-                <details className="rounded-md border border-line">
-                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Regenerate with instructions</summary>
-                  <ActionForm action={regenerateDraftAction} hidden={{ draftId: d.draft.id }} className="space-y-2 p-3">
-                    <Textarea name="instructions" rows={3} placeholder="e.g. shorter, mention the 2025 paper, less formal" />
-                    <Submit variant="secondary">Queue regeneration</Submit>
-                  </ActionForm>
-                </details>
-                <details className="rounded-md border border-line">
-                  <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Reject</summary>
-                  <ActionForm action={rejectDraftAction} hidden={{ draftId: d.draft.id }} className="space-y-2 p-3">
-                    <Input name="reason" placeholder="Reason (kept in the record)" />
-                    <Submit variant="danger">Reject draft</Submit>
-                  </ActionForm>
-                </details>
-              </div>
-            </div>
-          )}
-        </div>
-      </Card>
+        )}
+      </div>
+
+      {editable && (
+        <>
+          <Fold title="Edit">
+            <ActionForm action={editDraftAction} hidden={{ draftId: d.draft.id }} className="space-y-2">
+              <Input name="subject" defaultValue={d.current.subject} />
+              <Textarea name="body" rows={12} defaultValue={d.current.body_text} />
+              <Submit>Save changes</Submit>
+            </ActionForm>
+          </Fold>
+          <Fold title="Ask the AI to rewrite it">
+            <ActionForm action={regenerateDraftAction} hidden={{ draftId: d.draft.id }} className="flex gap-2">
+              <Input name="instructions" placeholder="e.g. shorter, more casual" />
+              <Submit variant="secondary">Rewrite</Submit>
+            </ActionForm>
+          </Fold>
+        </>
+      )}
+
+      <Fold
+        open={problems.some((p) => p.status === "fail")}
+        title={problems.length
+          ? <span className={problems.some((p) => p.status === "fail") ? "text-err" : "text-warn"}>{problems.length} thing{problems.length > 1 ? "s" : ""} to check</span>
+          : <span className="inline-flex items-center gap-1"><Check size={12} className="text-ok" /> All checks passed</span>}
+      >
+        <ul className="space-y-1 text-xs">
+          {checks.map((c) => (
+            <li key={c.name} className={cn("flex items-start gap-2", c.status === "pass" ? "text-muted" : c.status === "warn" ? "text-warn" : "text-err")}>
+              {c.status === "pass" ? <Check size={13} className="mt-px shrink-0 text-ok" /> : <X size={13} className="mt-px shrink-0" />}
+              <span><span className="text-fg">{c.name}</span>{c.detail ? ` — ${c.detail}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      </Fold>
+
+      {(d.claims.length > 0 || d.current.rationale) && (
+        <Fold title={`Why this person${d.claims.length ? ` · ${d.claims.length} sources` : ""}`}>
+          {d.current.rationale && <p className="mb-2 text-xs whitespace-pre-wrap text-muted">{d.current.rationale}</p>}
+          <ul className="space-y-1.5 text-xs">
+            {d.claims.map((c) => (
+              <li key={c.id} className="flex items-start gap-2">
+                {c.verification_status === "verified" ? <Check size={13} className="mt-px shrink-0 text-ok" /> : <span className="mt-px w-[13px] shrink-0 text-center text-warn">?</span>}
+                <span>{c.claim} <a href={c.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-muted hover:text-accent">source<ExternalLink size={10} /></a></span>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
 
       {d.versions.length > 1 && (
-        <Card>
-          <CardHeader title="Version history" sub="Versions are immutable" />
-          <ul className="divide-y divide-line text-xs">
-            {d.versions.map((v) => (
-              <li key={v.id} className="px-4 py-2">
+        <Fold title={`Earlier versions (${d.versions.length - 1})`}>
+          <ul className="space-y-2 text-xs">
+            {d.versions.slice(1).map((ver) => (
+              <li key={ver.id}>
                 <details>
-                  <summary className="cursor-pointer">v{v.version} · {v.generated_by === "ai" ? "AI" : "You"} · {dateTime(v.created_at)} · {v.subject}{d.approvals.some((a) => a.draft_version_id === v.id && !a.revoked_at) && <Badge tone="ok" className="ml-2">approved</Badge>}</summary>
-                  <pre className="mt-2 font-sans whitespace-pre-wrap text-muted">{v.body_text}</pre>
+                  <summary className="cursor-pointer text-muted">v{ver.version} · {ver.generated_by === "ai" ? "AI" : "You"} · {dateTime(ver.created_at)}</summary>
+                  <pre className="mt-1 font-sans whitespace-pre-wrap text-muted">{ver.body_text}</pre>
                 </details>
               </li>
             ))}
           </ul>
-        </Card>
+        </Fold>
       )}
-    </div>
+
+      {editable && (
+        <Fold title="Reject">
+          <ActionForm action={rejectDraftAction} hidden={{ draftId: d.draft.id }} className="flex gap-2">
+            <Input name="reason" placeholder="Reason (optional)" />
+            <Submit variant="danger">Reject</Submit>
+          </ActionForm>
+        </Fold>
+      )}
+    </Card>
   );
 }
