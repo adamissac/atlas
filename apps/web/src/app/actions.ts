@@ -180,6 +180,16 @@ export async function answerQuestionAction(_: ActionState, fd: FormData) {
   });
 }
 
+/** Chats the owner picked from their own ChatGPT export. Each is read for lasting facts and preferences, which wait in Memory to be checked. */
+export async function importChatsAction(texts: string[]): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  const chats = (Array.isArray(texts) ? texts : []).filter((t) => typeof t === "string" && t.trim().length >= 40).slice(0, 5);
+  if (!chats.length) return { error: "Tick at least one chat." };
+  for (const t of chats) await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "memory.extract", payload: { text: t.slice(0, 60_000) }, priority: 30, maxAttempts: 2 });
+  revalidatePath("/profile");
+  return {};
+}
+
 export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {

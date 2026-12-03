@@ -2,6 +2,7 @@ import Link from "next/link";
 import * as core from "@atlas/core";
 import { factAction, linksAction, memoryAction, updateProfileAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
+import { ChatGPTImport } from "@/components/chatgpt-import";
 import { Uploader } from "@/components/uploader";
 import { Badge, Card, CardHeader, Field, Input, PageHeader, SectionTabs, Textarea } from "@/components/ui";
 import { label } from "@/lib/format";
@@ -60,6 +61,7 @@ export default async function Memory() {
             <Textarea name="text" rows={5} required placeholder="Paste here. Atlas pulls out the lasting facts and preferences about you. You check each one before it is used" />
             <Submit variant="secondary">Find what to remember</Submit>
           </ActionForm>
+          <ChatGPTImport />
         </Card>
 
         <Card>
