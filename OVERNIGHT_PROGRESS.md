@@ -141,6 +141,9 @@ simulated mailbox that cannot send.
   saved (diff fold appeared, "3 things to check": length, no paper named, duplicate check coverage) and approved. About 20 s later
   the project's Ask Atlas showed "You changed my draft to Jeannette Bohg before approving it. Should I write that way from now
   on? Remember: Keep outreach emails short and direct." with Yes / No. Clicking Yes saved it to memory.
+- Real AI, apartment search: "2 bedroom apartments near georgia tech under 2500 a month, need the listing links" → read as a
+  listings project; 3 units with address and rent ($2,021, $1,790, $1,780). Two verified by re-opening the property's own page;
+  one marked unverified (quote not confirmed on the listing site). Each says fees and current availability are unknown.
 - Real AI, a request that is mostly a link: "labs like this one https://autolab.berkeley.edu/ - find 3 more n tell me what makes
   each different" → "Labs Similar to Berkeley AUTOLab", research (not outreach), topics taken from the page (grasping,
   manipulation, robotics theory with deep learning), stop after 3, AUTOLab itself excluded; assumptions listed, no question.

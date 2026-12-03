@@ -113,7 +113,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 | Item | State | Note |
 |---|---|---|
-| One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships. Recruiter project created from "like this but for recruiters". No real run for investors or apartments |
+| One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships, an apartment search. Recruiter project created from "like this but for recruiters". No real run for investors |
 
 ## Also found and fixed during the real runs
 
