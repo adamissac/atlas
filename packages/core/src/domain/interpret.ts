@@ -113,7 +113,10 @@ You turn a rough request into a project plan. The user writes the way they text:
     throw e;
   }
   const understanding: Understanding = { summary: b.objective, assumptions: b.assumptions, question: b.question, by: "ai", at: new Date().toISOString() };
-  if (started) {
+  // The reading may arrive minutes later (the Mac was off). If work has started, or the user has edited the project since
+  // creating it, their version stands: only the understanding is recorded.
+  const [now] = await sql`select updated_at - created_at > interval '2 seconds' as edited, workflow from projects where id = ${projectId}`;
+  if (started || now.edited) {
     await sql`update projects set understanding = ${sql.json(understanding as never)} where id = ${projectId}`;
     return;
   }
@@ -125,9 +128,12 @@ You turn a rough request into a project plan. The user writes the way they text:
   if (b.exclude) targets.exclusion_criteria = b.exclude;
   const exec = { ...p.execution_config, mode: b.workflow === "outreach" ? "research_and_drafts" : "research_only", ...(b.how_many && b.how_many > 0 ? { max_qualified_total: Math.min(1000, Math.round(b.how_many)) } : {}) };
   const email = { ...p.email_config, ...(b.tone ? { tone: b.tone.slice(0, 200) } : {}) };
+  // updated_at is left alone on purpose: it marks the user's edits, and this is not one.
   await sql`update projects set title = ${b.title.slice(0, 200)}, workflow = ${b.workflow}, objective = ${b.objective}, targets = ${sql.json(targets)},
-    execution_config = ${sql.json(exec as never)}, email_config = ${sql.json(email as never)}, understanding = ${sql.json(understanding as never)}, updated_at = now()
+    execution_config = ${sql.json(exec as never)}, email_config = ${sql.json(email as never)}, understanding = ${sql.json(understanding as never)}
     where id = ${projectId} and workspace_id = ${workspaceId}`;
+  // A project that only now turned out to be outreach has not yet looked through the mailbox for past contact.
+  if (b.workflow === "outreach" && now.workflow !== "outreach") await (await import("../email/backfill")).startProjectBackfill(sql, workspaceId, projectId);
   if (b.instructions.trim()) await savePromptVersion(sql, workspaceId, projectId, b.instructions.trim(), "Written by Atlas from your request");
   await emitEvent(sql, { workspaceId, projectId, type: "project.understood", message: b.question ? `Atlas has a question about “${b.title}”: ${b.question}` : `Atlas read your request: ${b.title}` });
 }

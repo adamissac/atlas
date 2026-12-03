@@ -7,21 +7,33 @@ const STOP = new Set(("a an and are as at be been but by can could did do does d
 const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing email emails never ever again anymore stop avoid future project".split(" "));
 
 export function words(text: string): string[] {
-  return text.toLowerCase().replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+  // Apostrophes go first, so "don't" is one word ("dont", a stop word) and not "don" plus "t".
+  return text.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
 }
 /** Content words, in order, without repeats. */
 export function keywords(text: string, max = 24): string[] {
   return [...new Set(words(text).filter((w) => w.length >= 3 && !STOP.has(w)))].slice(0, max);
 }
-const stem = (w: string) => w.replace(/(ing|ed|es|s)$/, "");
+/** Light stemming so "classes" matches "class" and "emails" matches "email". Never shortens a word below three letters. */
+const stem = (w: string) => {
+  let s = w.replace(/(ing|ed)$/, (m) => (w.length - m.length >= 3 ? "" : m));
+  if (/(s|x|z|ch|sh)es$/.test(s)) s = s.slice(0, -2);
+  else if (s.endsWith("s") && !s.endsWith("ss") && s.length > 3) s = s.slice(0, -1);
+  return s;
+};
 
-/** Which "never mention" rules a text breaks. A rule is broken when all of its subject words appear. */
+/**
+ * Which "never mention" rules a text breaks. A rule may list several things ("my GPA or my SAT score"); it is broken when
+ * every subject word of any one of them appears in the same sentence. One sentence, so "my current job" is not triggered
+ * by "current" in one paragraph and "job" in another.
+ */
 export function exclusionHits(body: string, exclusions: string[]): string[] {
-  const have = new Set(words(body).map(stem));
-  return exclusions.filter((x) => {
-    const subject = keywords(x).filter((w) => !VERBS.has(w)).slice(0, 4);
-    return subject.length > 0 && subject.every((w) => have.has(stem(w)));
-  });
+  const sentences = body.split(/(?<=[.!?])\s+|\n+/).map((t) => new Set(words(t).map(stem)));
+  return exclusions.filter((rule) =>
+    rule.split(/[,;]|\bor\b|\band\b/i).some((part) => {
+      const subject = keywords(part).filter((w) => !VERBS.has(w)).slice(0, 4).map(stem);
+      return subject.length > 0 && sentences.some((have) => subject.every((w) => have.has(w)));
+    }));
 }
 
 /** Share of a claim's content words found in the best-matching source text (0..1). */

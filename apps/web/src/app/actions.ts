@@ -173,12 +173,10 @@ export async function createFromBriefAction(brief: string, documentIds: string[]
   }
 }
 
-export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; projectId?: string | null; error?: string }> {
+export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {
-    const id = await core.postAssistantMessage(db(), ctx.workspaceId, text, context);
-    const [m] = await db()`select project_id from agent_messages where id = ${id}`;
-    return { id, projectId: m.project_id };
+    return { id: await core.postAssistantMessage(db(), ctx.workspaceId, text, context) };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -201,7 +199,9 @@ export async function newChatAction(projectId: string | null): Promise<{ error?:
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();
-  const [m] = await db()`update agent_messages set status = 'new' where id = ${messageId} and workspace_id = ${ctx.workspaceId} and role = 'user' and status = 'failed' returning id, project_id`;
+  // Failed, or stuck for ten minutes (the worker died while answering).
+  const [m] = await db()`update agent_messages set status = 'new' where id = ${messageId} and workspace_id = ${ctx.workspaceId} and role = 'user'
+    and (status = 'failed' or (status in ('new', 'pending_answer') and created_at < now() - interval '10 minutes')) returning id, project_id`;
   if (!m) return { error: "Nothing to retry." };
   await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: m.project_id, type: "agent.chat", payload: { messageId: m.id }, priority: 5, maxAttempts: 3 });
   return {};
@@ -223,13 +223,19 @@ export async function memoryAction(_: ActionState, fd: FormData) {
       const lines = s(fd, "text").split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l.length >= 3).slice(0, 60);
       if (!lines.length) throw new Error("Write at least one line.");
       for (const l of lines) {
-        const idNew = await core.remember(db(), ctx.workspaceId, { kind: "fact", text: l.slice(0, 2000), source: "pasted", status: "pending_review" });
-        if (fd.get("is_private") === "on") await db()`update profile_facts set is_private = true where id = ${idNew}`;
+        await core.remember(db(), ctx.workspaceId, { kind: "fact", text: l.slice(0, 2000), source: "pasted", status: "pending_review", isPrivate: fd.get("is_private") === "on" });
       }
       return done(`${lines.length} added. Check them above, then confirm`);
     }
     if (op === "toggle") await db()`update profile_facts set enabled = not enabled, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
-    else if (op === "edit") await db()`update profile_facts set value = ${s(fd, "text")}, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "edit") {
+      // A name Atlas made from the old text is remade from the new text, so the old wording does not live on as the item's name.
+      const text = s(fd, "text");
+      if (!text) throw new Error("Write something, or delete the item.");
+      await db()`update profile_facts set value = ${text}, updated_at = now(),
+        label = case when label = left(regexp_replace(value, '\\s+', ' ', 'g'), 80) then left(regexp_replace(${text}, '\\s+', ' ', 'g'), 80) else label end
+        where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    }
     else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else throw new Error("Unknown operation");
     return done("Saved");

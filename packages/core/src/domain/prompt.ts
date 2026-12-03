@@ -61,7 +61,7 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   const profileLines = [
     profile.full_name && `Name: ${profile.full_name}`,
     profile.headline && `Headline: ${profile.headline}`,
-    ...memory.facts.map((f) => `[${f.section}] ${f.label}: ${f.value}`),
+    ...memory.facts.map((f) => (f.value.replace(/\s+/g, " ").startsWith(f.label) ? `[${f.section}] ${f.value}` : `[${f.section}] ${f.label}: ${f.value}`)),
   ].filter(Boolean);
   const overrides = Object.entries(pc ?? {}).filter(([k, v]) => k !== "exclude" && String(v ?? "").trim());
   if (overrides.length) profileLines.push(...overrides.map(([k, v]) => `[project-specific] ${k.replace(/_/g, " ")}: ${v}`));
@@ -101,6 +101,6 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   const text = sections.map((s) => `## ${s.title}\n${s.body}`).join("\n\n");
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => `${f.label}: ${f.value}`), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean) },
   };
 }

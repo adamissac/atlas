@@ -8,14 +8,15 @@ import { askAtlasAction, newChatAction, resolveAtlasAction, retryAtlasAction } f
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
-type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; actions: Act[] };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; actions: Act[] };
 type Project = { id: string; title: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Turns [name](/path) into a link inside Atlas, and [name](https://…) into a link that opens in a new tab. Anything else stays text. */
 function rich(text: string): ReactNode[] {
-  return text.split(/(\[[^\]\n]+\]\((?:\/|https:\/\/)[^)\s]*\))/g).map((part, i) => {
-    const m = part.match(/^\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]*)\)$/);
+  // A path must start with one slash and a letter (so "//host" and "/\\host" are not links), and never point at /api/.
+  return text.split(/(\[[^\]\n]+\]\((?:\/(?!api\/)[a-z][^)\s]*|https:\/\/[^)\s]+)\))/g).map((part, i) => {
+    const m = part.match(/^\[([^\]]+)\]\((\/(?!api\/)[a-z][^)\s]*|https:\/\/[^)\s]+)\)$/);
     if (!m) return <Fragment key={i}>{part}</Fragment>;
     return m[2].startsWith("/")
       ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link>
@@ -46,9 +47,9 @@ function useContext(projects: Project[]) {
 export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: () => void }) {
   const router = useRouter();
   const { ctx, label, project, thing } = useContext(projects);
-  // A selected email or conversation belongs to a project the address bar doesn't name; the server tells us which.
-  const [resolved, setResolved] = useState<{ path: string; projectId: string | null } | null>(null);
-  const threadProject = ctx.projectId ?? (resolved?.path === ctx.path ? resolved.projectId : null) ?? null;
+  // Which conversation this is follows from what is selected; the server works it out and tells us the project.
+  const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
+  const [threadProject, setThreadProject] = useState<string | null>(ctx.projectId ?? null);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [macOnline, setMacOnline] = useState(true);
   const [text, setText] = useState("");
@@ -59,18 +60,22 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const r = await fetch(`/api/assistant${threadProject ? `?project=${threadProject}` : ""}`, { cache: "no-store", signal });
+      const r = await fetch(`/api/assistant${where ? `?${where}` : ""}`, { cache: "no-store", signal });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
       setMessages(j.messages);
+      setThreadProject(j.projectId);
       setMacOnline(j.macOnline);
       setError("");
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
     }
-  }, [threadProject]);
+  }, [where]);
 
-  const waiting = !!messages?.some((m) => m.role === "user" && m.status === "new");
+  // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
+  const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
+  const stuck = (m: Message) => pending(m) && m.stale;
+  const waiting = !!messages?.some((m) => pending(m) && !stuck(m));
   const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
   useEffect(() => {
     setMessages(null);
@@ -103,8 +108,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     setBusy(false);
     if (r.error) return setError(r.error);
     setText("");
-    if (!ctx.projectId && r.projectId) setResolved({ path: ctx.path, projectId: r.projectId });
-    else await load();
+    await load();
   }
   async function answer(a: Act, accept: boolean) {
     const r = await resolveAtlasAction(a.id, accept);
@@ -142,7 +146,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         {messages?.map((m) => (
           <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
-            {m.role === "user" && m.status === "failed" && (
+            {m.role === "user" && (m.status === "failed" || stuck(m)) && (
               <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
             )}
             {m.actions.map((a) => (
