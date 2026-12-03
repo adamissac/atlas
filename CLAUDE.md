@@ -2,6 +2,13 @@
 
 Guidance for AI coding agents working in this repository.
 
+## Current direction (read first; updated 2026-12-03)
+
+- Atlas is a **personal, single-user app that runs on the owner's Mac** (`./atlas start`), using their ChatGPT plan
+  through Sign in with ChatGPT / Codex. It is **not** a hosted multi-tenant SaaS. Hosted work is paused (see `HOSTED.md`).
+- Branch `remediation`. Never push to `main`. More than one Claude session works here: commit small, `git pull --rebase`
+  before every push, never force-push, and note what you're doing in `STATUS.md`.
+
 ## Layout
 
 - `packages/core/src`: all business logic (`db`, `domain`, `email`, `ai`, `research`, `workflow`, `security`, `storage`). Exported as TypeScript source via `@atlas/core` (`"./*": "./src/*.ts"`); `src/index.ts` re-exports everything.
