@@ -217,3 +217,21 @@ describe("Google token client auth", () => {
     expect(decoded).toBe("id+1.apps.googleusercontent.com:s%2Fe%3Ac%2Br");
   });
 });
+
+
+describe("rough project briefs", () => {
+  it("preserves informal prompts without requiring redundant fields or attachments", async () => {
+    const { normalizeProjectBrief } = await import("../src/domain/projects");
+    const rough = "find labs doing llm optimization, be nice, use my resume if selected";
+    const p = normalizeProjectBrief({ title: "", master_prompt: rough });
+    expect(p.master_prompt).toBe(rough);
+    expect(p.objective).toBe(rough);
+    expect(p.title).toBe(rough);
+    expect(p.documents).toBeUndefined();
+  });
+  it("allows an unfinished named project and refuses an entirely empty one", async () => {
+    const { normalizeProjectBrief } = await import("../src/domain/projects");
+    expect(normalizeProjectBrief({ title: "Later" }).master_prompt).toBe("");
+    expect(() => normalizeProjectBrief({ title: "" })).toThrow(/describe/);
+  });
+});
