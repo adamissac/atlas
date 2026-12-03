@@ -13,7 +13,7 @@ _Last updated: 2026-12-03_
 | Resource | Where | Notes |
 |---|---|---|
 | Postgres databases `atlas`, `atlas_test` | Local Postgres inside the development container | Development only, not on your machine |
-| GitHub repository | Public repo on the owner's GitHub account | Source code only; no secrets, `.env`, uploads or personal files |
+| GitHub repository | Private repo `adamissac/atlas` | Source code only; no secrets, `.env`, uploads or personal files |
 
 **No cloud resources were created.** Nothing was created, changed or deleted in Supabase, Vercel, Railway or Google Cloud. Existing accounts were only inspected read-only and left untouched.
 
