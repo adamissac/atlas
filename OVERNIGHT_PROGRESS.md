@@ -14,6 +14,17 @@ simulated mailbox that cannot send.
   (the AI provider interface takes text only).
 - No independent review after commit `09de838`: review agents are blocked by an API usage limit until 2027-01-01.
 
+## Why work stops here (21:32Z)
+
+What is left cannot be done safely from this session:
+- **Independent review** of code after `09de838`: needs a review agent; the API usage limit blocks them until it is raised. Owner only.
+- **Streaming answers**: the ChatGPT-plan path (Codex SDK) hands back a reply only when it is complete, and answers travel through
+  the job queue. Real streaming needs a different transport, not a tweak. The panel shows the real step in progress instead.
+- **A screenshot as a request**: the AI provider interface in this codebase takes text only. Needs image input added to both providers.
+- **Bulk actions on people**: every useful one (approve, send, reject several) touches the approval rules that must stay one email at a time.
+- **Rows still "Part" in CHECKLIST.md** each name their gap; the rest need your real mailbox, your real data, or your judgement
+  of the writing.
+
 ## Rules for tonight
 
 - No real email, no paid service, no production data change, no deploy of unreviewed work.
