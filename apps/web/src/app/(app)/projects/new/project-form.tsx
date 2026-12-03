@@ -14,6 +14,8 @@ type Props = {
   templates: ProjectTemplate[]; savedPrompts: { id: string; name: string; content: string }[]; documents: Doc[];
   accounts: { id: string; email: string }[]; providers: Record<string, string>; openaiModels: string[];
   profile: { name: string; signature: string; facts: number; links: number; hasResume: boolean }; workerOnline: boolean;
+  /** Unsaved entries are kept in this browser under a key that belongs to this workspace only. */
+  storageKey: string;
 };
 
 type Workflow = "outreach" | "research" | "opportunities";
@@ -47,7 +49,6 @@ const PERSONAL: [string, string][] = [["academic_standing", "Your year or status
 const ABOUT_YOU: [string, string, string][] = [["accomplishments", "Mention this in these emails", "e.g. my optimizer benchmark project"], ["exclude", "Never mention", "e.g. my GPA"]];
 const USAGE: [string, string][] = [["required_attachment", "Attach to every email"], ["optional_attachment", "Attach if useful"], ["context", "AI reads it, no attachment"]];
 const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["openai_api", "OpenAI API", "Paid per use, needs a budget"], ["simulated", "Test mode", "Fictional data"]] as const;
-const DRAFT_KEY = "atlas:new-project";
 
 function Section({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
@@ -69,10 +70,10 @@ export function ProjectForm(props: Props) {
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
 
   useEffect(() => {
-    const saved = localStorage.getItem(DRAFT_KEY);
+    const saved = localStorage.getItem(props.storageKey);
     if (saved) try { const v = JSON.parse(saved); setF((x) => ({ ...x, ...v, account_id: props.accounts.some((a) => a.id === v.account_id) ? v.account_id : x.account_id })); } catch { /* ignore */ }
-  }, [props.accounts]);
-  useEffect(() => { localStorage.setItem(DRAFT_KEY, JSON.stringify(f)); }, [f]);
+  }, [props.accounts, props.storageKey]);
+  useEffect(() => { localStorage.setItem(props.storageKey, JSON.stringify(f)); }, [f, props.storageKey]);
 
   const applyTemplate = (key: string) => {
     const t = props.templates.find((x) => x.key === key);
@@ -93,6 +94,7 @@ export function ProjectForm(props: Props) {
   const drafts = outreach && f.mode !== "research_only";
   const issues = useMemo(() => validate(f, props, drafts), [f, props, drafts]);
   const blocking = issues.filter((i) => i.level === "error");
+  const hasBrief = !!(f.title.trim() || f.objective.trim() || f.master_prompt.trim());
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
@@ -132,7 +134,7 @@ export function ProjectForm(props: Props) {
     });
     setBusy(false);
     if (r.error) return setError(r.error);
-    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem(props.storageKey);
     router.push(`/projects/${r.id}`);
   }
 
@@ -154,8 +156,8 @@ export function ProjectForm(props: Props) {
       </div>
       <Card>
         <Section title="Project">
-          <Field label="Title"><Input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Summer research 2027" /></Field>
-          <Field label="Goal"><Textarea rows={2} value={f.objective} onChange={(e) => set({ objective: e.target.value })} placeholder="e.g. Join an AI research lab as an undergrad this summer" /></Field>
+          <Field label="Title"><Input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="Optional. Atlas can name it from your goal" /></Field>
+          <Field label="Goal"><Textarea rows={2} value={f.objective} onChange={(e) => set({ objective: e.target.value })} placeholder="Write what you want, even as rough notes" /></Field>
         </Section>
 
         <Section title={TARGETS[f.workflow].title}>
@@ -288,7 +290,7 @@ export function ProjectForm(props: Props) {
           )}
           {error && <p className="text-xs text-err">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" disabled={busy || blocking.length > 0} onClick={() => submit(false)}>Save without starting</Button>
+            <Button type="button" disabled={busy || !hasBrief} onClick={() => submit(false)}>Save without starting</Button>
             <Button type="button" variant="primary" disabled={busy || blocking.length > 0} onClick={() => submit(true)}>Create and start</Button>
           </div>
         </div>
@@ -313,13 +315,7 @@ type Form = ReturnType<typeof initial>;
 /** Errors block creation; warnings don't (the project waits until the missing piece is set up). */
 function validate(f: Form, p: Props, drafts: boolean) {
   const out: { level: "warn" | "error"; text: string }[] = [];
-  if (!f.title.trim()) out.push({ level: "error", text: "Add a title." });
-  if (!f.objective.trim()) out.push({ level: "error", text: "Add a goal." });
-  const t = TARGETS[f.workflow];
-  if (!t.fields.some(([k]) => f.targets[k]?.trim())) out.push({ level: "error", text: `${t.title}: fill in at least one of ${t.fields.map(([, l]) => l).join(", ")}.` });
-  if (!f.master_prompt.trim()) out.push({ level: "error", text: "Add instructions for the AI, or pick a template." });
-  if (drafts && !Object.values(f.docUsage).some(Boolean)) out.push({ level: "error", text: "Tick at least one file (usually your résumé)." });
-  if (drafts && !p.profile.facts && !p.profile.hasResume) out.push({ level: "warn", text: "The AI knows nothing about you yet, so emails will read as generic. Add your résumé in Settings, Profile." });
+  if (!f.objective.trim() && !f.master_prompt.trim()) out.push({ level: "error", text: "Describe what you want to do before starting. You can save an unfinished project." });
   if (drafts && !p.accounts.some((a) => a.id === f.account_id)) out.push({ level: "error", text: "Connect and pick an email account." });
   if (f.provider === "openai_api" && !(f.budget_usd > 0)) out.push({ level: "error", text: "Set a max spend for the OpenAI API." });
   if (p.providers[f.provider] !== "connected") out.push({ level: "warn", text: "This AI isn't ready yet. The project will wait until it's connected in Settings, Connections." });

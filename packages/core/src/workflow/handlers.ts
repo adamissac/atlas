@@ -1,8 +1,7 @@
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
-import { ChatSchemaJson, ChatZ, EmailSchemaJson, EmailZ } from "../ai/schemas";
-import { AIProviderError } from "../ai/types";
+import { EmailSchemaJson, EmailZ } from "../ai/schemas";
 import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";

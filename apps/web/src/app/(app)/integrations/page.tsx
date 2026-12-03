@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as core from "@atlas/core";
 import { chatGPTAction, checkCodexAction, emailAccountAction, googleClientAction, openAIKeyAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, ButtonLink, Card, Input, Notice, PageHeader, SettingsTabs, Textarea } from "@/components/ui";
+import { Badge, ButtonLink, Card, Input, Notice, PageHeader, SectionTabs, Textarea } from "@/components/ui";
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -51,7 +51,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Settings" />
-      <SettingsTabs active="/integrations" />
+      <SectionTabs section="settings" active="/integrations" />
       {sp.ok && <div className="mb-4"><Notice tone="ok">{sp.ok}</Notice></div>}
       {sp.error && <div className="mb-4"><Notice tone="err">{sp.error}</Notice></div>}
       <div className="mx-auto max-w-3xl space-y-4">

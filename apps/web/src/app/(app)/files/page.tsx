@@ -4,7 +4,7 @@ import * as core from "@atlas/core";
 import { documentAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Uploader } from "@/components/uploader";
-import { Badge, Card, CardHeader, cn, Empty, Field, Input, PageHeader, Select, Split, Table, td, th, wideOnly } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Empty, Field, Input, PageHeader, SectionTabs, Select, Split, Table, td, th, wideOnly } from "@/components/ui";
 import { ago, bytes, label } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -18,7 +18,8 @@ export default async function Files({ searchParams }: { searchParams: Promise<{ 
   const docs = await core.listDocuments(core.db(), s.workspaceId);
   return (
     <>
-      <PageHeader title="Files" sub="Your résumé and other files, private to you" />
+      <PageHeader title="Library" />
+      <SectionTabs section="library" active="/files" />
       <div className="mb-4"><Uploader label="Drop files here or click to upload (PDF, Word, text, images · up to 20 MB)" /></div>
       <Split picked={!!sp.doc} back="/files" cols="xl:grid-cols-[minmax(0,1fr)_440px]" list={
         <Card>

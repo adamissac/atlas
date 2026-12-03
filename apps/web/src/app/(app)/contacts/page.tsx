@@ -3,7 +3,7 @@ import { ExternalLink, Users } from "lucide-react";
 import * as core from "@atlas/core";
 import { markEmailVerifiedAction, mergeContactsAction, suppressContactAction, updateContactNoteAction } from "@/app/actions";
 import { ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, cn, Empty, Input, PageHeader, Select, Split, Table, td, th, wideOnly } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Empty, Input, PageHeader, SectionTabs, Select, Split, Table, td, th, wideOnly } from "@/components/ui";
 import { ago, dateTime, label, statusTone } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -16,7 +16,8 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
   const [rows, projects] = await Promise.all([core.listContacts(sql, s.workspaceId, { q: sp.q?.trim(), projectId: sp.project || undefined }), core.listProjects(sql, s.workspaceId, { includeArchived: true })]);
   return (
     <>
-      <PageHeader title="Contacts" sub="Everyone your projects found" />
+      <PageHeader title="Library" />
+      <SectionTabs section="library" active="/contacts" />
       <form className="mb-4 flex flex-wrap gap-2" action="/contacts">
         <Input name="q" defaultValue={sp.q} placeholder="Search name, organization or email" className="sm:max-w-sm" />
         <Select name="project" defaultValue={sp.project ?? ""} className="min-w-0 flex-1 sm:w-56 sm:flex-none"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>

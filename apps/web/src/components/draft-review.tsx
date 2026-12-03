@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, ExternalLink, Paperclip, X } from "lucide-react";
 import { db, getDraft, listEmailAccounts } from "@atlas/core";
-import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
+import { approveDraftAction, saveExampleAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
 import { dateTime, label, statusTone } from "@/lib/format";
@@ -134,7 +134,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
       </Fold>
 
       {(d.claims.length > 0 || d.current.rationale) && (
-        <Fold title={`Why this person${d.claims.length ? ` · ${d.claims.length} sources` : ""}`}>
+        <Fold title={`Why this person, and what Atlas used about you${d.claims.length ? ` · ${d.claims.length} sources` : ""}`}>
           {d.current.rationale && <p className="mb-2 text-xs whitespace-pre-wrap text-muted">{d.current.rationale}</p>}
           <ul className="space-y-1.5 text-xs">
             {d.claims.map((c) => (
@@ -160,6 +160,12 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
             ))}
           </ul>
         </Fold>
+      )}
+
+      {(approved || live) && (
+        <div className="border-t border-line px-4 py-3">
+          <ActionButton action={saveExampleAction} hidden={{ draftId: d.draft.id }} variant="ghost" title="Later emails match its voice and length, never its content">Save as an example of how I write</ActionButton>
+        </div>
       )}
 
       {editable && (

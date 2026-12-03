@@ -3,7 +3,7 @@ import { CheckCircle2, Circle } from "lucide-react";
 import * as core from "@atlas/core";
 import { checkCodexAction, pauseAllAction, resumeAllAction, workspaceSettingsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, SettingsTabs, Table, td, th } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, SectionTabs, Table, td, th } from "@/components/ui";
 import { ago, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -56,7 +56,7 @@ export default async function Settings() {
   return (
     <>
       <PageHeader title="Settings" />
-      <SettingsTabs active="/settings" />
+      <SectionTabs section="settings" active="/settings" />
       <div className="mx-auto max-w-3xl space-y-4">
         <Card>
           <CardHeader title="Setup" sub={`${steps.filter((x) => x[0]).length} of ${steps.length} done`} />

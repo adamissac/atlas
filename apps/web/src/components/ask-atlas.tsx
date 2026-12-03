@@ -1,0 +1,181 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ArrowUp, Check, RotateCcw, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { askAtlasAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { Button, cn, inputCls } from "./ui";
+
+type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; actions: Act[] };
+type Project = { id: string; title: string };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Turns [name](/path) into a link. Only paths inside Atlas become links; anything else stays text. */
+function rich(text: string): ReactNode[] {
+  return text.split(/(\[[^\]\n]+\]\(\/[^)\s]*\))/g).map((part, i) => {
+    const m = part.match(/^\[([^\]]+)\]\((\/[^)\s]*)\)$/);
+    return m ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link> : <Fragment key={i}>{part}</Fragment>;
+  });
+}
+
+/** What the user is looking at, read from the address bar. The server re-checks every id. */
+function useContext(projects: Project[]) {
+  const path = usePathname();
+  const q = useSearchParams();
+  const pick = (k: string) => { const v = q.get(k) ?? ""; return UUID.test(v) ? v : undefined; };
+  const inProject = path.match(/^\/projects\/([0-9a-f-]{36})/)?.[1];
+  const ctx = {
+    path: path + (q.toString() ? `?${q}` : ""),
+    projectId: inProject,
+    contactId: inProject ? pick("item") : path === "/contacts" ? pick("contact") : undefined,
+    draftId: pick("draft"),
+    threadId: path === "/inbox" ? pick("thread") : undefined,
+    documentId: path === "/files" ? pick("doc") : undefined,
+  };
+  const project = projects.find((p) => p.id === inProject);
+  const thing = ctx.draftId ? "this email" : ctx.threadId ? "this conversation" : ctx.contactId ? "this person" : ctx.documentId ? "this file" : null;
+  const label = [project?.title, thing].filter(Boolean).join(" · ") || "Everything in Atlas";
+  return { ctx, label, project, thing };
+}
+
+export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: () => void }) {
+  const router = useRouter();
+  const { ctx, label, project, thing } = useContext(projects);
+  // A selected email or conversation belongs to a project the address bar doesn't name; the server tells us which.
+  const [resolved, setResolved] = useState<{ path: string; projectId: string | null } | null>(null);
+  const threadProject = ctx.projectId ?? (resolved?.path === ctx.path ? resolved.projectId : null) ?? null;
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [macOnline, setMacOnline] = useState(true);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const bottom = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const r = await fetch(`/api/assistant${threadProject ? `?project=${threadProject}` : ""}`, { cache: "no-store", signal });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
+      setMessages(j.messages);
+      setMacOnline(j.macOnline);
+      setError("");
+    } catch (e) {
+      if (!signal?.aborted) setError((e as Error).message);
+    }
+  }, [threadProject]);
+
+  const waiting = !!messages?.some((m) => m.role === "user" && m.status === "new");
+  const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
+  useEffect(() => {
+    setMessages(null);
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
+  }, [load]);
+  // Poll only while an answer is on its way.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setInterval(() => { if (!document.hidden) void load(); }, 2500);
+    return () => window.clearInterval(t);
+  }, [waiting, load]);
+  // When an answer lands, the page behind may be stale (a rewritten email, a new note): refresh it once.
+  const answered = messages?.filter((m) => m.role !== "user").length ?? 0;
+  const seen = useRef(0);
+  useEffect(() => {
+    if (answered > seen.current && seen.current > 0) router.refresh();
+    seen.current = answered;
+  }, [answered, router]);
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages?.length, waiting]);
+  useEffect(() => { input.current?.focus(); }, []);
+
+  async function send() {
+    const body = text.trim();
+    if (!body || busy) return;
+    setBusy(true);
+    setError("");
+    const r = await askAtlasAction(body, ctx);
+    setBusy(false);
+    if (r.error) return setError(r.error);
+    setText("");
+    if (!ctx.projectId && r.projectId) setResolved({ path: ctx.path, projectId: r.projectId });
+    else await load();
+  }
+  async function answer(a: Act, accept: boolean) {
+    const r = await resolveAtlasAction(a.id, accept);
+    if (r.error) setError(r.error);
+    await load();
+    router.refresh();
+  }
+
+  const ideas = thing === "this email" ? ["make this shorter n less formal", "why this person?", "dont mention my gpa"]
+    : thing === "this conversation" ? ["draft a reply saying yes, im free next week", "what did they ask for?"]
+    : project ? ["who should i follow up with?", "what happened since yesterday?", "who replied?"]
+    : ["what needs me today?", "find the email i sent about the internship", "remember i like short follow-ups"];
+
+  return (
+    <aside aria-label="Ask Atlas" className="fixed inset-x-0 top-0 bottom-14 z-40 flex flex-col border-l border-line bg-panel md:sticky md:inset-auto md:top-0 md:h-screen md:w-[380px] md:shrink-0">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold">Ask Atlas</div>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
+      </div>
+      <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>
+
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
+        {messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}
+        {messages?.length === 0 && (
+          <div className="space-y-3 text-[13px] text-muted">
+            <p>Ask or tell me anything, the way you&apos;d text it. I can see what you&apos;re looking at.</p>
+            <div className="flex flex-col items-start gap-2">
+              {ideas.map((i) => <button key={i} type="button" onClick={() => { setText(i); input.current?.focus(); }} className="rounded-md border border-line px-2 py-1 text-left hover:text-fg">{i}</button>)}
+            </div>
+          </div>
+        )}
+        {messages?.map((m) => (
+          <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
+            <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
+            {m.role === "user" && m.status === "failed" && (
+              <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
+            )}
+            {m.actions.map((a) => (
+              <div key={a.id} className="mt-2 rounded-md border border-line p-3">
+                <div className="font-medium">{a.summary}</div>
+                {a.status === "proposed" ? (
+                  <div className="mt-2 flex gap-2">
+                    <Button variant="primary" onClick={() => answer(a, true)}>Yes, do it</Button>
+                    <Button variant="ghost" onClick={() => answer(a, false)}>No</Button>
+                  </div>
+                ) : (
+                  <p className={cn("mt-1 flex items-start gap-1.5 text-xs", a.status === "failed" ? "text-err" : "text-muted")}>
+                    {a.status === "done" && <Check size={13} className="mt-0.5 shrink-0 text-ok" />}
+                    <span>{a.status === "declined" ? "Not done, as you said." : a.status === "failed" ? `Couldn't do this: ${a.result}` : a.result}{a.link && a.status === "done" && <> <Link href={a.link} className="text-accent underline underline-offset-2">Open</Link></>}</span>
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        {waiting && <p className="text-xs text-muted">{macOnline ? "Atlas is working on it…" : "Waiting for your Mac. The AI runs there, so the answer comes when it is on."}</p>}
+        {!waiting && working && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
+        {error && <p role="alert" className="text-xs text-err">{error}</p>}
+        <div ref={bottom} />
+      </div>
+
+      <div className="shrink-0 border-t border-line p-3">
+        <div className="flex items-end gap-2 rounded-lg border border-line bg-panel p-2 focus-within:border-accent">
+          <textarea
+            ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"
+            className={`${inputCls} resize-none border-0 bg-transparent p-1 focus:border-0`}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
+          />
+          <button type="button" onClick={send} disabled={busy || !text.trim()} aria-label="Send" className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-fg disabled:opacity-40"><ArrowUp size={16} /></button>
+        </div>
+      </div>
+    </aside>
+  );
+}

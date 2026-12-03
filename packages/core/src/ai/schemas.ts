@@ -137,12 +137,6 @@ export const EmailZ = z.object({
 });
 export type GeneratedEmail = z.infer<typeof EmailZ>;
 
-export const ChatSchemaJson = obj({
-  reply: str,
-  suggested_permanent_change: { ...nstr, description: "if the user asked to permanently change project configuration, a concise description; else null" },
-});
-export const ChatZ = z.object({ reply: z.string(), suggested_permanent_change: z.string().nullable() });
-
 /** What Atlas makes of a rough request. */
 export const BriefSchemaJson = obj({
   title: { ...str, description: "short plain name for the project, 3-7 words, no quotes" },

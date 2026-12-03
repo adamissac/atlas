@@ -3,7 +3,7 @@ import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
 import { assignThreadAction, createReplyDraftAction, emailAccountAction, markThreadReadAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, Segments, Select, Split, Textarea } from "@/components/ui";
+import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, SectionTabs, Segments, Select, Split, Textarea } from "@/components/ui";
 import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -36,13 +36,15 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       ${q ? sql`and (t.subject ilike ${"%" + q + "%"} or exists (select 1 from email_messages m where m.thread_id = t.id and (m.from_email ilike ${"%" + q + "%"} or m.body_text ilike ${"%" + q + "%"})))` : sql``}
     order by t.last_message_at desc nulls last limit 200`;
   const selected = sp.thread ?? threads[0]?.id;
+  const [{ waiting }] = await sql`select count(*)::int as waiting from email_drafts where workspace_id = ${s.workspaceId} and status = 'pending_approval'`;
   const qs = (o: Record<string, string | undefined>) => "/inbox?" + new URLSearchParams(Object.entries({ filter, project: sp.project, q, ...o }).filter(([, v]) => v) as [string, string][]).toString();
 
   return (
     <>
-      <PageHeader title="Inbox" sub="Replies to your outreach" actions={accounts.map((a) => (
+      <PageHeader title="Inbox" actions={accounts.map((a) => (
         <ActionButton key={a.id} action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="secondary" title={`${a.email} · last synced ${ago(a.last_incremental_at)}`}>Sync now</ActionButton>
       ))} />
+      <SectionTabs section="inbox" active="/inbox" counts={{ "/approvals": waiting }} />
       {!accounts.length && <div className="mb-4"><Notice tone="warn"><Link href="/integrations" className="underline">Connect Gmail</Link> to see replies here.</Notice></div>}
       <Segments items={FILTERS.map(([k, l]) => ({ href: qs({ filter: k, thread: undefined }), label: l, active: k === filter }))} />
       <Split

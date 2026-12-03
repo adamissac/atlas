@@ -76,16 +76,15 @@ export async function logoutAction() {
 export async function createProjectAction(input: core.ProjectInput & { start?: boolean }): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {
-    // The project form's required fields, enforced here too (the form is only a convenience).
-    const drafts = (input.workflow ?? "outreach") === "outreach" && input.execution_config?.mode !== "research_only";
-    const missing = [
-      !input.title?.trim() && "title", !input.objective?.trim() && "objective", !input.master_prompt?.trim() && "master prompt",
-      !Object.entries(input.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) && "what to look for",
-      drafts && !input.documents?.length && "a document",
-      drafts && !input.email_config?.account_id && "an email account",
-    ].filter(Boolean);
-    if (missing.length) throw new Error(`Missing: ${missing.join(", ")}.`);
-    const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, input);
+    // A project can be saved unfinished (PR #3). Only starting it needs the pieces that the work itself needs.
+    const normalized = core.normalizeProjectBrief(input);
+    const drafts = (normalized.workflow ?? "outreach") === "outreach" && normalized.execution_config?.mode !== "research_only";
+    if (input.start) {
+      if (!normalized.objective?.trim() && !normalized.master_prompt?.trim()) throw new Error("Describe what you want Atlas to do before starting.");
+      if (drafts && !normalized.email_config?.account_id) throw new Error("Choose an email account before starting outreach.");
+      if (normalized.execution_config?.provider === "openai_api" && !(Number(normalized.execution_config.budget_usd) > 0)) throw new Error("Set a spending limit before starting paid AI.");
+    }
+    const id = await core.createProject(db(), ctx.workspaceId, ctx.userId, normalized);
     if (input.start) await core.startProject(db(), ctx.workspaceId, id);
     revalidatePath("/", "layout");
     return { id };
@@ -161,31 +160,81 @@ export async function setProjectDocumentsAction(_: ActionState, fd: FormData) {
 }
 
 // ───────────── chat ─────────────
-export async function sendChatAction(_: ActionState, fd: FormData) {
+// ───────────── rough requests, Ask Atlas, memory ─────────────
+/** One sentence in, a saved draft project out. Atlas reads it; the user starts it after seeing what Atlas understood. */
+export async function createFromBriefAction(brief: string, documentIds: string[] = []): Promise<{ id?: string; error?: string }> {
+  const ctx = await requireSession();
+  try {
+    const id = await core.createProjectFromBrief(db(), ctx.workspaceId, ctx.userId, brief, { documentIds });
+    revalidatePath("/", "layout");
+    return { id };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; projectId?: string | null; error?: string }> {
+  const ctx = await requireSession();
+  try {
+    const id = await core.postAssistantMessage(db(), ctx.workspaceId, text, context);
+    const [m] = await db()`select project_id from agent_messages where id = ${id}`;
+    return { id, projectId: m.project_id };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function resolveAtlasAction(actionId: string, accept: boolean): Promise<{ status?: string; error?: string }> {
+  const ctx = await requireSession();
+  const r = await core.resolveAssistantAction(db(), ctx.workspaceId, ctx.userId, actionId, accept);
+  revalidatePath("/", "layout");
+  return r ? { status: r.status, error: r.status === "failed" ? r.result ?? "That didn't work." : undefined } : { status: "already answered" };
+}
+
+/** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
+export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  const [m] = await db()`update agent_messages set status = 'new' where id = ${messageId} and workspace_id = ${ctx.workspaceId} and role = 'user' and status = 'failed' returning id, project_id`;
+  if (!m) return { error: "Nothing to retry." };
+  await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: m.project_id, type: "agent.chat", payload: { messageId: m.id }, priority: 5, maxAttempts: 3 });
+  return {};
+}
+
+/** Preferences, standing instructions, things never to mention, and writing examples. Facts keep using factAction. */
+export async function memoryAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    const projectId = s(fd, "projectId");
-    const content = s(fd, "content");
-    const kind = s(fd, "kind") === "temporary_instruction" ? "temporary_instruction" : "chat";
-    if (!content) throw new Error("Message is empty");
-    await core.getProject(db(), ctx.workspaceId, projectId);
-    const [m] = await db()`insert into agent_messages (workspace_id, project_id, role, kind, content) values (${ctx.workspaceId}, ${projectId}, 'user', ${kind}, ${content}) returning id`;
-    if (kind === "chat") await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId, type: "agent.chat", payload: { messageId: m.id }, priority: 5 });
-    return done(kind === "chat" ? "Sent — the agent will reply when the worker picks it up" : "Instruction added for the current run");
+    const op = s(fd, "op");
+    const id = s(fd, "id");
+    if (op === "add") {
+      const kind = z.enum(core.MEMORY_KINDS).parse(s(fd, "kind"));
+      const projectId = s(fd, "projectId") || null;
+      if (projectId) await core.getProject(db(), ctx.workspaceId, projectId);
+      await core.remember(db(), ctx.workspaceId, { kind, text: s(fd, "text"), projectId, label: s(fd, "label") || undefined });
+      return done("Saved to memory");
+    }
+    if (op === "bulk") {
+      const lines = s(fd, "text").split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l.length >= 3).slice(0, 60);
+      if (!lines.length) throw new Error("Write at least one line.");
+      for (const l of lines) {
+        const idNew = await core.remember(db(), ctx.workspaceId, { kind: "fact", text: l.slice(0, 2000), source: "pasted", status: "pending_review" });
+        if (fd.get("is_private") === "on") await db()`update profile_facts set is_private = true where id = ${idNew}`;
+      }
+      return done(`${lines.length} added. Check them above, then confirm`);
+    }
+    if (op === "toggle") await db()`update profile_facts set enabled = not enabled, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "edit") await db()`update profile_facts set value = ${s(fd, "text")}, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else throw new Error("Unknown operation");
+    return done("Saved");
   });
 }
 
-export async function resolveChangeRequestAction(_: ActionState, fd: FormData) {
+/** Keep an email the user approved as a sample of how they write. Later emails match its voice, never its content. */
+export async function saveExampleAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    const [m] = await db()`select * from agent_messages where id = ${s(fd, "messageId")} and workspace_id = ${ctx.workspaceId} and kind = 'permanent_change_request'`;
-    if (!m) throw new Error("Not found");
-    if (s(fd, "decision") === "confirm") {
-      const cur = await core.getCurrentPrompt(db(), m.project_id);
-      await core.savePromptVersion(db(), ctx.workspaceId, m.project_id, `${cur.content}\n\n## Update (confirmed ${new Date().toISOString().slice(0, 10)})\n${m.content}`, "Confirmed change from agent chat");
-      await db()`update agent_messages set status = 'confirmed' where id = ${m.id}`;
-      return done("Master prompt updated with a new version");
-    }
-    await db()`update agent_messages set status = 'declined' where id = ${m.id}`;
-    return done("Change declined");
+    const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
+    await core.remember(db(), ctx.workspaceId, { kind: "example", label: d.current.subject, text: d.current.body_text, source: `draft:${d.draft.id}` });
+    return done("Saved as an example of how you write");
   });
 }
 

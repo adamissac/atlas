@@ -132,7 +132,7 @@ export class SimulatedProvider implements AIProvider {
         : [];
       output = { reply: `Simulated reply to: ${last}`, actions };
     } else {
-      output = { reply: "Simulated agent reply.", suggested_permanent_change: null };
+      output = { reply: "Simulated agent reply.", actions: [] };
     }
     if (f === "bad_output") output = { nonsense: true };
     return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: 1, durationMs: 1 };

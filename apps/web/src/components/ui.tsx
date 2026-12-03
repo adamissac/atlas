@@ -172,13 +172,19 @@ export function Tabs({ tabs, active, base }: { tabs: { key: string; label: strin
   );
 }
 
-/** Settings is one place with four pages. */
-const SETTINGS_TABS = [["/settings", "General"], ["/integrations", "Connections"], ["/profile", "Profile"], ["/activity", "History"]] as const;
-export function SettingsTabs({ active }: { active: (typeof SETTINGS_TABS)[number][0] }) {
+/** A section of the app that is more than one page: the tabs that hold its pages together. */
+const SECTIONS = {
+  inbox: [["/inbox", "Conversations"], ["/approvals", "Emails to approve"]],
+  library: [["/contacts", "People"], ["/files", "Files"], ["/profile", "Memory"]],
+  settings: [["/settings", "General"], ["/integrations", "Connections"], ["/activity", "History"]],
+} as const;
+export function SectionTabs({ section, active, counts = {} }: { section: keyof typeof SECTIONS; active: string; counts?: Record<string, number> }) {
   return (
-    <div className="mb-5 flex gap-1 overflow-x-auto [scrollbar-width:none] border-b border-line">
-      {SETTINGS_TABS.map(([href, name]) => (
-        <Link key={href} href={href} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>{name}</Link>
+    <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
+      {SECTIONS[section].map(([href, name]) => (
+        <Link key={href} href={href} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
+          {name}{counts[href] ? <span className="ml-1.5 tabular-nums text-accent">{counts[href]}</span> : null}
+        </Link>
       ))}
     </div>
   );

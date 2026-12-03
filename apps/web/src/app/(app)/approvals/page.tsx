@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
-import { Badge, Card, cn, Empty, PageHeader, Segments, Split } from "@/components/ui";
+import { Badge, Card, cn, Empty, PageHeader, SectionTabs, Segments, Split } from "@/components/ui";
 import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -33,7 +33,8 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const selected = sp.draft ?? drafts[0]?.id;
   return (
     <>
-      <PageHeader title="Approvals" sub="Nothing sends until you approve it" />
+      <PageHeader title="Inbox" sub="Nothing sends until you approve it" />
+      <SectionTabs section="inbox" active="/approvals" />
       <Segments items={(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => ({ href: `/approvals?view=${k}`, label: VIEWS[k].label, active: k === view }))} />
       {!drafts.length ? (
         <Card><Empty icon={<CheckCircle2 size={20} />} title={view === "todo" ? "You're all caught up" : "Nothing here"}>{view === "todo" ? "New emails from your projects show up here." : null}</Empty></Card>

@@ -11,20 +11,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     overviewStats(sql, s.workspaceId),
     workerStatus(sql),
     sql<{ provider: string; status: string; config: Record<string, unknown> }[]>`select provider, status, config from ai_connections where workspace_id = ${s.workspaceId}`,
-    sql<{ id: string; title: string }[]>`select id, title from projects where workspace_id = ${s.workspaceId} and status <> 'archived' order by last_activity_at desc nulls last limit 30`,
+    sql<{ id: string; title: string; working: boolean }[]>`select p.id, p.title, exists (select 1 from ai_runs r where r.project_id = p.id and r.status in ('queued', 'running')) as working
+      from projects p where p.workspace_id = ${s.workspaceId} and p.status <> 'archived' order by p.last_activity_at desc nulls last, p.created_at desc limit 30`,
   ]);
-  const chatgpt = chatGPTStatus(conns);
-  const openai = conns.find((c) => c.provider === "openai_api");
-  const providerOk = chatgpt.status === "connected" || openai?.status === "connected";
-  const providerLabel = chatgpt.status === "connected" ? (chatgpt.via === "codex_cli" ? "ChatGPT ready (Codex CLI)" : "Using ChatGPT plan") : openai?.status === "connected" ? "OpenAI API ready" : "AI not connected";
+  const providerOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
   return (
     <Shell
       productName={config.productName}
       workspace={s.workspaceName}
       status={{
-        macOnline: worker.macOnline, cloudOnline: worker.cloudOnline, providerOk, providerLabel,
-        counts: { awaiting_approval: stats.awaiting_approval, unassigned_threads: stats.unassigned_threads, unread_notifications: stats.unread_notifications },
-        projects: [...projects],
+        macOnline: worker.macOnline, cloudOnline: worker.cloudOnline, providerOk,
+        counts: { inbox: stats.awaiting_approval + stats.unassigned_threads, unread_notifications: stats.unread_notifications },
+        projects: projects.map((p) => ({ id: p.id, title: p.title, working: p.working })),
       }}
     >
       {children}
