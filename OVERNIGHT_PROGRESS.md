@@ -34,6 +34,10 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `d531c14` Found by the investor run: people with no published address ended at "found". Each such person now has "Know it
+  yourself? Use this address". The address is stored as verified by you and the person goes back in line; the next run writes
+  their email, which still needs your approval. Test covers the whole path.
+
 - `pnpm e2e` now has 16 stages: added reminder date, edit → diff → needs approval again, reject with a reason → proposal answered
   with Yes in Ask Atlas, New chat and search of earlier chats. It found one real quirk: the "Rejected…" confirmation vanished
   with the form. A rejected email now says what happens to the reason.
@@ -122,7 +126,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 168 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
+- `pnpm test`: 169 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
@@ -171,8 +175,6 @@ simulated mailbox that cannot send.
 - A never-mention rule can still block a sentence that happens to contain all its words in another sense ("Current students say
   the job market is hard" against "my current job"). It errs toward blocking; the fix is one edit by the owner.
 - If the owner pastes an email's text into the chat box themselves, an instruction inside it counts as their own words.
-- Outreach to people who publish no email address (most investors) ends at "found and qualified". There is no way yet to add
-  an address you know yourself from the project page; the Library › People page has "Mark verified" for an existing address only.
 - An MCP server whose quoted name has a space or a dot in `~/.codex/config.toml` (`[mcp_servers."my server"]`) is not switched off (plain quoted names now are). The research
   turn then stops with a security block, as before; it does not run the tool.
 

@@ -6,7 +6,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 168 tests (46 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 169 tests (46 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
@@ -113,7 +113,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 | Item | State | Note |
 |---|---|---|
-| One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships, an apartment search, investor outreach (people found; no emails, because no investor published an address). Recruiter project created from "like this but for recruiters" |
+| One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships, an apartment search, investor outreach (people found; no emails, because no investor published an address; you can now supply one you know). Recruiter project created from "like this but for recruiters" |
 
 ## Also found and fixed during the real runs
 
