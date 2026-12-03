@@ -155,6 +155,10 @@ async function main() {
   await ask.locator("li", { hasText: /messages/ }).first().waitFor();
   await ask.getByLabel("Search earlier chats").fill("zebra");
   await ask.getByText("No earlier chat mentions that").first().waitFor();
+  await ask.getByLabel("Search earlier chats").fill("");
+  page.once("dialog", (d) => d.accept("My renamed chat"));
+  await ask.getByLabel("Rename this chat").first().click();
+  await ask.getByText("My renamed chat").first().waitFor();
 
   say("what it remembered is in Memory");
   await page.goto(`${URL_}/profile`);

@@ -34,7 +34,7 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
-- `8e67f79` An earlier chat can be renamed (core test; the button itself was not clicked in a browser).
+- `8e67f79` An earlier chat can be renamed (core test, and clicked through in the end-to-end script).
 
 - `57ea7f5` ChatGPT export file: on Memory, choose `conversations.json` from your export. It is parsed in the browser and never
   uploaded; you tick up to 5 chats and only those are sent for extraction. End-to-end stage added (lists chats with text, skips
