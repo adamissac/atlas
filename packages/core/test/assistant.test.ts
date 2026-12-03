@@ -9,7 +9,7 @@ import { createProject, getCurrentPrompt, getProject, normalizeProjectBrief } fr
 import { assembleContext } from "../src/domain/prompt";
 import { exclusionHits, relevantPassages, similarity, support } from "../src/domain/quality";
 import { connectSimulatedAccount } from "../src/email/accounts";
-import { answerAssistant, assistantThread, postAssistantMessage, resolveAssistantAction } from "../src/workflow/assistant";
+import { answerAssistant, assistantThread, postAssistantMessage, resolveAssistantAction, startFreshConversation } from "../src/workflow/assistant";
 import { handleJob } from "../src/workflow/handlers";
 import { claimJob, completeJob } from "../src/workflow/queue";
 import { startProject } from "../src/workflow/runs";
@@ -538,6 +538,16 @@ describe("Ask Atlas", () => {
     expect((await resolveAssistantAction(sql, ws, user, a.id, true))?.status).toBe("done");
     expect(await rules()).toBe(true);
     expect(await proposeFromRejection(sql, ws, d, "Too long and it brags about my grades")).toBe(false); // already a rule
+  });
+  it("sets a reminder on a person for a real, future date only", async () => {
+    const [{ contact_id: c }] = await sql`select contact_id from project_contacts where project_id = ${project} limit 1`;
+    await startFreshConversation(sql, ws, project);
+    await ask("remind me 2099-01-15", { projectId: project, contactId: c });
+    expect((await lastActions())[0].status).toBe("done");
+    expect((await sql`select remind_on::text from project_contacts where project_id = ${project} and contact_id = ${c}`)[0].remind_on).toBe("2099-01-15");
+    await ask("remind me 2001-01-15", { projectId: project, contactId: c });
+    const [a] = await lastActions();
+    expect([a.status, a.result]).toEqual(["failed", "That date has already passed."]);
   });
   it("cannot touch another workspace's records, and says so instead of claiming success", async () => {
     const [o] = await sql`insert into workspaces (name) values ('other') returning id`;

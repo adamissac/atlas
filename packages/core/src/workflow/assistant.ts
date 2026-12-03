@@ -174,6 +174,7 @@ Doing things
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
+  remind_me: put a person back in front of the user on a date ("remind me about her next friday"). target_id = contact id. text = the date as YYYY-MM-DD, worked out from TODAY.
   follow_up_later: push a planned follow-up to a person back. target_id = contact id. text = number of days (default 7).
   no_follow_up: call off the planned follow-up to a person. target_id = contact id.
   mark_result: mark one finding or opportunity. target_id = result id. text = one of: interested, applied, dismissed, new.
@@ -259,7 +260,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         },
       };
     }
-    case "add_note": case "set_next_action": case "follow_up_later": case "no_follow_up": {
+    case "add_note": case "set_next_action": case "remind_me": case "follow_up_later": case "no_follow_up": {
       const cid = target(ctx.contactId, "person");
       const links = await sql`select pc.project_id, c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id
         where pc.contact_id = ${cid} and c.workspace_id = ${workspaceId} ${projectId ? sql`and pc.project_id = ${projectId}` : sql``}`;
@@ -274,6 +275,17 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
             if (a.type === "add_note") await sql`update project_contacts set notes = concat_ws(E'\n', nullif(notes, ''), ${text}::text), updated_at = now() where project_id = ${pid} and contact_id = ${cid}`;
             else await sql`update project_contacts set next_action = ${text.slice(0, 500)}, updated_at = now() where project_id = ${pid} and contact_id = ${cid}`;
             return { result: "Saved.", link };
+          },
+        };
+      }
+      if (a.type === "remind_me") {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text))) throw new Error("Atlas didn't get a date for that reminder. Say the day.");
+        if (text < new Date().toISOString().slice(0, 10)) throw new Error("That date has already passed.");
+        return {
+          summary: `Remind you about ${name} on ${text}`,
+          run: async () => {
+            await sql`update project_contacts set remind_on = ${text}, updated_at = now() where project_id = ${pid} and contact_id = ${cid}`;
+            return { result: "Saved. It shows on Home that day.", link };
           },
         };
       }

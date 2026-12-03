@@ -132,6 +132,7 @@ export class SimulatedProvider implements AIProvider {
         : /create a project|new project/i.test(last) ? [act("create_project", last)]
         : /no follow.?up/i.test(last) ? [act("no_follow_up")]
         : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
+        : /^remind me (\d{4}-\d{2}-\d{2})/i.test(last) ? [act("remind_me", last.match(/\d{4}-\d{2}-\d{2}/)![0])]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];
       output = { reply: `Simulated reply to: ${last}`, actions };

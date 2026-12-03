@@ -376,7 +376,8 @@ export async function mergeContactsAction(_: ActionState, fd: FormData) {
 }
 export async function updateContactNoteAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, updated_at = now()
+    const remind = /^\d{4}-\d{2}-\d{2}$/.test(s(fd, "remindOn")) ? s(fd, "remindOn") : null;
+    await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, remind_on = ${remind}, updated_at = now()
       from projects p where p.id = pc.project_id and p.workspace_id = ${ctx.workspaceId} and pc.project_id = ${s(fd, "projectId")} and pc.contact_id = ${s(fd, "contactId")}`;
     return done("Saved");
   });

@@ -22,6 +22,8 @@ export default async function HomePage() {
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
       (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'pending_review') as unchecked,
       (select count(*)::int from follow_up_tasks where workspace_id = ${s.workspaceId} and status = 'pending' and due_at <= now()) as followups,
+      (select coalesce(json_agg(x), '[]'::json) from (select pc.project_id, pc.contact_id, c.full_name, pc.next_action from project_contacts pc join contacts c on c.id = pc.contact_id
+        where c.workspace_id = ${s.workspaceId} and pc.remind_on <= current_date order by pc.remind_on limit 5) x) as reminders,
       (select coalesce(json_agg(x), '[]'::json) from (select a.project_id, p.title, count(*)::int as n from assistant_actions a left join projects p on p.id = a.project_id
         where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' and exists (select 1 from agent_messages g where g.id = a.message_id and g.archived_at is null) group by 1, 2 limit 4) x) as proposals`,
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
@@ -33,6 +35,9 @@ export default async function HomePage() {
   const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
   if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
   if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "new reply", "new replies")}`, href: "/inbox?filter=unassigned", go: "Open inbox" });
+  for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
+    todo.push({ tone: "accent", text: `Reminder: ${r.full_name}${r.next_action ? `. ${r.next_action}` : ""}`, href: `/projects/${r.project_id}?tab=results&item=${r.contact_id}`, go: "Open" });
+  }
   if (me.followups) todo.push({ tone: "accent", text: `${plural(me.followups, "follow-up", "follow-ups")} due`, href: "/approvals?view=sent", go: "View" });
   for (const q of me.proposals as { project_id: string | null; title: string | null; n: number }[]) {
     todo.push({ tone: "accent", text: `Atlas is waiting for your yes or no${q.title ? ` in “${q.title}”` : ""}`, href: q.project_id ? `/projects/${q.project_id}` : "/", go: "Answer", ask: true });

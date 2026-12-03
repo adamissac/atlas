@@ -20,7 +20,7 @@ export type TrackerRow = {
   verification_status: string | null; eligibility: string | null; remote: string | null; opportunity: string | null; outreach_status: string; updated_at: Date;
   draft_id: string | null; draft_status: string | null; thread_id: string | null; draft_date: Date | null; sent_date: Date | null; subject: string | null; email_body: string | null;
   attachments: string | null; email_account: string | null; provider_message_id: string | null; provider_thread_id: string | null; response_status: string | null;
-  follow_up_date: Date | null; next_action: string | null; notes: string | null; thread_link: string | null;
+  follow_up_date: Date | null; next_action: string | null; notes: string | null; remind_on: string | null; thread_link: string | null;
 };
 
 export async function trackerRows(sql: Db, workspaceId: string, projectId: string): Promise<TrackerRow[]> {
@@ -38,7 +38,7 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
       ea.email as email_account, s.provider_message_id, s.provider_thread_id,
       (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
-      pc.next_action, pc.notes
+      pc.next_action, pc.notes, pc.remind_on::text as remind_on
     from project_contacts pc
     join contacts c on c.id = pc.contact_id
     left join organizations o on o.id = c.organization_id

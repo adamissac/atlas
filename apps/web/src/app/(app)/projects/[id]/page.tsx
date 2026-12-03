@@ -286,6 +286,7 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
         <ActionForm action={updateContactNoteAction} hidden={{ projectId: id, contactId: r.contact_id }} className="space-y-2">
           <Input name="nextAction" defaultValue={r.next_action ?? ""} placeholder="Next step" aria-label="Next step" />
           <Input name="notes" defaultValue={r.notes ?? ""} placeholder="Notes" aria-label="Notes" />
+          <label className="flex items-center gap-2 text-xs text-muted">Remind me on <Input name="remindOn" type="date" defaultValue={r.remind_on ?? ""} className="w-44" aria-label="Remind me on" /></label>
           <Submit variant="secondary">Save</Submit>
         </ActionForm>
       </Card>
