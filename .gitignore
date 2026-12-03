@@ -14,3 +14,4 @@ playwright-report/
 uploads/
 private/
 *.tsbuildinfo
+*.bundle
