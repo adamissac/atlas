@@ -99,7 +99,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
   // The one next thing, most blocking first.
   const next: { tone: Tone; text: string; href?: string; go?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
-    : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from" : "Connect Gmail so Atlas can draft emails. Or it can research only", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
+    : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
     : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email waits" : "emails wait"} for your OK`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }

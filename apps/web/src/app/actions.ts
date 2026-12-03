@@ -137,7 +137,7 @@ export async function runControlAction(_: ActionState, fd: FormData) {
     else if (op === "archive") { await core.pauseProject(db(), ctx.workspaceId, id).catch(() => {}); await db()`update projects set status = 'archived' where id = ${id} and workspace_id = ${ctx.workspaceId}`; }
     else if (op === "unarchive") await db()`update projects set status = 'paused' where id = ${id} and workspace_id = ${ctx.workspaceId} and status = 'archived'`;
     else throw new Error("Unknown operation");
-    return done(op === "start" ? "Agent started — the worker will pick it up" : `Project ${op}d`);
+    return done(op === "start" ? "Started" : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
   });
 }
 
@@ -309,27 +309,27 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
       duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
     });
     const v = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
-    return done(`Saved version ${v}${validation.passed ? "" : " — validation issues need attention"}`);
+    return done(validation.passed ? "Saved. It needs your OK again" : "Saved, but something in it needs fixing before it can be approved (see the checks)");
   });
 }
 export async function regenerateDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
     await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: s(fd, "instructions") }, priority: 5 });
-    return done("Regeneration queued");
+    return done("Rewriting. The new version appears here in a moment");
   });
 }
 export async function sendDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     if (s(fd, "confirm") !== "yes") throw new Error("Confirm that you want to send this email.");
     await core.requestSend(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "accountId"));
-    return done("Queued for sending — the worker sends it and records the provider message ID");
+    return done("Sending. It shows as Sent once Gmail confirms it");
   });
 }
 export async function saveProviderDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const r = await core.requestProviderDraft(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "accountId"));
-    return done(r ? "Queued: saving to your mailbox drafts" : "This version was already saved to that mailbox");
+    return done(r ? "Saving to your Gmail drafts" : "This version is already in your Gmail drafts");
   });
 }
 export async function createReplyDraftAction(_: ActionState, fd: FormData) {
@@ -337,15 +337,15 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     const threadId = s(fd, "threadId");
     const projectId = s(fd, "projectId");
     const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
-    if (!last) throw new Error("No inbound message to reply to");
-    if (!projectId) throw new Error("Assign this conversation to a project first");
+    if (!last) throw new Error("They haven't written yet, so there is nothing to reply to");
+    if (!projectId) throw new Error("Pick a project for this conversation first");
     const body = String(fd.get("body") ?? "").trim();
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
     const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
       neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });
     const [c] = await db()`select contact_id from contact_email_addresses where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(last.from_email)}`;
     await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId });
-    return done("Reply saved to the approval queue");
+    return done("Saved. It waits for your OK in Inbox, Emails to approve");
   });
 }
 
@@ -420,9 +420,9 @@ export async function documentAction(_: ActionState, fd: FormData) {
     }
     if (op === "import_profile") {
       const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
-      if (!x?.text) throw new Error("No extracted text available for this file.");
+      if (!x?.text) throw new Error("Atlas couldn't read any text in this file.");
       const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
-      return done(`Found ${n} facts. Review them in your profile.`);
+      return done(`Found ${n} facts. Check them in Library, Memory`);
     }
     throw new Error("Unknown operation");
   });
@@ -487,7 +487,7 @@ export async function chatGPTAction(_: ActionState, fd: FormData) {
 export async function checkCodexAction() {
   return guarded(async (ctx) => {
     await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "provider.check", priority: 1 });
-    return done("Check queued — the worker verifies Codex on its machine");
+    return done("Checking on your Mac. Reload in a few seconds");
   });
 }
 export async function emailAccountAction(_: ActionState, fd: FormData) {
@@ -496,7 +496,7 @@ export async function emailAccountAction(_: ActionState, fd: FormData) {
     const op = s(fd, "op");
     if (op === "test") { const r = await core.testEmailAccount(db(), ctx.workspaceId, id); if (!r.ok) throw new Error(r.error); return done(`Verified: ${r.email}`); }
     if (op === "disconnect") { await core.disconnectEmailAccount(db(), ctx.workspaceId, id); return done("Disconnected and token revoked"); }
-    if (op === "sync") { await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "mail.sync", payload: { accountId: id }, priority: 5 }); return done("Sync queued"); }
+    if (op === "sync") { await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "mail.sync", payload: { accountId: id }, priority: 5 }); return done("Checking your mailbox now"); }
     if (op === "simulated") { await core.connectSimulatedAccount(db(), ctx.workspaceId); return done("Simulated mailbox connected (test data only)"); }
     throw new Error("Unknown operation");
   });
