@@ -338,6 +338,20 @@ describe("rough requests", () => {
     expect(v.checks.find((c) => c.name === "About you")?.status).toBe("pass");
     await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
   });
+  it("changes nothing if the user pressed Start while Atlas was still reading", async () => {
+    const { simulatedProvider } = await import("../src/ai/registry");
+    const id = await createProjectFromBrief(sql, ws, user, "what do people say about heat pumps");
+    await sql`update projects set execution_config = execution_config || '{"provider":"simulated"}'::jsonb where id = ${id}`;
+    const before = await getProject(sql, ws, id);
+    const real = simulatedProvider().execute.bind(simulatedProvider());
+    simulatedProvider().execute = async (req) => { if (req.schemaName === "project_brief") await startProject(sql, ws, id); return real(req); }; // Start lands mid-read
+    await interpretProject(sql, ws, id);
+    simulatedProvider().execute = real;
+    const after = await getProject(sql, ws, id);
+    expect([after.title, after.workflow]).toEqual([before.title, before.workflow]); // a running project is not renamed or retyped
+    expect(readUnderstanding(after)?.by).toBe("ai"); // but what Atlas understood is still recorded
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
+  });
   it("refuses to start a project that says nothing", async () => {
     const id = await createProject(sql, ws, user, { title: "Later" });
     await expect(startProject(sql, ws, id)).rejects.toThrow(/Describe what you want/);

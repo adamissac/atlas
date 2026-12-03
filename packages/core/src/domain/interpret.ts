@@ -125,7 +125,9 @@ You turn a rough request into a project plan. The user writes the way they text:
   // is rewritten only if it still holds what Atlas itself put there: anything the user changed in the meantime stands.
   const now = await getProject(sql, workspaceId, projectId);
   const auto = (now.understanding as Partial<Understanding>).auto;
-  if (started || !auto) {
+  // Asked again here, after the AI call: the user may have pressed Start while Atlas was still reading.
+  const [running] = await sql`select 1 from ai_runs where project_id = ${projectId} limit 1`;
+  if (started || running || !auto) {
     await sql`update projects set understanding = ${sql.json({ ...understanding, auto } as never)} where id = ${projectId}`;
     return;
   }
@@ -155,7 +157,7 @@ You turn a rough request into a project plan. The user writes the way they text:
   // Instructions: Atlas writes them only over nothing, or over its own earlier version. The user's wording is never replaced.
   const [latest] = await sql`select content, note from prompt_versions where project_id = ${projectId} order by version desc limit 1`;
   if (b.instructions.trim() && (!latest?.content?.trim() || latest.note === ATLAS_NOTE)) await savePromptVersion(sql, workspaceId, projectId, b.instructions.trim(), ATLAS_NOTE);
-  await emitEvent(sql, { workspaceId, projectId, type: "project.understood", message: b.question ? `Atlas has a question about “${b.title}”: ${b.question}` : `Atlas read your request: ${b.title}` });
+  await emitEvent(sql, { workspaceId, projectId, type: "project.understood", message: b.question ? `Atlas has a question about “${next.title}”: ${b.question}` : `Atlas read your request: ${next.title}` });
 }
 
 /**
