@@ -26,10 +26,19 @@ simulated mailbox that cannot send.
 - [x] 9. Answer Atlas's one clarifying question on the project page (real AI asked "What does your startup do?")
 - [x] 10. Fix what the second review found
 - [x] 11. Real-AI assistant questions on the post-review code: three direct requests ran at once, in the user's own words
-- [ ] 12. Browser pass over every changed page after the last fixes; update CHECKLIST.md; push the branch and open a draft PR
+- [x] 12. CHECKLIST.md updated; branch pushed; draft PR https://github.com/adamissac/atlas/pull/4
+- [ ] 12b. Third independent review (newest code): running
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- `26db7f2` Draft check "Like your examples": with two or more saved examples, an email much longer than they run is pointed out.
+- `5cff07e`, `d6bfd8b` Plain words in every action message ("Started", "Sending. It shows as Sent once Gmail confirms it") instead
+  of "the worker will pick it up"; honest next-step text when no mailbox is picked.
+- `da9d2e9` Any finding can be marked (not only opportunities); a request that contains a link lets the reader open it; a template
+  asks before replacing typed text; findings summaries no longer repeat the address.
+- `e5eb242` Ask Atlas: earlier chats can be opened read-only and deleted.
+- `ed8ecee` Ask Atlas shows what it is really doing while you wait (the web search in progress); Escape closes the panel.
 
 - (latest commit) **Second review fixes.**
   - Taint now lasts: a reply written with mail in view marks the conversation, and recent "reply received" lines (which quote a
@@ -82,7 +91,8 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 162 passed (40 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after the second-review commit.
+- `pnpm test`: 164 passed (42 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after `26db7f2`.
+- `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
   - "make his email shorter" in a fresh conversation with five people and nobody selected → "Which researcher's email should I
@@ -100,6 +110,7 @@ simulated mailbox that cannot send.
 - Real AI, post-review code: "remember i like short follow-ups, 3 sentences max" → saved at once, in those words.
   "dont mention my gpa in this project" → saved as a never-mention rule for that project only. "make this one warmer but keep
   it short" with an email selected → that email rewritten.
+- Browser, light theme, 1440 px: Home (request box, needs-attention list, projects). Earlier-chats list and read-only view.
 - Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
   sideways overflow, no page errors.
 - Browser (1440 px): person detail shows the diff fold (7 added, 7 removed runs on a real rewrite), search box, saved note,

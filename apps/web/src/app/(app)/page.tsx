@@ -23,7 +23,7 @@ export default async function HomePage() {
       (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'pending_review') as unchecked,
       (select count(*)::int from follow_up_tasks where workspace_id = ${s.workspaceId} and status = 'pending' and due_at <= now()) as followups,
       (select coalesce(json_agg(x), '[]'::json) from (select a.project_id, p.title, count(*)::int as n from assistant_actions a left join projects p on p.id = a.project_id
-        where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' group by 1, 2 limit 4) x) as proposals`,
+        where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' and exists (select 1 from agent_messages g where g.id = a.message_id and g.archived_at is null) group by 1, 2 limit 4) x) as proposals`,
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
   ]);
