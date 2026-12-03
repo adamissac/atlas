@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { userInfo } from "node:os";
@@ -41,7 +41,16 @@ if (additions.length) {
 
 // First run on a local Postgres: create the database if it's missing (ignored if it exists).
 const dbUrl = (readFileSync(envPath, "utf8").match(/^DATABASE_URL=(.+)$/m) ?? [])[1] ?? "";
-if (/@localhost[:/]/.test(dbUrl)) { try { execSync(`createdb ${dbUrl.split("/").pop()}`, { stdio: "ignore" }); } catch { /* exists, or no createdb */ } }
+try {
+  const parsed = new URL(dbUrl);
+  if (["localhost", "127.0.0.1"].includes(parsed.hostname)) {
+    const name = decodeURIComponent(parsed.pathname.slice(1));
+    if (/^[a-zA-Z0-9_-]+$/.test(name)) {
+      parsed.pathname = "/postgres";
+      execFileSync("createdb", ["--maintenance-db", parsed.toString(), "--", name], { stdio: "ignore" });
+    }
+  }
+} catch { /* database already exists, or createdb unavailable; migration will report errors */ }
 
 try {
   execSync("pnpm --filter @atlas/core migrate", { cwd: root, stdio: "inherit" });
