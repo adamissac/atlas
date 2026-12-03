@@ -2,19 +2,19 @@ import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
-import { Badge, Card, cn, Empty, PageHeader } from "@/components/ui";
+import { Badge, Card, cn, Empty, PageHeader, Segments, Split } from "@/components/ui";
 import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
-export const metadata = { title: "Approval queue" };
+export const metadata = { title: "Approvals" };
 
 const VIEWS = {
   todo: { label: "Needs action", status: ["pending_approval", "approved", "failed", "uncertain"] },
   sent: { label: "Sent", status: ["queued", "sending", "sent"] },
   rejected: { label: "Rejected", status: ["rejected"] },
 } as const;
-const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral"]> = {
-  pending_approval: ["Review", "warn"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
+const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent"]> = {
+  pending_approval: ["Review", "accent"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
   queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"],
 };
 
@@ -33,33 +33,33 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const selected = sp.draft ?? drafts[0]?.id;
   return (
     <>
-      <PageHeader title="Approval queue" sub="Nothing sends until you approve it." />
-      <div className="mb-4 flex gap-1 text-[13px]">
-        {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => (
-          <Link key={k} href={`/approvals?view=${k}`} className={cn("rounded-md px-3 py-1.5", k === view ? "bg-accent-soft font-medium" : "text-muted hover:text-fg")}>{VIEWS[k].label}</Link>
-        ))}
-      </div>
+      <PageHeader title="Approvals" sub="Nothing sends until you approve it" />
+      <Segments items={(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => ({ href: `/approvals?view=${k}`, label: VIEWS[k].label, active: k === view }))} />
       {!drafts.length ? (
-        <Card><Empty icon={<CheckCircle2 size={22} />} title={view === "todo" ? "You're all caught up" : "Nothing here"}>{view === "todo" ? "New emails from your projects show up here." : null}</Empty></Card>
+        <Card><Empty icon={<CheckCircle2 size={20} />} title={view === "todo" ? "You're all caught up" : "Nothing here"}>{view === "todo" ? "New emails from your projects show up here." : null}</Empty></Card>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
-          <Card className="max-h-[82vh] overflow-y-auto">
-            <ul className="divide-y divide-line">
-              {drafts.map((d) => {
-                const [txt, tone] = STATE[d.status] ?? [d.status, "neutral"];
-                return (
-                  <li key={d.id}>
-                    <Link href={`/approvals?view=${view}&draft=${d.id}`} className={cn("block px-3 py-2.5 hover:bg-panel-2/60", d.id === selected && "bg-accent-soft")}>
-                      <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
-                      <div className="truncate text-xs text-muted">{d.project_title} · {ago(d.updated_at)}</div>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
-          {selected && <DraftReview workspaceId={s.workspaceId} draftId={selected} />}
-        </div>
+        <Split
+          picked={!!sp.draft}
+          back={`/approvals?view=${view}`}
+          list={
+            <Card className="lg:max-h-[80vh] lg:overflow-y-auto">
+              <ul className="divide-y divide-line">
+                {drafts.map((d) => {
+                  const [txt, tone] = STATE[d.status] ?? [d.status, "neutral"];
+                  return (
+                    <li key={d.id}>
+                      <Link href={`/approvals?view=${view}&draft=${d.id}`} className={cn("block px-4 py-3 hover:bg-panel-2", d.id === selected && "lg:bg-panel-2")}>
+                        <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
+                        <div className="truncate text-xs text-muted">{d.project_title} · {ago(d.updated_at)}</div>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          }
+          detail={selected && <DraftReview workspaceId={s.workspaceId} draftId={selected} />}
+        />
       )}
       {followups.length > 0 && (
         <Card className="mt-4">

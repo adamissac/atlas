@@ -45,10 +45,24 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
           <div className="text-[13px] font-medium">{d.draft.contact_name ?? d.current.to_email}{d.draft.organization && <span className="font-normal text-muted"> · {d.draft.organization}</span>}</div>
           <div className="text-xs text-muted">{d.current.to_email}</div>
         </div>
-        <Badge tone={statusTone(d.draft.status)}>{d.draft.status === "pending_approval" ? "Needs your OK" : label(d.draft.status)}</Badge>
+        <Badge tone={d.draft.status === "pending_approval" ? "accent" : statusTone(d.draft.status)}>{d.draft.status === "pending_approval" ? "Needs your OK" : label(d.draft.status)}</Badge>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+      <div className="space-y-3 px-4 py-4">
+        <div className="text-[13px] font-medium">{d.current.subject}</div>
+        <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>
+        {d.attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {d.attachments.map((a) => (
+              <a key={a.document_version_id} href={`/api/files/${a.document_version_id}?inline=1`} target="_blank" className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:border-accent">
+                <Paperclip size={12} /> {a.filename}
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
         {editable && !approved && v.passed !== false && (
           <ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">Approve</ActionButton>
         )}
@@ -84,20 +98,6 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
           </div>
         </div>
       )}
-
-      <div className="space-y-3 border-t border-line px-4 py-4">
-        <div className="text-[13px] font-medium">{d.current.subject}</div>
-        <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>
-        {d.attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {d.attachments.map((a) => (
-              <a key={a.document_version_id} href={`/api/files/${a.document_version_id}?inline=1`} target="_blank" className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:border-accent">
-                <Paperclip size={12} /> {a.filename}
-              </a>
-            ))}
-          </div>
-        )}
-      </div>
 
       {editable && (
         <>
@@ -139,7 +139,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
           <ul className="space-y-1.5 text-xs">
             {d.claims.map((c) => (
               <li key={c.id} className="flex items-start gap-2">
-                {c.verification_status === "verified" ? <Check size={13} className="mt-px shrink-0 text-ok" /> : <span className="mt-px w-[13px] shrink-0 text-center text-warn">?</span>}
+                {c.verification_status === "verified" ? <Check size={13} className="mt-px shrink-0 text-ok" /> : <X size={13} className="mt-px shrink-0 text-warn" />}
                 <span>{c.claim} <a href={c.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-muted hover:text-accent">source<ExternalLink size={10} /></a></span>
               </li>
             ))}

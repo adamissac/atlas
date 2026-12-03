@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): UI redesign, second pass (inner pages). New primitives in `ui.tsx`: `Split` (list beside
+  detail; on a phone the list, then the detail with a back link), `Segments` (view switch), `StatStrip`, `wideOnly`
+  (table cells hidden on phones). Approvals, inbox, contacts, files and the project emails tab use `Split`. Draft review
+  shows the email first, then the actions. Inbox filters are a row above the list (plus "No project"); reply comes
+  before project assignment. Checked with simulated data on the preview database at 1280 and 375 px.
+
 - 2026-12-03 (Mac session): UI redesign, first pass. Nav is Home, Approvals, Inbox, Projects, Contacts, Files, Settings;
   Integrations, Profile and Activity are tabs under Settings. Phones get a top bar, a bottom bar and a full-screen menu.
   Home leads with a "Needs you" list. Accent is blue, no purple, no pulsing dots. Project, inbox and contact page bodies

@@ -6,7 +6,7 @@ import { deleteProjectAction, resolveChangeRequestAction, resultStatusAction, ru
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { DraftReview } from "@/components/draft-review";
 import { LiveFeed, type FeedEvent } from "@/components/live-feed";
-import { Badge, ButtonLink, Card, CardHeader, Dot, Empty, Input, Notice, PageHeader, Select, Stat, Table, Tabs, Textarea, td, th } from "@/components/ui";
+import { Badge, ButtonLink, Card, CardHeader, cn, Empty, Input, Notice, PageHeader, Select, Split, StatStrip, Table, Tabs, Textarea, td, th, wideOnly } from "@/components/ui";
 import { ago, dateTime, host, label, statusTone, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 import { ProjectFiles, ProjectSettings, PromptEditor } from "./client";
@@ -51,7 +51,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       <PageHeader
         crumb={<Link href="/projects" className="hover:text-fg">← Projects</Link>}
         title={p.title}
-        sub={<span className="flex flex-wrap items-center gap-2"><Badge tone={statusTone(running ? "running" : p.status)}>{running ? <><Dot tone="ok" pulse /> Working</> : label(p.status)}</Badge><span>{AI_NAME[p.execution_config.provider] ?? label(p.execution_config.provider)}</span></span>}
+        sub={<span className="flex flex-wrap items-center gap-2"><Badge tone={statusTone(running ? "running" : p.status)}>{running ? "Working" : label(p.status)}</Badge><span>{AI_NAME[p.execution_config.provider] ?? label(p.execution_config.provider)}</span></span>}
         actions={<RunControls id={id} status={p.status} runStatus={run?.status} />}
       />
       <Tabs base={base} active={tab} tabs={outreach ? [
@@ -107,21 +107,11 @@ async function Overview({ s, p, counts, run }: { s: { workspaceId: string }; p: 
   const candidates = stages.reduce((a, r) => a + r.n, 0);
   return (
     <div className="space-y-4">
-      {p.workflow === "outreach" ? (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="People found" value={counts.contacts} href={`/projects/${p.id}?tab=people`} />
-          <Stat label="Need your OK" value={counts.pending} href={`/projects/${p.id}?tab=emails`} />
-          <Stat label="Sent" value={counts.sent} href={`/projects/${p.id}?tab=people`} />
-          <Stat label="Replies" value={counts.replies} href={`/projects/${p.id}?tab=replies`} />
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label={p.workflow === "opportunities" ? "Opportunities" : "Findings"} value={counts.results} href={`/projects/${p.id}?tab=results`} />
-          <Stat label="Verified by Atlas" value={counts.verified_results} href={`/projects/${p.id}?tab=results`} />
-          {p.workflow === "opportunities" && <Stat label="Deadline ahead" value={counts.upcoming} href={`/projects/${p.id}?tab=results`} />}
-          {p.workflow === "opportunities" && <Stat label="Applied" value={counts.applied} href={`/projects/${p.id}?tab=results`} />}
-        </div>
-      )}
+      <StatStrip items={(p.workflow === "outreach"
+        ? [["People found", counts.contacts, "people"], ["Need your OK", counts.pending, "emails"], ["Sent", counts.sent, "people"], ["Replies", counts.replies, "replies"]]
+        : [[p.workflow === "opportunities" ? "Opportunities" : "Findings", counts.results, "results"], ["Verified", counts.verified_results, "results"],
+          ...(p.workflow === "opportunities" ? [["Deadline ahead", counts.upcoming, "results"], ["Applied", counts.applied, "results"]] : [])]
+      ).map(([label, value, tab]) => ({ label: String(label), value, href: `/projects/${p.id}?tab=${tab}` }))} />
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
         <Card>
           <CardHeader title="Goal" action={<Link href={`/projects/${p.id}?tab=setup`} className="text-xs text-muted hover:text-fg">Edit</Link>} />
@@ -150,8 +140,8 @@ async function Overview({ s, p, counts, run }: { s: { workspaceId: string }; p: 
   );
 }
 
-const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral"]> = {
-  pending_approval: ["Review", "warn"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
+const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent"]> = {
+  pending_approval: ["Review", "accent"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
   queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"], draft: ["Draft", "neutral"],
 };
 
@@ -225,7 +215,7 @@ async function ResearchTab({ ws, id }: { ws: string; id: string }) {
               <ul className="mt-2 space-y-1">
                 {r.url && <li><a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent">{host(r.url)}<ExternalLink size={10} /></a></li>}
                 {r.claims?.map((c: { claim: string; url: string; status: string }, i: number) => (
-                  <li key={i}>{c.status === "verified" ? "✓" : "?"} {c.claim} <a href={c.url} target="_blank" rel="noreferrer" className="text-muted hover:text-accent">({host(c.url)})</a></li>
+                  <li key={i}><span className={c.status === "verified" ? "text-ok" : "text-warn"}>{c.status === "verified" ? "Verified" : "Unverified"}</span> · {c.claim} <a href={c.url} target="_blank" rel="noreferrer" className="text-muted hover:text-accent">({host(c.url)})</a></li>
                 ))}
               </ul>
             </details>
@@ -246,15 +236,15 @@ async function PeopleTab({ ws, id }: { ws: string; id: string }) {
       </div>} />
       {!rows.length ? <Empty title="No one yet">People the AI finds and checks show up here.</Empty> : (
         <Table>
-          <thead><tr>{["Name", "Where", "Email", "Status", "Why them"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead><tr>{["Name", "Where", "Email", "Status", "Why them"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i === 4) && wideOnly)}>{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((c) => (
               <tr key={c.id}>
-                <td className={td}><Link href={`/contacts?contact=${c.id}`} className="font-medium hover:text-accent">{c.full_name}</Link><div className="text-[11px] text-muted">{c.role ?? ""}</div></td>
-                <td className={`${td} text-xs`}>{c.organization ?? "—"}</td>
+                <td className={td}><Link href={`/contacts?contact=${c.id}`} className="font-medium hover:text-accent">{c.full_name}</Link><div className="text-xs text-muted">{c.role ?? ""}</div></td>
+                <td className={`${td} ${wideOnly} text-xs`}>{c.organization ?? "—"}</td>
                 <td className={`${td} text-xs`}>{c.emails?.[0] ?? "—"}{c.suppressed && <Badge tone="err" className="ml-1">Do not contact</Badge>}</td>
                 <td className={td}><Badge tone={statusTone(c.project_status)}>{label(c.project_status)}</Badge></td>
-                <td className={`${td} max-w-80 text-xs text-muted`}><span className="line-clamp-2">{c.alignment ?? "—"}</span></td>
+                <td className={`${td} ${wideOnly} max-w-80 text-xs text-muted`}><span className="line-clamp-2">{c.alignment ?? "—"}</span></td>
               </tr>
             ))}
           </tbody>
@@ -269,24 +259,28 @@ async function EmailsTab({ ws, id, draft }: { ws: string; id: string; draft?: st
   if (!drafts.length) return <Card><Empty title="No emails yet">The AI writes an email for each good match. You approve before anything sends.</Empty></Card>;
   const selected = draft ?? drafts.find((d) => d.status === "pending_approval")?.id ?? drafts[0].id;
   return (
-    <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
-      <Card className="max-h-[80vh] overflow-y-auto">
-        <ul className="divide-y divide-line">
-          {drafts.map((d) => {
-            const [txt, tone] = STATE[d.status] ?? [label(d.status), "neutral"];
-            return (
-              <li key={d.id}>
-                <Link href={`/projects/${id}?tab=emails&draft=${d.id}`} className={`block px-3 py-2.5 hover:bg-panel-2/60 ${d.id === selected ? "bg-accent-soft" : ""}`}>
-                  <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
-                  <div className="truncate text-xs text-muted">{d.kind === "follow_up" ? "Follow-up · " : ""}{d.subject}</div>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
-      <DraftReview workspaceId={ws} draftId={selected} />
-    </div>
+    <Split
+      picked={!!draft}
+      back={`/projects/${id}?tab=emails`}
+      list={
+        <Card className="lg:max-h-[80vh] lg:overflow-y-auto">
+          <ul className="divide-y divide-line">
+            {drafts.map((d) => {
+              const [txt, tone] = STATE[d.status] ?? [label(d.status), "neutral"];
+              return (
+                <li key={d.id}>
+                  <Link href={`/projects/${id}?tab=emails&draft=${d.id}`} className={`block px-4 py-3 hover:bg-panel-2 ${d.id === selected ? "lg:bg-panel-2" : ""}`}>
+                    <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
+                    <div className="truncate text-xs text-muted">{d.kind === "follow_up" ? "Follow-up · " : ""}{d.subject}</div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      }
+      detail={<DraftReview workspaceId={ws} draftId={selected} />}
+    />
   );
 }
 
@@ -302,7 +296,7 @@ async function InboxTab({ id }: { id: string }) {
       <ul className="divide-y divide-line">
         {threads.map((t) => (
           <li key={t.id}>
-            <Link href={`/inbox?thread=${t.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-panel-2/60">
+            <Link href={`/inbox?thread=${t.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-panel-2">
               <div className="min-w-0 flex-1">
                 <div className={`truncate text-[13px] ${t.unread ? "font-semibold" : ""}`}>{t.subject || "(no subject)"}</div>
                 <div className="truncate text-xs text-muted">{t.last_from}</div>
@@ -344,16 +338,16 @@ async function AgentTab({ ws, id }: { ws: string; id: string }) {
         <div className="flex max-h-[520px] min-h-40 flex-col-reverse gap-2 overflow-y-auto p-4">
           {messages.filter((m) => m.kind !== "permanent_change_request").map((m) => (
             <div key={m.id} className={`max-w-[85%] rounded-lg px-3 py-2 text-[13px] ${m.role === "user" ? "self-end bg-accent-soft" : "self-start border border-line"}`}>
-              {m.kind === "temporary_instruction" && <div className="mb-1 text-[10px] uppercase tracking-wide text-muted">For this run only</div>}
+              {m.kind === "temporary_instruction" && <div className="mb-1 text-[11px] text-muted">For this run only</div>}
               <div className="whitespace-pre-wrap">{m.content}</div>
-              <div className="mt-1 text-[10px] text-muted">{ago(m.created_at)}{m.role === "user" && m.kind === "chat" && m.status === "new" ? " · waiting for reply" : ""}</div>
+              <div className="mt-1 text-[11px] text-muted">{ago(m.created_at)}{m.role === "user" && m.kind === "chat" && m.status === "new" ? " · waiting for reply" : ""}</div>
             </div>
           ))}
           {!messages.length && <p className="m-auto text-xs text-muted">Ask anything, like “What have you found so far?”</p>}
         </div>
-        <ActionForm action={sendChatAction} hidden={{ projectId: id }} resetOnSuccess className="flex items-end gap-2 border-t border-line p-3">
-          <Textarea name="content" rows={2} placeholder="Message the AI…" required className="flex-1" />
-          <div className="flex flex-col gap-1">
+        <ActionForm action={sendChatAction} hidden={{ projectId: id }} resetOnSuccess className="flex flex-wrap items-end gap-2 border-t border-line p-3">
+          <Textarea name="content" rows={2} placeholder="Message the AI" required className="min-w-0 flex-1 basis-64" />
+          <div className="flex gap-2 md:flex-col md:gap-1">
             <Select name="kind" className="w-40"><option value="chat">Ask a question</option><option value="temporary_instruction">Tell it what to do</option></Select>
             <Submit>Send</Submit>
           </div>

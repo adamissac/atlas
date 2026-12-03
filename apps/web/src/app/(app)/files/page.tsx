@@ -4,7 +4,7 @@ import * as core from "@atlas/core";
 import { documentAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Uploader } from "@/components/uploader";
-import { Badge, Card, CardHeader, cn, Empty, Field, Input, PageHeader, Select, Table, td, th } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Empty, Field, Input, PageHeader, Select, Split, Table, td, th, wideOnly } from "@/components/ui";
 import { ago, bytes, label } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -18,22 +18,22 @@ export default async function Files({ searchParams }: { searchParams: Promise<{ 
   const docs = await core.listDocuments(core.db(), s.workspaceId);
   return (
     <>
-      <PageHeader title="Files" sub="Your résumé and other files. Private to you." />
+      <PageHeader title="Files" sub="Your résumé and other files, private to you" />
       <div className="mb-4"><Uploader label="Drop files here or click to upload (PDF, Word, text, images · up to 20 MB)" /></div>
-      <div className={cn("grid gap-4", sp.doc && "xl:grid-cols-[1fr_440px]")}>
+      <Split picked={!!sp.doc} back="/files" cols="xl:grid-cols-[minmax(0,1fr)_440px]" list={
         <Card>
           {!docs.length ? <Empty icon={<FileText size={22} />} title="No files yet">Start with your résumé.</Empty> : (
             <Table>
-              <thead><tr>{["File", "Type", "Size", "Updated"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+              <thead><tr>{["File", "Type", "Size", "Updated"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i === 2) && wideOnly)}>{h}</th>)}</tr></thead>
               <tbody>
                 {docs.map((d) => (
-                  <tr key={d.id} className={cn("hover:bg-panel-2/50", d.id === sp.doc && "bg-accent-soft")}>
+                  <tr key={d.id} className={cn("hover:bg-panel-2", d.id === sp.doc && "bg-panel-2")}>
                     <td className={td}>
                       <Link href={`/files?doc=${d.id}`} className="font-medium hover:text-accent">{d.title}</Link>
                       <div className="flex flex-wrap gap-1 text-[11px] text-muted">{d.is_default_resume && <Badge tone="accent">Main résumé</Badge>}{d.is_default_cv && <Badge tone="accent">Main CV</Badge>}</div>
                     </td>
-                    <td className={`${td} text-xs`}>{label(d.category)}</td>
-                    <td className={`${td} text-xs`}>{bytes(Number(d.size_bytes))}</td>
+                    <td className={`${td} ${wideOnly} text-xs`}>{label(d.category)}</td>
+                    <td className={`${td} ${wideOnly} text-xs`}>{bytes(Number(d.size_bytes))}</td>
                     <td className={`${td} text-xs text-muted`}>{ago(d.updated_at)}</td>
                   </tr>
                 ))}
@@ -41,8 +41,7 @@ export default async function Files({ searchParams }: { searchParams: Promise<{ 
             </Table>
           )}
         </Card>
-        {sp.doc && <DocDetail ws={s.workspaceId} id={sp.doc} />}
-      </div>
+      } detail={sp.doc && <DocDetail ws={s.workspaceId} id={sp.doc} />} />
     </>
   );
 }

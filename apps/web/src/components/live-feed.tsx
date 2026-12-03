@@ -26,7 +26,7 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
   return (
     <div>
       <div className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-[11px] text-muted">
-        <Dot tone={connected ? "ok" : "neutral"} pulse={connected} /> {connected ? "Live" : "Connecting…"}
+        <Dot tone={connected ? "ok" : "neutral"} /> {connected ? "Live" : "Connecting…"}
       </div>
       {!shown.length ? (
         <Empty title="No activity yet">Events appear here as the agent works.</Empty>

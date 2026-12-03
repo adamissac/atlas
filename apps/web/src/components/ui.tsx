@@ -60,7 +60,7 @@ export type Tone = keyof typeof tones;
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
-export function Dot({ tone = "neutral" }: { tone?: Tone; pulse?: boolean }) {
+export function Dot({ tone = "neutral" }: { tone?: Tone }) {
   const c = { neutral: "bg-muted", ok: "bg-ok", warn: "bg-warn", err: "bg-err", accent: "bg-accent" }[tone];
   return <span className={cn("inline-block size-2 shrink-0 rounded-full", c)} />;
 }
@@ -97,15 +97,43 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   );
 }
 
-export function Stat({ label, value, sub, href }: { label: string; value: ReactNode; sub?: ReactNode; href?: string }) {
-  const inner = (
-    <Card className={cn("px-4 py-3", href && "transition-colors hover:border-muted/50")}>
-      <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</div>
-      {sub && <div className="mt-0.5 text-[11px] text-muted">{sub}</div>}
+/** A row of plain figures, each a link to where that number lives. */
+export function StatStrip({ items }: { items: { label: string; value: ReactNode; href: string }[] }) {
+  return (
+    <Card className={cn("grid gap-px overflow-hidden bg-line", items.length > 3 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3")}>
+      {items.map((it) => (
+        <Link key={it.label} href={it.href} className="bg-panel px-4 py-3 hover:bg-panel-2">
+          <div className="truncate text-xs text-muted">{it.label}</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{it.value}</div>
+        </Link>
+      ))}
     </Card>
   );
-  return href ? <Link href={href}>{inner}</Link> : inner;
+}
+
+/** A list beside the thing picked from it. On a phone you see the list, then the picked thing with a way back. */
+export function Split({ list, detail, picked, back, cols = "lg:grid-cols-[320px_minmax(0,1fr)]" }: { list: ReactNode; detail?: ReactNode; picked: boolean; back: string; cols?: string }) {
+  if (!detail) return <>{list}</>;
+  return (
+    <div className={cn("grid items-start gap-4", cols)}>
+      <div className={cn("min-w-0", picked && "hidden lg:block")}>{list}</div>
+      <div className={cn("min-w-0", !picked && "hidden lg:block")}>
+        <Link href={back} className="mb-3 inline-flex h-9 items-center text-[13px] text-muted hover:text-fg lg:hidden">← Back to list</Link>
+        {detail}
+      </div>
+    </div>
+  );
+}
+
+/** Switch between views of one list. */
+export function Segments({ items }: { items: { href: string; label: string; active: boolean }[] }) {
+  return (
+    <div className="mb-4 flex gap-1 overflow-x-auto [scrollbar-width:none] text-[13px]">
+      {items.map((it) => (
+        <Link key={it.href} href={it.href} className={cn("flex h-9 shrink-0 items-center rounded-md px-3 md:h-8", it.active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:text-fg")}>{it.label}</Link>
+      ))}
+    </div>
+  );
 }
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
@@ -117,6 +145,8 @@ export function Table({ children, className }: { children: ReactNode; className?
 }
 export const th = "border-b border-line px-3 py-2 text-left text-xs font-medium text-muted whitespace-nowrap";
 export const td = "border-b border-line px-3 py-2 align-top";
+/** Add to a th/td that a phone can do without. */
+export const wideOnly = "hidden md:table-cell";
 
 export function Notice({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
@@ -129,7 +159,7 @@ export function Notice({ tone = "neutral", children, title }: { tone?: Tone; chi
 
 export function Tabs({ tabs, active, base }: { tabs: { key: string; label: string; count?: number }[]; active: string; base: string }) {
   return (
-    <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+    <div className="mb-5 flex gap-1 overflow-x-auto [scrollbar-width:none] border-b border-line">
       {tabs.map((t) => (
         <Link key={t.key} href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", t.key === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
           {t.label}
@@ -144,7 +174,7 @@ export function Tabs({ tabs, active, base }: { tabs: { key: string; label: strin
 const SETTINGS_TABS = [["/settings", "General"], ["/integrations", "Connections"], ["/profile", "Profile"], ["/activity", "History"]] as const;
 export function SettingsTabs({ active }: { active: (typeof SETTINGS_TABS)[number][0] }) {
   return (
-    <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+    <div className="mb-5 flex gap-1 overflow-x-auto [scrollbar-width:none] border-b border-line">
       {SETTINGS_TABS.map(([href, name]) => (
         <Link key={href} href={href} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>{name}</Link>
       ))}

@@ -4,7 +4,7 @@ import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listEvents, li
 import { runControlAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { LiveFeed, type FeedEvent } from "@/components/live-feed";
-import { Badge, ButtonLink, Card, CardHeader, Dot, Empty, PageHeader, type Tone } from "@/components/ui";
+import { Badge, ButtonLink, Card, CardHeader, Dot, Empty, PageHeader, StatStrip, type Tone } from "@/components/ui";
 import { ago, label, statusTone } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -56,14 +56,9 @@ export default async function HomePage() {
         )}
       </Card>
 
-      <Card className="mb-4 grid grid-cols-3 divide-x divide-line">
-        {([["Emails sent", st.sent, "/approvals?view=sent"], ["Replies", st.replies, "/inbox"], ["People found", st.contacts, "/contacts"]] as const).map(([name, value, href]) => (
-          <Link key={name} href={href} className="px-4 py-3 hover:bg-panel-2">
-            <div className="text-xs text-muted">{name}</div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
-          </Link>
-        ))}
-      </Card>
+      <div className="mb-4">
+        <StatStrip items={[{ label: "Emails sent", value: st.sent, href: "/approvals?view=sent" }, { label: "Replies", value: st.replies, href: "/inbox" }, { label: "People found", value: st.contacts, href: "/contacts" }]} />
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <Card>

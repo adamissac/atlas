@@ -3,7 +3,7 @@ import * as core from "@atlas/core";
 import { markNotificationsReadAction } from "@/app/actions";
 import { ActionButton, Submit } from "@/components/action-form";
 import { LiveFeed, type FeedEvent } from "@/components/live-feed";
-import { Badge, Card, cn, Empty, Input, PageHeader, SettingsTabs, Select, Table, td, th } from "@/components/ui";
+import { Badge, Card, cn, Empty, Input, PageHeader, Segments, SettingsTabs, Select, Table, td, th } from "@/components/ui";
 import { ago, dateTime, label } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -19,9 +19,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
     <>
       <PageHeader title="Settings" />
       <SettingsTabs active="/activity" />
-      <div className="mb-4 flex gap-1 text-[13px]">
-        {(["events", "notifications", "audit"] as const).map((v) => <Link key={v} href={`/activity?view=${v}`} className={cn("rounded-md px-3 py-1.5", v === view ? "bg-accent-soft font-medium" : "text-muted hover:text-fg")}>{v === "events" ? "Agent events" : v === "notifications" ? "Notifications" : "Audit trail"}</Link>)}
-      </div>
+      <Segments items={(["events", "notifications", "audit"] as const).map((v) => ({ href: `/activity?view=${v}`, label: v === "events" ? "Agent events" : v === "notifications" ? "Notifications" : "Audit trail", active: v === view }))} />
       {view === "events" && (
         <>
           <form className="mb-4 flex flex-wrap gap-2" action="/activity">

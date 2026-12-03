@@ -1,14 +1,14 @@
 import Link from "next/link";
-import { Inbox as InboxIcon } from "lucide-react";
+import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
 import { assignThreadAction, createReplyDraftAction, emailAccountAction, markThreadReadAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, cn, Empty, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, Segments, Select, Split, Textarea } from "@/components/ui";
 import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Inbox" };
-const FILTERS = [["all", "All"], ["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["review", "Needs a look"]] as const;
+const FILTERS = [["all", "All"], ["unassigned", "No project"], ["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["review", "Needs a look"]] as const;
 
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ filter?: string; project?: string; thread?: string; q?: string }> }) {
   const s = await requireSession();
@@ -40,53 +40,48 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
   return (
     <>
-      <PageHeader title="Inbox" sub="Replies to your outreach." />
+      <PageHeader title="Inbox" sub="Replies to your outreach" actions={accounts.map((a) => (
+        <ActionButton key={a.id} action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="secondary" title={`${a.email} · last synced ${ago(a.last_incremental_at)}`}>Sync now</ActionButton>
+      ))} />
       {!accounts.length && <div className="mb-4"><Notice tone="warn"><Link href="/integrations" className="underline">Connect Gmail</Link> to see replies here.</Notice></div>}
-      <div className="grid gap-4 lg:grid-cols-[200px_340px_1fr]">
-        <div className="space-y-4">
-          <nav className="space-y-0.5 text-[13px]">
-            {FILTERS.map(([k, l]) => <Link key={k} href={qs({ filter: k, thread: undefined })} className={cn("block rounded-md px-2 py-1.5", k === filter ? "bg-accent-soft font-medium" : "text-muted hover:text-fg")}>{l}</Link>)}
-          </nav>
-          <div>
-            <div className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wide text-muted">Project</div>
-            <Link href={qs({ project: undefined, thread: undefined })} className={cn("block rounded-md px-2 py-1 text-[13px]", !sp.project ? "font-medium" : "text-muted hover:text-fg")}>All projects</Link>
-            {projects.map((p) => <Link key={p.id} href={qs({ project: p.id, thread: undefined })} className={cn("block truncate rounded-md px-2 py-1 text-[13px]", sp.project === p.id ? "bg-accent-soft font-medium" : "text-muted hover:text-fg")}>{p.title}</Link>)}
-          </div>
-          {accounts.map((a) => (
-            <ActionButton key={a.id} action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="ghost" className="w-full" title={`${a.email} · last synced ${ago(a.last_incremental_at)}`}>Sync now</ActionButton>
-          ))}
-        </div>
-
-        <Card className="max-h-[80vh] overflow-y-auto">
-          <form className="border-b border-line p-2" action="/inbox">
-            <input type="hidden" name="filter" value={filter} />{sp.project && <input type="hidden" name="project" value={sp.project} />}
-            <Input name="q" defaultValue={q} placeholder="Search…" />
-          </form>
-          {!threads.length ? <Empty icon={<InboxIcon size={22} />} title="No conversations" /> : (
-            <ul className="divide-y divide-line">
-              {threads.map((t) => (
-                <li key={t.id}>
-                  <Link href={qs({ thread: t.id })} className={cn("block px-3 py-2.5 hover:bg-panel-2/60", t.id === selected && "bg-accent-soft")}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={cn("truncate text-[13px]", t.unread && "font-semibold")}>{t.last_from}</span>
-                      <span className="shrink-0 text-[11px] text-muted">{ago(t.last_message_at)}</span>
-                    </div>
-                    <div className={cn("truncate text-xs", t.unread ? "text-fg" : "text-muted")}>{t.subject || "(no subject)"}</div>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {t.classification && <Badge tone={core.POSITIVE.includes(t.classification) ? "ok" : t.classification === "rejection" || t.classification === "delivery_failure" ? "err" : "neutral"}>{core.CLASSIFICATION_LABEL[t.classification as core.Classification] ?? t.classification}</Badge>}
-                      {t.needs_review && <Badge tone="warn">Needs a look</Badge>}
-                      {(t.projects ?? []).slice(0, 2).map((p: string) => <Badge key={p}>{p}</Badge>)}
-                      {!t.projects?.length && <Badge>No project</Badge>}
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        {selected ? <Thread ws={s.workspaceId} id={selected} projects={projects.map((p) => ({ id: p.id, title: p.title }))} /> : <Card><Empty title="Pick a conversation" /></Card>}
-      </div>
+      <Segments items={FILTERS.map(([k, l]) => ({ href: qs({ filter: k, thread: undefined }), label: l, active: k === filter }))} />
+      <Split
+        picked={!!sp.thread}
+        back={qs({ thread: undefined })}
+        cols="lg:grid-cols-[360px_minmax(0,1fr)]"
+        list={
+          <Card className="lg:max-h-[80vh] lg:overflow-y-auto">
+            <form className="flex gap-2 border-b border-line p-2" action="/inbox">
+              <input type="hidden" name="filter" value={filter} />
+              <div className="min-w-0 flex-1"><Input name="q" defaultValue={q} placeholder="Search" /></div>
+              <div className="w-32 shrink-0"><Select name="project" defaultValue={sp.project ?? ""} aria-label="Project"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select></div>
+              <Button aria-label="Search" className="shrink-0"><Search size={14} /></Button>
+            </form>
+            {!threads.length ? <Empty icon={<InboxIcon size={20} />} title="No conversations" /> : (
+              <ul className="divide-y divide-line">
+                {threads.map((t) => (
+                  <li key={t.id}>
+                    <Link href={qs({ thread: t.id })} className={cn("block px-4 py-3 hover:bg-panel-2", t.id === selected && "lg:bg-panel-2")}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={cn("truncate text-[13px]", t.unread && "font-semibold")}>{t.last_from}</span>
+                        <span className="shrink-0 text-xs text-muted">{ago(t.last_message_at)}</span>
+                      </div>
+                      <div className={cn("truncate text-xs", t.unread ? "text-fg" : "text-muted")}>{t.subject || "(no subject)"}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {t.classification && <Badge tone={core.POSITIVE.includes(t.classification) ? "ok" : t.classification === "rejection" || t.classification === "delivery_failure" ? "err" : "neutral"}>{core.CLASSIFICATION_LABEL[t.classification as core.Classification] ?? t.classification}</Badge>}
+                        {t.needs_review && <Badge tone="warn">Needs a look</Badge>}
+                        {(t.projects ?? []).slice(0, 2).map((p: string) => <Badge key={p}>{p}</Badge>)}
+                        {!t.projects?.length && <Badge tone="accent">No project</Badge>}
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        }
+        detail={selected ? <Thread ws={s.workspaceId} id={selected} projects={projects.map((p) => ({ id: p.id, title: p.title }))} /> : <Card><Empty title="No conversation picked" /></Card>}
+      />
     </>
   );
 }
@@ -124,13 +119,6 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
       </Card>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="p-4">
-          <div className="mb-2 text-[13px] font-semibold">Project</div>
-          <ActionForm action={assignThreadAction} hidden={{ threadId: id }} className="space-y-1.5">
-            {projects.map((p) => <label key={p.id} className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="projectIds" value={p.id} defaultChecked={linked.has(p.id)} /> {p.title}</label>)}
-            <Submit variant="secondary">Save</Submit>
-          </ActionForm>
-        </Card>
-        <Card className="p-4">
           <div className="mb-2 text-[13px] font-semibold">Reply</div>
           {!hasInbound ? <p className="text-xs text-muted">No reply yet.</p> : !links.length ? <p className="text-xs text-muted">Pick a project first.</p> : (
             <ActionForm action={createReplyDraftAction} hidden={{ threadId: id }} resetOnSuccess className="space-y-2">
@@ -139,6 +127,13 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
               <Submit>Save for approval</Submit>
             </ActionForm>
           )}
+        </Card>
+        <Card className="p-4">
+          <div className="mb-2 text-[13px] font-semibold">Project</div>
+          <ActionForm action={assignThreadAction} hidden={{ threadId: id }} className="space-y-1.5">
+            {projects.map((p) => <label key={p.id} className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="projectIds" value={p.id} defaultChecked={linked.has(p.id)} /> {p.title}</label>)}
+            <Submit variant="secondary">Save</Submit>
+          </ActionForm>
         </Card>
       </div>
     </div>
