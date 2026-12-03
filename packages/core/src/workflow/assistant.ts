@@ -487,9 +487,9 @@ export async function startFreshConversation(sql: Sql, workspaceId: string, proj
 /** Earlier chats of one conversation (each "New chat" closed one), newest first: when it ended, and how it began. */
 export async function pastConversations(sql: Sql, workspaceId: string, projectId: string | null, q?: string) {
   const like = q?.trim() ? `%${q.trim().replace(/[%_\\]/g, "\\$&")}%` : null; // with a search, only chats in which some message contains it
-  return sql<{ at: string; ended: Date; messages: number; first: string | null }[]>`
+  return sql<{ at: string; ended: Date; messages: number; first: string | null; title: string | null }[]>`
     select g.archived_at::text as at, g.archived_at as ended, count(*)::int as messages,
-      (array_agg(g.content order by g.created_at) filter (where g.role = 'user'))[1] as first
+      (array_agg(g.content order by g.created_at) filter (where g.role = 'user'))[1] as first, max(g.context->>'title') as title
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is not null
     group by g.archived_at ${like ? sql`having bool_or(g.content ilike ${like})` : sql``} order by g.archived_at desc limit 40`;
 }
@@ -497,4 +497,10 @@ export async function pastConversations(sql: Sql, workspaceId: string, projectId
 /** Deletes one earlier chat for good (its messages and the record of what Atlas did in it; not the things it did). */
 export async function deletePastConversation(sql: Sql, workspaceId: string, projectId: string | null, at: string) {
   await sql`delete from agent_messages where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and kind = 'chat' and archived_at::text = ${at}`;
+}
+
+/** Gives an earlier chat a name of the owner's choosing (empty = back to its first question). */
+export async function renamePastConversation(sql: Sql, workspaceId: string, projectId: string | null, at: string, title: string) {
+  await sql`update agent_messages set context = context || ${sql.json({ title: title.trim().slice(0, 120) || null })}
+    where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and kind = 'chat' and archived_at::text = ${at}`;
 }

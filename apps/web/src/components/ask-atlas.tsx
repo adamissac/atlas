@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUp, Check, History, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, History, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { askAtlasAction, deleteChatAction, newChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
 type Project = { id: string; title: string };
-type Earlier = { at: string; ended: string; messages: number; first: string | null };
+type Earlier = { at: string; ended: string; messages: number; first: string | null; title: string | null };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -159,9 +159,11 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             {earlier.map((c) => (
               <li key={c.at} className="flex items-start gap-2 rounded-md border border-line p-3 text-[13px]">
                 <button type="button" onClick={() => setPast(c.at)} className="min-w-0 flex-1 text-left hover:text-accent">
-                  <span className="line-clamp-2">{c.first ?? "(no question)"}</span>
+                  <span className="line-clamp-2">{c.title ?? c.first ?? "(no question)"}</span>
                   <span className="mt-1 block text-xs text-muted">{new Date(c.ended).toLocaleDateString([], { month: "short", day: "numeric" })} · {c.messages} messages</span>
                 </button>
+                <button type="button" aria-label="Rename this chat" title="Rename this chat" className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"
+                  onClick={async () => { const t = window.prompt("Name this chat", c.title ?? c.first ?? ""); if (t !== null) { await renameChatAction(threadProject, c.at, t); await load(); } }}><Pencil size={14} /></button>
                 <button type="button" aria-label="Delete this chat" title="Delete this chat" className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-err"
                   onClick={async () => { if (window.confirm("Delete this chat for good? What Atlas did in it stays done.")) { await deleteChatAction(threadProject, c.at); await load(); } }}><Trash2 size={14} /></button>
               </li>

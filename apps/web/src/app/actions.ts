@@ -219,6 +219,12 @@ export async function deleteChatAction(projectId: string | null, at: string): Pr
   return {};
 }
 
+export async function renameChatAction(projectId: string | null, at: string, title: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.renamePastConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null, at, String(title ?? ""));
+  return {};
+}
+
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();
