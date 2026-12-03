@@ -34,6 +34,9 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `8daba7a` Found on the real investor email: two warnings that were wrong. "short" in a request now sets the email length, and
+  facts given in the request itself ("14 clinics use it") count as yours, so "says nothing about you" no longer fires for them.
+
 - `d531c14` Found by the investor run: people with no published address ended at "found". Each such person now has "Know it
   yourself? Use this address". The address is stored as verified by you and the person goes back in line; the next run writes
   their email, which still needs your approval. Test covers the whole path.
@@ -126,7 +129,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 169 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
+- `pnpm test`: 170 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
@@ -157,6 +160,8 @@ simulated mailbox that cannot send.
   and stated caveats ("firm-level record, not his personal involvement"; "stated focus is Europe"). **No emails were drafted**:
   none publishes an email address and Atlas does not guess one. Next step shown on each: "Find a verified email". It assumed,
   and said so, that "14 clinics" are users, not paying customers.
+- Real AI, the investor email after supplying a (fictional) address: 70 words, opens with the fund's two healthcare investments by
+  name, states only what the request said ("14 clinics use it"), one ask. Read by Claude: good. Not sent; mailbox cannot send.
 - Real AI, a request that is mostly a link: "labs like this one https://autolab.berkeley.edu/ - find 3 more n tell me what makes
   each different" → "Labs Similar to Berkeley AUTOLab", research (not outreach), topics taken from the page (grasping,
   manipulation, robotics theory with deep learning), stop after 3, AUTOLab itself excluded; assumptions listed, no question.
