@@ -48,6 +48,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
         <Badge tone={d.draft.status === "pending_approval" ? "accent" : statusTone(d.draft.status)}>{d.draft.status === "pending_approval" ? "Needs your OK" : label(d.draft.status)}</Badge>
       </div>
 
+      {d.draft.status === "rejected" && <p className="border-b border-line px-4 py-3 text-xs text-muted">You rejected this email. If you gave a reason, Atlas asks in Ask Atlas whether to follow it for the rest of the project.</p>}
       <div className="space-y-3 px-4 py-4">
         <div className="text-[13px] font-medium">{d.current.subject}</div>
         <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>

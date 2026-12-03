@@ -85,16 +85,53 @@ async function main() {
   await main.getByRole("button", { name: "Approve" }).click();
   await main.getByText("Ready to send").first().waitFor();
 
+  say("a reminder date is kept on the person");
+  await main.locator('input[name="remindOn"]').fill("2099-01-15");
+  await main.locator('input[name="remindOn"]').locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
+  await main.getByText("Saved").first().waitFor();
+  await page.reload();
+  ok((await main.locator('input[name="remindOn"]').inputValue()) === "2099-01-15", "the reminder date was not saved");
+
+  say("edit another person's email: the change is shown and it needs approval again");
+  await main.locator("table tbody tr a").nth(1).click();
+  await page.waitForURL(/item=/);
+  await main.getByText("Why this person").first().waitFor();
+  await main.locator("summary", { hasText: /^Edit$/ }).click();
+  await main.locator('textarea[name="body"]').fill("Dear Professor,\n\nI built a small robot arm and wrote its controller. Your grasping work is why I want to keep going. Do you take undergraduate researchers?\n\nThanks,\nTest Owner");
+  await main.getByRole("button", { name: "Save changes" }).click();
+  await main.getByText(/What changed from version 1/).first().waitFor();
+  ok(await main.getByRole("button", { name: "Approve" }).isVisible(), "an edited email must need approval again");
+
+  say("reject a third email with a reason: Atlas asks before making it a rule");
+  await main.locator("table tbody tr a").nth(2).click();
+  await main.getByText(/What changed from version 1/).first().waitFor({ state: "detached" });
+  await main.locator("summary", { hasText: /^Reject$/ }).click();
+  await main.locator('input[name="reason"]').fill("too formal and far too long");
+  await main.getByRole("button", { name: "Reject", exact: true }).click();
+  await main.locator("summary", { hasText: /^Reject$/ }).waitFor({ state: "detached" }); // a rejected email can no longer be edited or rejected
+
   say("Ask Atlas sees the page and acts through the backend");
   await page.keyboard.press("Meta+j");
   const ask = page.getByRole("complementary", { name: "Ask Atlas" });
   await ask.getByText("this person and their email").first().waitFor();
+  await ask.getByText("too formal and far too long").first().waitFor(); // the rejection reason, offered as a rule
+  await ask.getByRole("button", { name: "Yes, do it" }).click();
+  await ask.getByText("Saved. It applies to this project").first().waitFor();
   await ask.getByLabel("Message Atlas").fill("remember i like short follow-ups");
   await ask.getByLabel("Send").click();
   await ask.getByText("Saved to memory").first().waitFor();
   await ask.getByLabel("Message Atlas").fill("pause");
   await ask.getByLabel("Send").click();
   await ask.getByText("Paused. Nothing new is researched").first().waitFor();
+
+  say("New chat starts afresh; the earlier one can be found by what was said");
+  await ask.getByRole("button", { name: "New chat" }).click();
+  await ask.getByText("Ask or tell me anything").first().waitFor();
+  await ask.getByLabel("Earlier chats").click();
+  await ask.getByLabel("Search earlier chats").fill("short follow-ups");
+  await ask.locator("li", { hasText: /messages/ }).first().waitFor();
+  await ask.getByLabel("Search earlier chats").fill("zebra");
+  await ask.getByText("No earlier chat mentions that").first().waitFor();
 
   say("what it remembered is in Memory");
   await page.goto(`${URL_}/profile`);

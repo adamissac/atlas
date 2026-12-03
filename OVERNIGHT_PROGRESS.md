@@ -34,6 +34,10 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- `pnpm e2e` now has 16 stages: added reminder date, edit → diff → needs approval again, reject with a reason → proposal answered
+  with Yes in Ask Atlas, New chat and search of earlier chats. It found one real quirk: the "Rejected…" confirmation vanished
+  with the form. A rejected email now says what happens to the reason.
+
 - `70f4429` Reminders: "Remind me on" date on each person (migration 0010, one nullable column), "remind me about her next friday" in
   Ask Atlas, and a Home row when the day comes. Past dates are refused.
 - `5469bb4` MCP servers with plain quoted names are switched off too.
@@ -118,7 +122,7 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 168 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
+- `pnpm test`: 168 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
