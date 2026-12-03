@@ -44,8 +44,18 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return scanFollowUps(sql, job.workspace_id, deps);
     case "draft.regenerate":
       return regenerateDraft(sql, job.workspace_id, job.payload.draftId as string, String(job.payload.instructions ?? ""), deps);
-    case "memory.extract":
-      return void (await extractMemory(sql, job.workspace_id, String(job.payload.text ?? ""), deps));
+    case "memory.extract": {
+      // The pasted text is personal. It lives in the job only until it has been read (or the last attempt has failed).
+      const forget = () => sql`update workflow_jobs set payload = '{}'::jsonb where id = ${job.id}`;
+      try {
+        await extractMemory(sql, job.workspace_id, String(job.payload.text ?? ""), deps);
+      } catch (e) {
+        if (job.attempts >= job.max_attempts) await forget();
+        throw e;
+      }
+      await forget();
+      return;
+    }
     case "draft.learn":
       return learnFromEdit(sql, job.workspace_id, job.payload.draftId as string, deps);
     case "provider.check": {

@@ -205,6 +205,10 @@ describe("memory", () => {
     expect((await assembleContext(sql, ws, project)).text).toContain("Prefers short emails");
     await sql`delete from profile_facts where provenance = 'pasted'`;
     expect(await extractMemory(sql, ws, "nothing about anyone here, just weather talk for a while")).toBe(0);
+    const { enqueue } = await import("../src/workflow/queue");
+    const jobId = await enqueue(sql, { workspaceId: ws, type: "memory.extract", payload: { text: "private pasted chat with no facts in it at all" } });
+    await drain(["memory.extract"]);
+    expect((await sql`select payload from workflow_jobs where id = ${jobId}`)[0].payload).toEqual({}); // the pasted text is not kept in the job
   });
 
   it("keeps a project rule inside its project and lets the user switch a memory off", async () => {
