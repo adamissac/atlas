@@ -37,7 +37,7 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");
     const [cur] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id, forSend: true });
-    await assertDraftAccount(tx, workspaceId, d, accountId);
+    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, email_config: d.email_config }, accountId);
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error(`Sending account ${account.email} is ${account.status}.`);
     const limit = Number(d.email_config?.daily_send_limit ?? 10);
@@ -66,7 +66,7 @@ export async function requestProviderDraft(sql: Sql, workspaceId: string, draftI
   return sql.begin(async (tx) => {
     const [d] = await tx`select d.*, p.email_config from email_drafts d join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
     if (!d) throw new Error("Draft not found");
-    await assertDraftAccount(tx, workspaceId, d, accountId);
+    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, email_config: d.email_config }, accountId);
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error("Selected email account is not connected.");
     const [cv] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
