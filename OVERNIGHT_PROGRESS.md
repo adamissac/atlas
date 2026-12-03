@@ -110,6 +110,10 @@ simulated mailbox that cannot send.
 - Real AI, post-review code: "remember i like short follow-ups, 3 sentences max" → saved at once, in those words.
   "dont mention my gpa in this project" → saved as a never-mention rule for that project only. "make this one warmer but keep
   it short" with an email selected → that email rewritten.
+- Real AI + browser, learn from an edit: on Jeannette Bohg's draft I replaced the body with a 35-word version in the Edit box,
+  saved (diff fold appeared, "3 things to check": length, no paper named, duplicate check coverage) and approved. About 20 s later
+  the project's Ask Atlas showed "You changed my draft to Jeannette Bohg before approving it. Should I write that way from now
+  on? Remember: Keep outreach emails short and direct." with Yes / No. Clicking Yes saved it to memory.
 - Browser, light theme, 1440 px: Home (request box, needs-attention list, projects). Earlier-chats list and read-only view.
 - Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
   sideways overflow, no page errors.
