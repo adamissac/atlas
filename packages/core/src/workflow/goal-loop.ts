@@ -12,7 +12,7 @@ import { normalizeEmail } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
-import { listEmailAccounts, providerFor } from "../email/accounts";
+import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
 import { verifyEmailOnPage, verifyNameOnPage, type VerificationResult } from "../research/verify";
 import { enqueue, type Job } from "./queue";
 import { stopRun } from "./runs";
@@ -244,7 +244,7 @@ async function processCandidate(
 
   // ── PERSONALIZE ──
   if (project.execution_config.mode === "research_only" || !cand.email || emailCheck.status !== "verified") return true;
-  const mailboxProviders = o.accounts.map((a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, a as never) }));
+  const mailboxProviders = await Promise.all(o.accounts.map(async (a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
   const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers: mailboxProviders, orgId: organizationId });
   if (!dup.allowed) {
     await sql`update project_contacts set status = 'existing_relationship', next_action = ${"Existing relationship: " + dup.blockers[0]} where project_id = ${run.project_id} and contact_id = ${contactId}`;
