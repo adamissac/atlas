@@ -465,6 +465,8 @@ describe("Ask Atlas", () => {
     expect(latest.first).toBeTruthy();
     expect((await assistantThread(sql, ws, project, 60, latest.at)).length).toBe(latest.messages);
     expect((await pastConversations(sql, ws, null)).every((c) => c.at !== latest.at)).toBe(true); // another conversation's chats are not listed here
+    expect((await pastConversations(sql, ws, project, "keep this chat")).some((c) => c.at === latest.at)).toBe(true); // found by what was said in it
+    expect((await pastConversations(sql, ws, project, "zebra_100%")).length).toBe(0); // and "%" or "_" in a search are plain characters
     await deletePastConversation(sql, ws, project, latest.at);
     expect((await pastConversations(sql, ws, project)).some((c) => c.at === latest.at)).toBe(false);
   });

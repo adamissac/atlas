@@ -61,6 +61,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   const [earlier, setEarlier] = useState<Earlier[]>([]);
   // "list" shows the earlier chats; a string shows that one, read-only.
   const [past, setPast] = useState<null | "list" | string>(null);
+  const [find, setFind] = useState("");
   const [macOnline, setMacOnline] = useState(true);
   const [aiReady, setAiReady] = useState(true);
   const [text, setText] = useState("");
@@ -73,6 +74,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     try {
       const query = new URLSearchParams(where);
       if (past && past !== "list") query.set("past", past);
+      if (past === "list" && find.trim()) query.set("find", find.trim());
       const r = await fetch(`/api/assistant?${query}`, { cache: "no-store", signal });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
@@ -85,7 +87,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
     }
-  }, [where, past]);
+  }, [where, past, find]);
 
   // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
   const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
@@ -143,7 +145,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
         </div>
-        {earlier.length > 0 && !past && <button type="button" onClick={() => setPast("list")} aria-label="Earlier chats" title="Earlier chats" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><History size={16} /></button>}
+        {(earlier.length > 0 || find) && !past && <button type="button" onClick={() => setPast("list")} aria-label="Earlier chats" title="Earlier chats" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><History size={16} /></button>}
         {past && <button type="button" onClick={() => setPast(null)} className="h-9 rounded-md px-2 text-xs text-accent hover:bg-panel-2">Back to this chat</button>}
         {!!messages?.length && !waiting && !past && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
         <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
@@ -151,6 +153,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
+        {past === "list" && <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search earlier chats" aria-label="Search earlier chats" className={inputCls} />}
         {past === "list" && (
           <ul className="space-y-2">
             {earlier.map((c) => (
@@ -163,7 +166,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
                   onClick={async () => { if (window.confirm("Delete this chat for good? What Atlas did in it stays done.")) { await deleteChatAction(threadProject, c.at); await load(); } }}><Trash2 size={14} /></button>
               </li>
             ))}
-            {!earlier.length && <li className="text-[13px] text-muted">No earlier chats</li>}
+            {!earlier.length && <li className="text-[13px] text-muted">{find.trim() ? "No earlier chat mentions that" : "No earlier chats"}</li>}
           </ul>
         )}
         {past !== "list" && messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}

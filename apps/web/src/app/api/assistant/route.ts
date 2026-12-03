@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const c = await resolveContext(sql, s.workspaceId, { projectId: q.get("project") ?? undefined, draftId: q.get("draft") ?? undefined, threadId: q.get("thread") ?? undefined });
   const past = q.get("past") ?? undefined; // one earlier chat, by the moment it was closed
   const [messages, worker, earlier, conns] = await Promise.all([
-    assistantThread(sql, s.workspaceId, c.projectId ?? null, 60, past), workerStatus(sql), pastConversations(sql, s.workspaceId, c.projectId ?? null), listAIConnections(sql, s.workspaceId),
+    assistantThread(sql, s.workspaceId, c.projectId ?? null, 60, past), workerStatus(sql), pastConversations(sql, s.workspaceId, c.projectId ?? null, q.get("find") ?? undefined), listAIConnections(sql, s.workspaceId),
   ]);
   // Why an answer may not be coming: no AI connected at all, or the Mac (where the ChatGPT plan runs) is off.
   const aiReady = config.simulatedProviders || chatGPTStatus(conns).status === "connected" || conns.some((x) => x.provider === "openai_api" && x.status === "connected");
