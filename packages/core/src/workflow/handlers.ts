@@ -12,6 +12,8 @@ import { getProject } from "../domain/projects";
 import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain/policy";
 import { syncAccount } from "../email/sync";
 import { enqueue, RetryLater, type Job } from "./queue";
+import { answerAssistant } from "./assistant";
+import { interpretProject } from "../domain/interpret";
 import { runProjectStep, type StepDeps } from "./goal-loop";
 
 export { RetryLater };
@@ -51,14 +53,16 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return;
     }
     case "agent.chat":
-      return answerChat(sql, job.workspace_id, job.project_id!, job.payload.messageId as string, deps);
+      return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps);
+    case "project.interpret":
+      return interpretProject(sql, job.workspace_id, job.project_id!, deps);
     default:
       throw new Error(`Unknown job type ${job.type}`);
   }
 }
 
 async function generateEmail(sql: Sql, workspaceId: string, projectId: string, task: string, deps: StepDeps) {
-  const ctx = await assembleContext(sql, workspaceId, projectId);
+  const ctx = await assembleContext(sql, workspaceId, projectId, { focus: task });
   const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
   const r = await runAI(sql, provider, projectScope(ctx.project), {
     instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.\n\n${EMAIL_RULES}`, input: `${ctx.text}\n\n## TASK\n${task}`,
@@ -72,8 +76,8 @@ async function generateEmail(sql: Sql, workspaceId: string, projectId: string, t
 async function regenerateDraft(sql: Sql, workspaceId: string, draftId: string, instructions: string, deps: StepDeps) {
   const { draft, current, attachments, claims } = await getDraft(sql, workspaceId, draftId);
   await assertOutreachAllowed(sql, { workspaceId, projectId: draft.project_id, email: current.to_email, contactId: draft.contact_id });
-  const task = `Rewrite this email draft. ${instructions ? `User feedback: ${instructions}` : "Improve specificity and concision."}
-Keep only facts that are supported by the sources below and the user profile.
+  const task = `Rewrite this email draft. ${instructions ? `The user asked (informal wording is normal; do what they mean): ${instructions}` : "Improve specificity and concision."}
+Change only what they asked for. Keep the recipient, the ask, every true fact and anything they did not mention. Keep only facts that are supported by the sources below and the user profile.
 Current subject: ${current.subject}
 Current body:
 ${current.body_text}
@@ -85,34 +89,9 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const problems = await verifyAttachments(sql, attachments);
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
-    attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind,
+    attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
   });
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
-}
-
-async function answerChat(sql: Sql, workspaceId: string, projectId: string, messageId: string, deps: StepDeps) {
-  const ctx = await assembleContext(sql, workspaceId, projectId);
-  const history = await sql`select role, content from agent_messages where project_id = ${projectId} and created_at <= (select created_at from agent_messages where id = ${messageId}) order by created_at desc limit 20`;
-  const research = await sql`select c.full_name, o.name as org, pc.status, pc.relevance_score, pc.alignment from project_contacts pc join contacts c on c.id = pc.contact_id
-    left join organizations o on o.id = c.organization_id where pc.project_id = ${projectId} order by pc.updated_at desc limit 30`;
-  const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
-  try {
-    const r = await runAI(sql, provider, projectScope(ctx.project), {
-      instructions: `${SECURITY_POLICY}\n\nYou are the project's agent answering the user in a chat. You cannot change settings yourself; if the user asks for a permanent configuration change, describe it in suggested_permanent_change so Atlas can ask them to confirm.`,
-      input: `${ctx.text}\n\n## CURRENT RESEARCH STATE\n${research.map((x) => `- ${x.full_name} (${x.org ?? ""}): ${x.status}, relevance ${x.relevance_score ?? "?"} — ${x.alignment ?? ""}`).join("\n") || "(none yet)"}\n\n## CONVERSATION (oldest first)\n${[...history].reverse().map((h) => `${h.role.toUpperCase()}: ${h.content}`).join("\n")}`,
-      schema: ChatSchemaJson, schemaName: "agent_chat", model: ctx.project.execution_config.model || undefined, webSearch: true,
-    });
-    const c = ChatZ.parse(r.output);
-    await sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${projectId}, 'agent', ${c.reply})`;
-    if (c.suggested_permanent_change) {
-      await sql`insert into agent_messages (workspace_id, project_id, role, kind, content, status) values (${workspaceId}, ${projectId}, 'system', 'permanent_change_request', ${c.suggested_permanent_change}, 'pending_answer')`;
-    }
-    await sql`update agent_messages set status = 'answered' where id = ${messageId} and status = 'new' and kind = 'chat'`;
-  } catch (e) {
-    const msg = e instanceof AIProviderError ? e.message : `Agent error: ${(e as Error).message}`;
-    await sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${projectId}, 'system', ${msg})`;
-    if (!(e instanceof AIProviderError)) throw e;
-  }
 }
 
 /** Follow-ups: re-checks the conversation before preparing anything. Never sends. */
@@ -147,10 +126,10 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
       continue;
     }
     const thread = await sql`select direction, body_text, sent_at from email_messages where thread_id = ${f.thread_id} order by sent_at`;
-    const { email } = await generateEmail(sql, workspaceId, f.project_id, `Write a brief, polite follow-up (60-110 words) to an unanswered email sent on ${new Date(thread[0]?.sent_at ?? f.created_at).toDateString()}. Do not repeat the original verbatim; add one new, genuinely relevant point if available, otherwise keep it short. Original email:\n${thread[0]?.body_text ?? ""}`, deps);
+    const { email, ctx } = await generateEmail(sql, workspaceId, f.project_id, `Write a brief, polite follow-up (60-110 words) to an unanswered email sent on ${new Date(thread[0]?.sent_at ?? f.created_at).toDateString()}. Do not repeat the original verbatim; add one new, genuinely relevant point if available, otherwise keep it short. Original email:\n${thread[0]?.body_text ?? ""}`, deps);
     const original = await getDraft(sql, workspaceId, f.original_draft_id);
     const body = p.email_config.signature ? `${email.body.trim()}\n\n${p.email_config.signature}` : email.body.trim();
-    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up" });
+    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never });
     await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
     await sql`update follow_up_tasks set status = 'drafted' where id = ${f.id}`;
     await emitEvent(sql, { workspaceId, projectId: f.project_id, type: "followup.drafted", message: `Follow-up drafted for ${original.current.to_email}` });

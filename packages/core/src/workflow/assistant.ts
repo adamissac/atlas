@@ -1,0 +1,319 @@
+import type { Sql } from "../db/client";
+import { getProvider, listAIConnections, chatGPTStatus } from "../ai/registry";
+import { projectScope, runAI, type AIScope } from "../ai/gate";
+import { AssistantSchemaJson, AssistantZ, type AssistantAction } from "../ai/schemas";
+import { AIProviderError } from "../ai/types";
+import { config } from "../config";
+import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
+import { createProjectFromBrief } from "../domain/interpret";
+import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
+import { normalizeEmail } from "../domain/normalize";
+import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../domain/projects";
+import { SECURITY_POLICY } from "../domain/prompt";
+import { keywords } from "../domain/quality";
+import { trackerRows } from "../domain/tracker";
+import type { StepDeps } from "./goal-loop";
+import { enqueue } from "./queue";
+import { pauseProject, startProject } from "./runs";
+
+/** What the user was looking at when they wrote. Every id is re-checked against the workspace before use. */
+export interface AssistantContext { path?: string; projectId?: string; draftId?: string; contactId?: string; threadId?: string; documentId?: string }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const id = (v: unknown) => (typeof v === "string" && UUID.test(v) ? v : undefined);
+const clip = (s: unknown, n: number) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
+const day = (d: unknown) => (d ? new Date(d as string).toISOString().slice(0, 10) : "");
+
+/** Saves the user's message and queues the answer. A selected draft, contact or thread also fixes the project. */
+export async function postAssistantMessage(sql: Sql, workspaceId: string, content: string, context: AssistantContext = {}) {
+  const text = content.trim();
+  if (!text) throw new Error("Write a message first.");
+  if (text.length > 20_000) throw new Error("That message is too long. Keep it under 20,000 characters.");
+  const c: AssistantContext = { path: String(context.path ?? "").slice(0, 300), projectId: id(context.projectId), draftId: id(context.draftId), contactId: id(context.contactId), threadId: id(context.threadId), documentId: id(context.documentId) };
+  let projectId = c.projectId;
+  if (projectId && !(await sql`select 1 from projects where id = ${projectId} and workspace_id = ${workspaceId}`).length) projectId = undefined;
+  if (!projectId && c.draftId) projectId = (await sql`select project_id from email_drafts where id = ${c.draftId} and workspace_id = ${workspaceId}`)[0]?.project_id;
+  if (!projectId && c.threadId) {
+    const links = await sql`select l.project_id from thread_project_links l join email_threads t on t.id = l.thread_id where t.id = ${c.threadId} and t.workspace_id = ${workspaceId}`;
+    if (links.length === 1) projectId = links[0].project_id;
+  }
+  const [m] = await sql`insert into agent_messages (workspace_id, project_id, role, kind, content, context)
+    values (${workspaceId}, ${projectId ?? null}, 'user', 'chat', ${text}, ${sql.json({ ...c, projectId } as never)}) returning id`;
+  await enqueue(sql, { workspaceId, projectId: projectId ?? null, type: "agent.chat", payload: { messageId: m.id }, priority: 5, idempotencyKey: `chat:${m.id}`, maxAttempts: 3 });
+  return m.id as string;
+}
+
+/** The records one question needs: what is selected, the project's tracker, matching mail and people, memory, recent activity. */
+async function gather(sql: Sql, workspaceId: string, m: { content: string; project_id: string | null; context: AssistantContext; created_at: Date }) {
+  const out: string[] = [];
+  const c = m.context ?? {};
+  const projects = await listProjects(sql, workspaceId);
+  out.push(`## PROJECTS\n${projects.map((p) => `- [${p.title}](/projects/${p.id}) id ${p.id} | ${p.workflow} | ${p.run_status === "running" || p.run_status === "queued" ? "working now" : p.status} | found ${p.workflow === "outreach" ? p.contacts : p.results}, waiting for your OK ${p.pending_approval}, sent ${p.sent}, replies ${p.replies}`).join("\n") || "(no projects yet)"}`);
+
+  let project: ProjectRow | null = null;
+  if (m.project_id) {
+    project = await getProject(sql, workspaceId, m.project_id);
+    const prompt = await getCurrentPrompt(sql, project.id);
+    out.push(`## CURRENT PROJECT: ${project.title} (id ${project.id})\nWhat the user asked for: ${clip(project.brief || project.objective, 1200)}\nLooking for: ${JSON.stringify(project.targets)}\nEmail tone: ${project.email_config.tone}\nInstructions: ${clip(prompt.content, 1500)}`);
+    if (project.workflow === "outreach") {
+      const rows = await trackerRows(sql, workspaceId, project.id);
+      out.push(`## PEOPLE IN THIS PROJECT (${rows.length}; best match first)\n${rows.slice(0, 80).map((r) =>
+        `- [${r.contact_name}](/projects/${project!.id}?tab=results&item=${r.contact_id}) contact ${r.contact_id} | ${r.institution ?? ""} | match ${r.alignment_score ?? "?"} | ${r.outreach_status}` +
+        `${r.draft_id ? ` | email ${r.draft_status} (draft ${r.draft_id})` : " | no email yet"}${r.sent_date ? ` | sent ${day(r.sent_date)}` : ""}${r.response_status ? ` | replied: ${r.response_status}` : r.sent_date ? " | no reply yet" : ""}` +
+        `${r.follow_up_date ? ` | follow-up due ${day(r.follow_up_date)}` : ""}${r.next_action ? ` | next: ${clip(r.next_action, 80)}` : ""}${r.notes ? ` | note: ${clip(r.notes, 120)}` : ""}\n  why: ${clip(r.alignment, 220)}`).join("\n") || "(nobody found yet)"}`);
+    } else {
+      const items = await sql`select id, title, summary, url, verification_status, user_status, data from research_items
+        where project_id = ${project.id} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') order by created_at desc limit 60`;
+      out.push(`## RESULTS IN THIS PROJECT (${items.length})\n${items.map((r) => `- ${r.title} (result ${r.id}) | ${r.data?.organization ?? ""} | ${r.data?.deadline ? `deadline ${r.data.deadline}` : ""} | ${r.verification_status}${r.user_status ? ` | you marked: ${r.user_status}` : ""}\n  ${clip(r.summary, 240)} ${r.url}`).join("\n") || "(none yet)"}`);
+    }
+  }
+
+  const selected: string[] = [];
+  if (c.draftId) {
+    const d = await getDraft(sql, workspaceId, c.draftId).catch(() => null);
+    if (d) selected.push(`EMAIL (draft ${d.draft.id}, ${d.draft.status}, version ${d.current.version}) to ${d.draft.contact_name ?? ""} <${d.current.to_email}>\nSubject: ${d.current.subject}\n${d.current.body_text}\nWhy this person / what it rests on:\n${clip(d.current.rationale, 600)}\n${d.claims.map((x) => `- ${x.claim} (${x.verification_status}; ${x.source_url})`).join("\n")}`);
+  }
+  if (c.contactId) {
+    const [p] = await sql`select c.*, o.name as organization from contacts c left join organizations o on o.id = c.organization_id where c.id = ${c.contactId} and c.workspace_id = ${workspaceId}`;
+    if (p) {
+      const claims = await sql`select claim, source_url, verification_status from research_claims where contact_id = ${c.contactId} order by retrieved_at desc limit 12`;
+      const sent = await sql`select subject, sent_at from sent_messages where contact_id = ${c.contactId} order by sent_at desc limit 6`;
+      selected.push(`PERSON ${p.full_name} (contact ${p.id}), ${[p.role, p.department, p.organization].filter(Boolean).join(", ")}\nInterests: ${(p.research_interests ?? []).join(", ")}\nWhat Atlas found:\n${claims.map((x) => `- ${x.claim} (${x.verification_status}; ${x.source_url})`).join("\n") || "(nothing recorded)"}\nEmails sent to them: ${sent.map((s) => `${day(s.sent_at)} “${s.subject}”`).join("; ") || "none"}`);
+    }
+  }
+  if (c.threadId) {
+    const msgs = await sql`select m.direction, m.from_name, m.from_email, m.sent_at, m.subject, m.body_text, m.snippet, m.classification from email_messages m
+      join email_threads t on t.id = m.thread_id where t.id = ${c.threadId} and t.workspace_id = ${workspaceId} order by m.sent_at desc limit 8`;
+    if (msgs.length) selected.push(`CONVERSATION (thread ${c.threadId}; newest last)\n${[...msgs].reverse().map((x) => `--- ${x.direction === "inbound" ? "FROM" : "YOU TO"} ${x.from_name ?? x.from_email}, ${day(x.sent_at)}${x.classification ? ` (${x.classification})` : ""} ---\n${clip(x.body_text || x.snippet, 1500)}`).join("\n")}`);
+  }
+  if (c.documentId) {
+    const [d] = await sql`select d.title, x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
+      left join document_extractions x on x.document_version_id = v.id where d.id = ${c.documentId} and d.workspace_id = ${workspaceId}`;
+    if (d) selected.push(`FILE “${d.title}”\n${clip(d.text, 3000)}`);
+  }
+  out.push(`## SELECTED (what the user is looking at now; "this", "him", "that email" mean this)\n${selected.join("\n\n") || `Nothing selected. Page: ${c.path || "unknown"}`}`);
+
+  // Search across the whole workspace for what the message names: people, mail the user sent or received, drafts.
+  const terms = keywords(m.content, 12).filter((w) => w.length >= 4).slice(0, 6);
+  if (terms.length) {
+    const like = terms.map((t) => `%${t}%`);
+    const people = await sql`select c.id, c.full_name, o.name as org from contacts c left join organizations o on o.id = c.organization_id
+      where c.workspace_id = ${workspaceId} and (c.full_name ilike any(${like}) or o.name ilike any(${like})) limit 8`;
+    const mail = await sql`select m.thread_id, m.direction, m.from_name, m.from_email, m.to_emails, m.subject, m.sent_at, m.snippet, m.body_text from email_messages m
+      where m.workspace_id = ${workspaceId} and (m.subject ilike any(${like}) or m.from_email ilike any(${like}) or m.from_name ilike any(${like}) or m.body_text ilike any(${like}))
+      order by m.sent_at desc limit 6`;
+    const drafts = await sql`select d.id, d.status, d.project_id, v.to_email, v.subject from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+      where d.workspace_id = ${workspaceId} and (v.subject ilike any(${like}) or v.to_email ilike any(${like}) or v.body_text ilike any(${like})) order by d.updated_at desc limit 6`;
+    const hits = [
+      ...people.map((x) => `- person [${x.full_name}](/contacts?contact=${x.id}) contact ${x.id} (${x.org ?? ""})`),
+      ...mail.map((x) => `- ${x.direction === "inbound" ? "received from" : "sent by you to"} ${x.direction === "inbound" ? x.from_name ?? x.from_email : (x.to_emails ?? []).join(", ")} on ${day(x.sent_at)}: [${x.subject || "(no subject)"}](/inbox?thread=${x.thread_id}) thread ${x.thread_id} — ${clip(x.body_text || x.snippet, 320)}`),
+      ...drafts.map((x) => `- email ${x.status} to ${x.to_email}: [${x.subject}](/approvals?draft=${x.id}) draft ${x.id}`),
+    ];
+    out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}`);
+  }
+
+  const memory = await retrieveMemory(sql, workspaceId, { projectId: m.project_id, focus: m.content, facts: 10, examples: 0 });
+  out.push(`## WHAT ATLAS REMEMBERS ABOUT THE USER\n${[...memory.rules.map((r) => `- ${r.kind}${r.project_id ? " (this project)" : ""}: ${r.value}`), ...memory.facts.map((f) => `- ${f.label}: ${clip(f.value, 200)}`)].join("\n") || "(nothing saved yet)"}`);
+
+  const events = await sql`select e.message, e.created_at, p.title from agent_events e left join projects p on p.id = e.project_id
+    where e.workspace_id = ${workspaceId} and e.created_at > now() - interval '72 hours' and e.type not like 'tool.%' and e.type not like 'agent.%'
+    ${m.project_id ? sql`and e.project_id = ${m.project_id}` : sql``} order by e.created_at desc limit 25`;
+  out.push(`## WHAT HAPPENED IN THE LAST 3 DAYS (newest first)\n${events.map((e) => `- ${new Date(e.created_at).toISOString().slice(0, 16).replace("T", " ")}${e.title && !m.project_id ? ` [${e.title}]` : ""}: ${clip(e.message, 200)}`).join("\n") || "(nothing)"}`);
+
+  const history = await sql`select g.id, g.role, g.content, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.created_at <= ${m.created_at}
+    order by g.created_at desc limit 14`;
+  out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${[...history].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
+  out.push(`## TODAY\n${new Date().toISOString().slice(0, 10)}`);
+  return { text: out.join("\n\n"), project };
+}
+
+const INSTRUCTIONS = `${SECURITY_POLICY}
+
+You are Atlas, the user's personal assistant inside their own workspace. They write the way they text: fragments, typos, slang and shorthand ("n" = and, "profs" = professors, "hella" = very, "pls", "ur", "rn"). Work out what they mean from the conversation, from SELECTED, and from the records below. Never ask them to rephrase.
+
+Answering
+- Answer from the records below. Name the real people, emails, results and dates, and link them with the links given, like [Jane Doe](/contacts?contact=...). Only use links that appear in the records.
+- If the records do not hold the answer, say what you could not find. Never invent a person, an email, a reply, a date or a number.
+- "this", "him", "her", "that email", "these people" mean SELECTED when something is selected, otherwise what was last discussed. If two different records fit and picking wrong would matter, ask one short question and take no action.
+- When asked who to follow up with or which are best, rank from the records (match, whether they replied, how long since the email went out) and give the reason for each in a few words.
+
+Doing things
+- You change nothing by saying so. To do something, return an action; Atlas runs it and shows the real outcome under your reply. So never write that something is done, saved, sent, started or updated. Say what you understood and what you are asking Atlas to do ("Shortening it and dropping the GPA line.").
+- Nothing here sends email. Every email waits for the user's approval in Atlas.
+- Actions:
+  remember_preference: how they want things written or done from now on ("remember this for future emails", "i like short follow-ups"). text = the preference as a plain rule.
+  remember_fact: something true about them they tell you ("im a sophomore at Georgia Tech"). text = the fact.
+  never_mention: something to leave out of emails ("dont mention my gpa"). text = what to leave out.
+  update_instructions: a change to how the current project should work from now on ("only look at west coast schools"). text = the instruction.
+    For those four: scope "project" if they said it is for this project only, or it only makes sense here; otherwise "everywhere". explicit = true when they asked for it to be remembered or it is a direct order; false when you are only inferring that they might want it kept (Atlas will then ask them first).
+  revise_draft: rewrite one email. target_id = the draft id (null = the selected email). text = exactly what to change, in plain words. A request about one email is not a standing preference; add a remember_preference with explicit=false only if it sounds like how they always want it.
+  revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
+  add_note: text = a note to keep on a person. target_id = contact id.
+  set_next_action: text = the next step for a person. target_id = contact id.
+  pause_project / resume_project: target_id = project id (null = current project).
+  create_project: start a new project from a request. text = the full request in their words, plus anything "like this one" implies from the current project (who, where, tone). It is saved as a draft and does not start.
+  draft_reply: write a reply in a conversation. target_id = thread id (null = selected conversation). text = the reply body only, in the user's voice, using what they told you and the thread. It is saved for their approval.
+- Do only what they asked. No extra actions.
+
+Style: short and plain, like a capable friend. No preamble, no "Great question", no restating their message, no bullet lists unless you are listing people or results.`;
+
+type Outcome = { status: "done" | "proposed" | "failed"; summary: string; result?: string; link?: string };
+
+/** Checks an action against the workspace and either runs it, or (when it starts work or was only inferred) leaves it for the user to confirm. */
+async function decide(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext & { projectId?: string }, confirmed: boolean): Promise<Outcome> {
+  const text = (a.text ?? "").trim();
+  const projectId = ctx.projectId;
+  const needText = () => { if (!text) throw new Error("Atlas didn't get what to write there."); };
+  const inProject = async (pid?: string | null) => {
+    const p = id(pid) ?? projectId;
+    if (!p) throw new Error("Open a project first, or say which project you mean.");
+    return getProject(sql, workspaceId, p);
+  };
+  switch (a.type) {
+    case "remember_preference": case "remember_fact": case "never_mention": case "update_instructions": {
+      needText();
+      const kind: MemoryKind = a.type === "remember_preference" ? "preference" : a.type === "remember_fact" ? "fact" : a.type === "never_mention" ? "exclusion" : "instruction";
+      const here = (a.scope === "project" || a.type === "update_instructions") && projectId ? await inProject() : null;
+      if (a.type === "update_instructions" && !here) throw new Error("Open the project this is for first.");
+      const where = here ? `for “${here.title}” only` : "for everything";
+      const summary = `${kind === "exclusion" ? "Never mention" : kind === "fact" ? "Remember about you" : kind === "instruction" ? "New instruction" : "Remember"}: ${clip(text, 140)} (${where})`;
+      if (!confirmed && a.explicit === false) return { status: "proposed", summary };
+      await remember(sql, workspaceId, { kind, text, projectId: here?.id ?? null, source: "assistant" });
+      return { status: "done", summary, result: here ? "Saved. It applies to this project's future emails and research." : "Saved to memory. It applies from now on.", link: "/profile" };
+    }
+    case "revise_draft": {
+      needText();
+      const d = await getDraft(sql, workspaceId, id(a.target_id) ?? ctx.draftId ?? "");
+      if (["queued", "sending", "sent", "uncertain", "superseded", "rejected"].includes(d.draft.status)) throw new Error(`That email is ${d.draft.status.replace(/_/g, " ")}, so it can't be rewritten.`);
+      await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
+      return { status: "done", summary: `Rewrite the email to ${d.current.to_email}: ${clip(text, 120)}`, result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
+    }
+    case "revise_unsent_drafts": {
+      needText();
+      const p = await inProject(a.target_id);
+      const drafts = await sql`select id from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
+      if (!drafts.length) throw new Error("There are no unsent emails in this project.");
+      const summary = `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${clip(text, 120)}`;
+      if (!confirmed) return { status: "proposed", summary };
+      for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
+      return { status: "done", summary, result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
+    }
+    case "add_note": case "set_next_action": {
+      needText();
+      const cid = id(a.target_id) ?? ctx.contactId;
+      if (!cid) throw new Error("Say which person this is for.");
+      const links = await sql`select pc.project_id, c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id
+        where pc.contact_id = ${cid} and c.workspace_id = ${workspaceId} ${projectId ? sql`and pc.project_id = ${projectId}` : sql``}`;
+      if (links.length !== 1) throw new Error(links.length ? "That person is in more than one project. Open the project first." : "That person isn't in a project yet.");
+      if (a.type === "add_note") await sql`update project_contacts set notes = concat_ws(E'\n', nullif(notes, ''), ${text}), updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
+      else await sql`update project_contacts set next_action = ${text.slice(0, 500)}, updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
+      return { status: "done", summary: `${a.type === "add_note" ? "Note" : "Next step"} for ${links[0].full_name}: ${clip(text, 140)}`, result: "Saved.", link: `/projects/${links[0].project_id}?tab=results&item=${cid}` };
+    }
+    case "pause_project": {
+      const p = await inProject(a.target_id);
+      await pauseProject(sql, workspaceId, p.id, "Paused from Ask Atlas");
+      return { status: "done", summary: `Pause “${p.title}”`, result: "Paused. Nothing new is researched or drafted until you resume.", link: `/projects/${p.id}` };
+    }
+    case "resume_project": {
+      const p = await inProject(a.target_id);
+      const summary = `Start work on “${p.title}”`;
+      if (!confirmed) return { status: "proposed", summary };
+      await startProject(sql, workspaceId, p.id);
+      return { status: "done", summary, result: "Started. Results appear in the project as they are found.", link: `/projects/${p.id}` };
+    }
+    case "create_project": {
+      needText();
+      const pid = await createProjectFromBrief(sql, workspaceId, userId, text);
+      const p = await getProject(sql, workspaceId, pid);
+      return { status: "done", summary: `New project: ${p.title}`, result: "Saved as a draft. Open it to check what Atlas understood, then start it.", link: `/projects/${pid}` };
+    }
+    case "draft_reply": {
+      needText();
+      const tid = id(a.target_id) ?? ctx.threadId;
+      if (!tid) throw new Error("Open the conversation you want to reply to.");
+      const [last] = await sql`select m.* from email_messages m where m.thread_id = ${tid} and m.workspace_id = ${workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
+      if (!last) throw new Error("There is no message from them to reply to in that conversation.");
+      const links = await sql`select project_id from thread_project_links where thread_id = ${tid}`;
+      const pid = links.find((l) => l.project_id === projectId)?.project_id ?? (links.length === 1 ? links[0].project_id : null);
+      if (!pid) throw new Error("File that conversation under a project first (Inbox), so the reply goes from the right mailbox.");
+      const p = await getProject(sql, workspaceId, pid);
+      const sig = (p.email_config.signature || "").trim();
+      const body = sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+      const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
+      const never = (await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value);
+      const validation = validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });
+      const [c] = await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${normalizeEmail(last.from_email)}`;
+      const { draftId } = await createDraft(sql, { workspaceId, projectId: pid, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: tid });
+      return { status: "done", summary: `Reply to ${last.from_name ?? last.from_email}`, result: "Saved for your approval. Nothing is sent until you approve it.", link: `/approvals?draft=${draftId}` };
+    }
+  }
+}
+
+async function record(sql: Sql, workspaceId: string, projectId: string | null, messageId: string, a: AssistantAction, o: Outcome) {
+  await sql`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary, status, result, link, resolved_at)
+    values (${workspaceId}, ${projectId}, ${messageId}, ${a.type}, ${sql.json(a as never)}, ${o.summary}, ${o.status}, ${o.result ?? null}, ${o.link ?? null}, ${o.status === "proposed" ? null : new Date()})`;
+}
+
+/** Answers one message: gather the records, ask the model for a reply and actions, run the actions, store what really happened. */
+export async function answerAssistant(sql: Sql, workspaceId: string, messageId: string, deps: StepDeps = {}) {
+  const [m] = await sql`select * from agent_messages where id = ${messageId} and workspace_id = ${workspaceId} and role = 'user'`;
+  if (!m || m.status !== "new") return; // already answered (a retried job must not answer twice)
+  const say = (role: "agent" | "system", content: string) =>
+    sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${m.project_id}, ${role}, ${content}) returning id`;
+  try {
+    const { text, project } = await gather(sql, workspaceId, m as never);
+    let providerId = project?.execution_config.provider as string | undefined;
+    if (!providerId) {
+      const conns = await listAIConnections(sql, workspaceId);
+      providerId = chatGPTStatus(conns).status === "connected" ? "codex_local" : conns.some((x) => x.provider === "openai_api" && x.status === "connected") ? "openai_api" : config.simulatedProviders ? "simulated" : "codex_local";
+    }
+    const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
+    const scope: AIScope = project ? projectScope(project) : { workspaceId, projectId: null, providerId };
+    const r = await runAI(sql, provider, scope, { instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low", webSearch: false, workdirKey: project?.id ?? "assistant" });
+    const turn = AssistantZ.parse(r.output);
+    const [owner] = await sql`select id from users order by created_at limit 1`;
+    const [reply] = await say("agent", turn.reply.trim() || "…");
+    for (const a of turn.actions) {
+      let o: Outcome;
+      try {
+        o = await decide(sql, workspaceId, owner?.id ?? null, a, { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined }, false);
+      } catch (e) {
+        o = { status: "failed", summary: a.type.replace(/_/g, " "), result: (e as Error).message.slice(0, 300) };
+      }
+      await record(sql, workspaceId, m.project_id, reply.id, a, o);
+    }
+    await sql`update agent_messages set status = 'answered' where id = ${messageId} and status = 'new'`;
+  } catch (e) {
+    const msg = e instanceof AIProviderError ? e.message : `Something went wrong answering that: ${(e as Error).message.slice(0, 300)}`;
+    await say("system", msg);
+    await sql`update agent_messages set status = 'failed' where id = ${messageId} and status = 'new'`;
+  }
+}
+
+/** The user's answer to something Atlas proposed. Safe to click twice: only the first click finds it still proposed. */
+export async function resolveAssistantAction(sql: Sql, workspaceId: string, userId: string | null, actionId: string, accept: boolean) {
+  const [a] = await sql`update assistant_actions set status = ${accept ? "done" : "declined"}, resolved_at = now()
+    where id = ${actionId} and workspace_id = ${workspaceId} and status = 'proposed' returning *`;
+  if (!a) return null;
+  if (!accept) return { status: "declined" as const, result: null };
+  try {
+    const [msg] = await sql`select u.context from agent_messages g left join lateral (select context from agent_messages u where u.workspace_id = g.workspace_id
+      and u.project_id is not distinct from g.project_id and u.role = 'user' and u.created_at <= g.created_at order by u.created_at desc limit 1) u on true where g.id = ${a.message_id}`;
+    const o = await decide(sql, workspaceId, userId, a.args as AssistantAction, { ...((msg?.context ?? {}) as AssistantContext), projectId: a.project_id ?? undefined }, true);
+    await sql`update assistant_actions set result = ${o.result ?? null}, link = ${o.link ?? null} where id = ${actionId}`;
+    return { status: "done" as const, result: o.result ?? null };
+  } catch (e) {
+    await sql`update assistant_actions set status = 'failed', result = ${(e as Error).message.slice(0, 300)} where id = ${actionId}`;
+    return { status: "failed" as const, result: (e as Error).message };
+  }
+}
+
+/** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
+export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60) {
+  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at,
+      (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
+        from assistant_actions a where a.message_id = g.id) as actions
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat'
+    order by g.created_at desc, g.id desc limit ${limit}`;
+  return [...rows].reverse();
+}

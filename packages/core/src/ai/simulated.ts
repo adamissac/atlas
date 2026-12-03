@@ -107,6 +107,30 @@ export class SimulatedProvider implements AIProvider {
         profile_facts_used: ["Benchmarked optimizers on small transformer models (simulated)"],
         rationale: "Simulated email for tests.",
       };
+    } else if (req.schemaName === "project_brief") {
+      const brief = req.input.match(/## THE USER'S REQUEST[^\n]*\n([\s\S]*?)\n\n## /)?.[1] ?? "";
+      const out = /e-?mail|reach out|prof|recruiter|contact/i.test(brief);
+      output = {
+        title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
+        objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
+        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
+        assumptions: ["Simulated assumption"], question: null,
+      };
+    } else if (req.schemaName === "assistant_turn") {
+      // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
+      const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
+      const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, ...extra });
+      const actions =
+        /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
+        : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
+        : /shorter|rewrite|less formal/i.test(last) ? [act("revise_draft", last)]
+        : /all (the )?(unsent|drafts)/i.test(last) ? [act("revise_unsent_drafts", last)]
+        : /^pause/i.test(last) ? [act("pause_project")]
+        : /^(resume|start)/i.test(last) ? [act("resume_project")]
+        : /create a project|new project/i.test(last) ? [act("create_project", last)]
+        : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
+        : [];
+      output = { reply: `Simulated reply to: ${last}`, actions };
     } else {
       output = { reply: "Simulated agent reply.", suggested_permanent_change: null };
     }

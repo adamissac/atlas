@@ -143,6 +143,54 @@ export const ChatSchemaJson = obj({
 });
 export const ChatZ = z.object({ reply: z.string(), suggested_permanent_change: z.string().nullable() });
 
+/** What Atlas makes of a rough request. */
+export const BriefSchemaJson = obj({
+  title: { ...str, description: "short plain name for the project, 3-7 words, no quotes" },
+  workflow: { type: "string", enum: ["outreach", "research", "opportunities"], description: "outreach = find people and draft emails to them; opportunities = find open postings/listings with deadlines or availability; research = collect sourced findings" },
+  objective: { ...str, description: "one or two plain sentences saying what the user wants, in their intent, without adding goals" },
+  looking_for: { ...nstr, description: "who or what kind of thing to find" },
+  where: { ...nstr, description: "places, organizations or sources to look in" },
+  topics: { ...nstr, description: "fields, topics or problems that matter" },
+  exclude: { ...nstr, description: "what to leave out" },
+  how_many: { type: ["number", "null"], description: "how many results the user asked for, if they said" },
+  tone: { ...nstr, description: "how emails should sound, if the user said (e.g. 'very warm and friendly')" },
+  instructions: { ...str, description: "clear working instructions for the research/writing agent, written from the user's request and the matching past project if they referred to one" },
+  based_on_project_id: { ...nstr, description: "id of the past project this one copies from, if the user referred to earlier work" },
+  assumptions: { type: "array", items: str, description: "things you decided that the user did not say, each in a few plain words" },
+  question: { ...nstr, description: "one short question, only if a wrong guess would waste real work; otherwise null" },
+});
+export const BriefZ = z.object({
+  title: z.string().min(1).max(200), workflow: z.enum(["outreach", "research", "opportunities"]), objective: z.string().min(1).max(5000),
+  looking_for: z.string().nullable(), where: z.string().nullable(), topics: z.string().nullable(), exclude: z.string().nullable(),
+  how_many: z.number().nullable(), tone: z.string().nullable(), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
+  assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
+});
+
+/** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
+export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
+  "add_note", "set_next_action", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+export const AssistantSchemaJson = obj({
+  reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
+  actions: {
+    type: "array",
+    items: obj({
+      type: { type: "string", enum: [...ASSISTANT_ACTIONS] },
+      target_id: { ...nstr, description: "id of the draft, contact, thread or project the action is about; null to use what the user has selected" },
+      text: { ...nstr, description: "the thing to remember, the rewrite instructions, the note, the reply body or the new project's request" },
+      scope: { type: ["string", "null"], enum: ["everywhere", "project", null], description: "for things to remember: everywhere, or only the current project" },
+      explicit: { type: ["boolean", "null"], description: "true if the user directly asked to remember/save this; false if you are only suggesting it" },
+    }),
+  },
+});
+export const AssistantZ = z.object({
+  reply: z.string().max(20000),
+  actions: z.array(z.object({
+    type: z.enum(ASSISTANT_ACTIONS), target_id: z.string().nullable(), text: z.string().nullable(),
+    scope: z.enum(["everywhere", "project"]).nullable(), explicit: z.boolean().nullable(),
+  })).max(6),
+});
+export type AssistantAction = z.infer<typeof AssistantZ>["actions"][number];
+
 /** Parse JSON from a model's final message, tolerating code fences. */
 export function parseJsonOutput(text: string): unknown {
   const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");

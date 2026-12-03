@@ -13,18 +13,30 @@ export const TRACKER_COLUMNS = [
 ] as const;
 export type TrackerKey = (typeof TRACKER_COLUMNS)[number][0];
 
-export async function trackerRows(sql: Db, workspaceId: string, projectId: string) {
-  const rows = await sql`
+/** One person in a project with everything that happened with them. The project page, the exports and Ask Atlas all read this. */
+export type TrackerRow = {
+  contact_id: string; contact_name: string; institution: string | null; department: string | null; role: string | null; email: string | null; email_verified: boolean | null;
+  research_interests: string | null; publication: string | null; publication_url: string | null; research_summary: string | null; alignment_score: number | null; alignment: string | null;
+  verification_status: string | null; eligibility: string | null; remote: string | null; opportunity: string | null; outreach_status: string; updated_at: Date;
+  draft_id: string | null; draft_status: string | null; thread_id: string | null; draft_date: Date | null; sent_date: Date | null; subject: string | null; email_body: string | null;
+  attachments: string | null; email_account: string | null; provider_message_id: string | null; provider_thread_id: string | null; response_status: string | null;
+  follow_up_date: Date | null; next_action: string | null; notes: string | null; thread_link: string | null;
+};
+
+export async function trackerRows(sql: Db, workspaceId: string, projectId: string): Promise<TrackerRow[]> {
+  const rows = await sql<Omit<TrackerRow, "thread_link">[]>`
     select c.id as contact_id, c.full_name as contact_name, o.name as institution, c.department, c.role,
       (select a.email from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email,
       (select bool_or(a.verified) from contact_email_addresses a where a.contact_id = c.id) as email_verified,
       array_to_string(c.research_interests, '; ') as research_interests,
       pub.title as publication, pub.url as publication_url, person.summary as research_summary, pc.relevance_score as alignment_score,
       person.verification_status, pc.eligibility, pc.remote_availability as remote, pc.opportunity_type as opportunity, pc.status as outreach_status,
+      d.id as draft_id, d.status as draft_status, pc.updated_at as updated_at, pc.alignment as alignment,
+      (select t.id from email_threads t where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id limit 1) as thread_id,
       d.created_at as draft_date, s.sent_at as sent_date, v.subject, v.body_text as email_body,
       (select string_agg(filename, ', ') from draft_attachments da where da.draft_version_id = v.id) as attachments,
       ea.email as email_account, s.provider_message_id, s.provider_thread_id,
-      (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
+      (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
       pc.next_action, pc.notes
     from project_contacts pc
@@ -38,7 +50,7 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     left join email_accounts ea on ea.id = s.email_account_id
     where pc.project_id = ${projectId} and c.workspace_id = ${workspaceId}
     order by pc.relevance_score desc nulls last, c.full_name`;
-  return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/u/0/#all/${r.provider_thread_id}` : null }));
+  return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }));
 }
 
 const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));

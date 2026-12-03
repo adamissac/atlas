@@ -1,3 +1,4 @@
+import { exclusionHits, similarity, support } from "./quality";
 import { assertOutreachAllowed } from "./policy";
 import { enqueue } from "../workflow/queue";
 import { newRfcMessageId } from "../email/mime";
@@ -39,6 +40,12 @@ export function validateDraftContent(input: {
   kind: "initial" | "follow_up" | "reply";
   /** Profile facts the AI says it used. Omit for emails a person wrote. */
   senderFacts?: string[];
+  /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
+  knownAboutUser?: string[];
+  /** The user's "never mention" rules in force for this email. */
+  neverMention?: string[];
+  /** Other recent emails in the same project, to catch a copy with the name swapped. */
+  otherDrafts?: { to: string; body: string }[];
 }): Validation {
   const checks: Check[] = [];
   const add = (name: string, status: Check["status"], detail: string) => checks.push({ name, status, detail });
@@ -56,8 +63,9 @@ export function validateDraftContent(input: {
 
   const words = input.body.trim().split(/\s+/).filter(Boolean).length;
   const [lo, hi] = parseLengthRange(input.targetLength);
-  if (words < 30 || words > 450) add("Length", "fail", `${words} words — outside acceptable bounds.`);
-  else if (words < lo * 0.75 || words > hi * 1.25) add("Length", "warn", `${words} words (target ${lo}-${hi}).`);
+  const floor = input.kind === "initial" ? 30 : 8; // a follow-up or reply may be two lines
+  if (words < floor || words > 450) add("Length", "fail", `${words} words — outside acceptable bounds.`);
+  else if (input.kind === "initial" && (words < lo * 0.75 || words > hi * 1.25)) add("Length", "warn", `${words} words (target ${lo}-${hi}).`);
   else add("Length", "pass", `${words} words.`);
 
   const flattery = FLATTERY.filter((re) => re.test(input.body));
@@ -76,8 +84,19 @@ export function validateDraftContent(input: {
 
   if (input.kind === "initial" && input.senderFacts) {
     const n = input.senderFacts.filter((f) => f.trim()).length;
-    add("About you", n ? "pass" : "warn", n ? `Uses ${n} fact${n === 1 ? "" : "s"} from your profile or résumé.` : "Says nothing specific about you. Add your résumé, links and a few facts in Settings › Profile, then ask for a rewrite.");
+    const loose = input.knownAboutUser ? input.senderFacts.filter((f) => f.trim() && support(f, input.knownAboutUser!) < 0.5) : [];
+    if (!n) add("About you", "warn", "Says nothing specific about you. Add your résumé, links and a few facts in Library › Memory, then ask for a rewrite.");
+    else if (loose.length) add("About you", "warn", `Check this against your record, Atlas couldn't find it there: ${loose.map((f) => `“${f.slice(0, 90)}”`).join("; ")}`);
+    else add("About you", "pass", `Uses ${n} fact${n === 1 ? "" : "s"} from your memory or résumé.`);
   }
+
+  const broken = exclusionHits(`${input.subject}\n${input.body}`, input.neverMention ?? []);
+  if (broken.length) add("Never mention", "fail", `Mentions something you said to leave out: ${broken.map((b) => `“${b.slice(0, 80)}”`).join("; ")}`);
+  else if (input.neverMention?.length) add("Never mention", "pass", "Leaves out everything you said to leave out.");
+
+  const twin = (input.otherDrafts ?? []).map((o) => ({ to: o.to, s: similarity(input.body, o.body) })).sort((a, b) => b.s - a.s)[0];
+  if (twin && twin.s >= 0.6) add("Not a copy", "warn", `Nearly the same text as the email to ${twin.to}. A personal email should differ in more than the name.`);
+  else if (input.otherDrafts?.length) add("Not a copy", "pass", "Differs from the other emails in this project.");
 
   if (input.requiredAttachmentCount > input.attachedCount) add("Attachments", "fail", "A required attachment is missing.");
   else if (input.attachmentProblems.length) add("Attachments", "fail", input.attachmentProblems.join("; "));

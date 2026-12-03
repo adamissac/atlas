@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { normalizeName, normalizeOrg } from "../domain/normalize";
+import { support } from "../domain/quality";
 
 /**
  * Independent, deterministic verification of AI-reported facts. Atlas fetches the cited pages itself and checks
@@ -10,7 +11,7 @@ import { normalizeName, normalizeOrg } from "../domain/normalize";
  * own claims are never taken as verification.
  */
 
-export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean };
+export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean; /** publications: whether the summary's content is on the cited page */ summarySupported?: boolean };
 
 const MAX_BYTES = 2_000_000;
 const CACHE_MAX = 200;
@@ -227,7 +228,7 @@ export async function verifyEmailOnPage(email: string, url: string | null, profi
 }
 
 /** Publication verification: the cited page must show the paper's title and the person's last name. */
-export async function verifyPublication(p: { title: string; url: string }, authorName: string): Promise<VerificationResult> {
+export async function verifyPublication(p: { title: string; url: string; summary?: string }, authorName: string): Promise<VerificationResult> {
   const page = await fetchPublicPage(p.url);
   if (!page.text) return { status: "unverified", detail: `Could not open (${page.error}).` };
   const text = pageText(page.text);
@@ -236,7 +237,11 @@ export async function verifyPublication(p: { title: string; url: string }, autho
   const head = title.split(" ").slice(0, 8).join(" ");
   const titleFound = !!head && flat.includes(head);
   const author = textMentionsPerson(text, authorName);
-  if (titleFound && (author.full || author.lastOnly)) return { status: "verified", detail: `Title and author found on ${new URL(p.url).hostname}.` };
+  if (titleFound && (author.full || author.lastOnly)) {
+    // The title being real says nothing about the model's summary of the paper: most of its content words must be on the page too.
+    const summarySupported = p.summary ? support(p.summary, [flat]) >= 0.6 : undefined;
+    return { status: "verified", detail: `Title and author found on ${new URL(p.url).hostname}${summarySupported === false ? "; the summary could not be confirmed there" : ""}.`, summarySupported };
+  }
   if (titleFound) return { status: "partially_verified", detail: "Title found, author not confirmed." };
   return { status: "unverified", detail: "Title not found on the cited page." };
 }

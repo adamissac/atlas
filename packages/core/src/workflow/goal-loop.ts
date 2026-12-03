@@ -371,16 +371,18 @@ async function processCandidate(
     `Role: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")} (identity verified on ${new URL(cand.profile_url).hostname})`,
     `Research interests (from their profile): ${cand.research_interests.join(", ")}`,
     verifiedPubs.length
-      ? `VERIFIED PAPERS (Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  Summary: ${p.summary}`).join("\n")}`
+      ? `VERIFIED PAPERS (Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  ${p.summarySupported === false ? "Summary: NOT CONFIRMED on the page. Name the paper only; do not describe what it found or how." : `Summary (its content was found on the page): ${p.summary}`}`).join("\n")}`
       : "No paper could be verified. Do NOT name or describe any specific paper; refer to their research area instead.",
     `Why they fit: ${cand.alignment_rationale}`,
     `Opportunity: ${cand.opportunity_type}; eligibility: ${cand.eligibility_notes ?? "unknown"}; remote: ${cand.remote_notes ?? "unknown"}`,
   ].join("\n");
   const profile = await getAgentProfileContext(sql, run.workspace_id);
+  // The writer gets the part of the user's memory and documents that relates to this one recipient, not all of it.
+  const wctx = await assembleContext(sql, run.workspace_id, run.project_id, { focus: research });
   const email = await execWithEvents(sql, provider, run, scope, {
     sessionId: null,
     instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${EMAIL_RULES}`,
-    input: `${ctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
+    input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
   }, o.deps);
   const g = EmailZ.safeParse(email.output);
@@ -392,13 +394,16 @@ async function processCandidate(
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
     attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
+    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents], neverMention: wctx.used.never,
+    otherDrafts: await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+      where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`,
   });
   const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`;
   try {
     const { draftId } = await createDraft(sql, {
       workspaceId: run.workspace_id, projectId: run.project_id, contactId, kind: "initial", to: cand.email, subject: g.data.subject, body,
       attachments: o.required.map((r) => ({ version_id: r.version_id, filename: r.filename, mime_type: r.mime_type, sha256: r.sha256 })),
-      validation, rationale: g.data.rationale + (g.data.personalization_points.length ? `\nPersonalization: ${g.data.personalization_points.join("; ")}` : ""),
+      validation, rationale: g.data.rationale + (g.data.personalization_points.length ? `\nAbout them: ${g.data.personalization_points.join("; ")}` : "") + (g.data.profile_facts_used.length ? `\nAbout you: ${g.data.profile_facts_used.join("; ")}` : ""),
       supportingClaimIds: claims.map((x) => x.id), promptVersion: ctx.promptVersion, generatedBy: "ai",
     });
     await sql`update project_contacts set status = 'drafted', next_action = 'Review draft' where project_id = ${run.project_id} and contact_id = ${contactId}`;
