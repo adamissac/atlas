@@ -8,7 +8,8 @@ simulated mailbox that cannot send.
 ## Final state (written near the 8-hour mark, 21:27Z)
 
 - Branch `overnight/assistant-first`, draft PR https://github.com/adamissac/atlas/pull/4, CI green on its last commit.
-- Not merged, not deployed. Production read-only check at 21:14Z: 8 migrations (0009 and 0010 not applied), 0 emails sent, healthy.
+- Not merged, not pushed to `remediation`. At 21:14Z production had 8 migrations and 0 emails sent; see "Restart at 21:26Z" for
+  what changed after that.
 - `pnpm test` 172 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 19 stages passed.
 - Not built: streaming answers, bulk actions on people, a screenshot as a request. Each needs more than a safe hour, or new plumbing
   (the AI provider interface takes text only).
@@ -24,6 +25,13 @@ What is left cannot be done safely from this session:
 - **Bulk actions on people**: every useful one (approve, send, reject several) touches the approval rules that must stay one email at a time.
 - **Rows still "Part" in CHECKLIST.md** each name their gap; the rest need your real mailbox, your real data, or your judgement
   of the writing.
+
+## Restart at 21:26Z (resolved)
+
+Atlas on the Mac was restarted at 21:26Z by the owner (`./atlas restart` in their own terminal tab), not by this session.
+Because the folder is on `overnight/assistant-first`, the Mac's web app and worker now run the overnight code, and migrations
+0009 and 0010 are applied to the live database (both additive). The Vercel site is still on `remediation`. Health is OK.
+To put the Mac back on the deployed code: `git checkout remediation && ./atlas restart` (the two new columns can stay).
 
 ## Rules for tonight
 
