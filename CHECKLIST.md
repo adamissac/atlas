@@ -6,10 +6,12 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 ## How it was checked
 
-- `pnpm test`: 162 tests (40 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- `pnpm test`: 165 tests (43 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
 - Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
   `OVERNIGHT_PROGRESS.md` under "Known and left".
-- Browser, 1440 px and 375 px: Home request box → project → "What Atlas understood"; project list and detail; Ask Atlas panel.
+- Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
+  and person detail; draft edit, diff and approve; Ask Atlas (answers, yes/no cards, earlier chats); Memory; Instructions.
+  By hand with the preview tools: there is no automated browser test in the repository.
 - Real AI, rough requests: "find more profs like the ones we did before and be hella nice" became a project that copied the earlier
   project's schools and topics, set the tone to "very warm and friendly", and listed its three assumptions.
 - Real AI, Ask Atlas (`scripts/eval-assistant.mts`): follow-up ranking, why this person, remember (saved in the owner's words), never
@@ -28,7 +30,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Home: request box, needs-you list, projects, recent results | Done | No statistics or provider names on Home |
 | Navigation: Home, Projects, Inbox, Library, Settings | Done | Approvals is a tab of Inbox; `/approvals` still works |
 | Library: people, files, memory | Done | Tabs over the existing pages; no second store |
-| New project from one sentence or pasted notes, with files | Done | URL or screenshot as the request itself: No |
+| New project from one sentence or pasted notes, with files | Done | A link in the request is opened and read. A screenshot as the request: No |
 | Optional fields editable, plain-language understanding shown | Done | Project Overview; edit in Instructions |
 | Save incomplete; readiness only at start | Done | From PR #3, plus a start guard |
 | Title, type, plan and targets inferred; question only if needed | Done | AI reading as a job; a rules-based first guess shows at once. The one question has an answer box on the project page |
@@ -36,7 +38,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Ask Atlas on every signed-in page, ⌘J, phone full screen | Done | Desktop resize: No |
 | General chat before any project, scoped context shown | Done | "Looking at: …" line |
 | Streaming or honest waiting states, retry | Part | No streaming (answers come from the job queue). Shows the real step (e.g. the web search in progress), waiting for Mac, and "Ask again" only when nobody is answering |
-| Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh (earlier messages kept, hidden). No list of past chats, no search or rename |
+| Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh; earlier chats are listed, open read-only, and can be deleted. No search, rename, edit or regenerate |
 | One box for asking, editing and acting; no intent dropdown | Done | The old "Ask / Tell it what to do" switch is removed |
 | Project header with status and one next action | Done | |
 | Project tabs: Overview, results, Instructions | Done | Old tab links land on the right tab |
@@ -55,7 +57,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | "Remember this", "for this project only", "don't mention that" | Done | Tests and real run |
 | Inspect, edit, pause, delete, export; removed items stop being used | Done | |
 | Project rule beats general, newer beats older | Part | Stated to the AI in that order; conflicts are not detected by code |
-| Style from approved examples | Part | Save an approved email as an example; later emails get the two closest. No automatic style extraction |
+| Style from approved examples | Part | Save an approved email as an example; later emails get the two closest, and a draft much longer than the examples is pointed out. No automatic style extraction |
 | Task-relevant facts and passages, not the whole résumé | Done | Postgres full-text ranking; résumé passages by word overlap. No embeddings |
 | Learn from accept, edit, reject as proposals | Done | Ask Atlas proposes when it infers a preference; an email edited before approval is compared and a habit is proposed. Rejections are not used |
 | Typos, shorthand, "him", "this" | Done | Real runs, including the ambiguous case (it asked one question and did nothing) |
@@ -105,7 +107,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | "Attach if useful" option removed | Done | It never attached anything |
 | Unused code | Done | `knip` now reports only the two eval scripts and test helpers |
 | Historical docs | Done | Moved to `docs/history/`, kept |
-| Template overwrite warning, server-side unsaved drafts | No | Unsaved form entries are now keyed to the workspace and cleared at sign-out |
+| Template overwrite warning, server-side unsaved drafts | Part | A template asks before replacing typed text. Unsaved form entries stay in the browser, keyed to the workspace and cleared at sign-out |
 
 ## Broader uses
 
