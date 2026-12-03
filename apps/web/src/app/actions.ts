@@ -384,10 +384,13 @@ export async function markNotificationsReadAction() {
 }
 export async function pauseAllAction() {
   return guarded(async (ctx) => {
-    const ps = await db()`select id from projects where workspace_id = ${ctx.workspaceId} and status = 'active'`;
-    for (const p of ps) await core.pauseProject(db(), ctx.workspaceId, p.id, "Paused by “Pause all”");
-    await db()`update outbox_jobs set status = 'cancelled', last_error = 'Cancelled by Pause all' where workspace_id = ${ctx.workspaceId} and status = 'pending' and action = 'send'`;
-    await db()`update email_drafts d set status = 'approved' where workspace_id = ${ctx.workspaceId} and status = 'queued' and not exists (select 1 from outbox_jobs o where o.draft_id = d.id and o.status in ('pending','in_progress','uncertain'))`;
-    return done(`Paused ${ps.length} project(s) and cancelled pending sends`);
+    const n = await core.pauseAllOutreach(db(), ctx.workspaceId, ctx.userId);
+    return done(`Everything paused: ${n} project(s) stopped, nothing will be sent or drafted until you resume.`);
+  });
+}
+export async function resumeAllAction() {
+  return guarded(async (ctx) => {
+    await core.resumeAllOutreach(db(), ctx.workspaceId);
+    return done("Outreach resumed. Projects stay paused until you start them.");
   });
 }

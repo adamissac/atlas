@@ -57,7 +57,7 @@ export async function recordUsage(sql: Db, s: AIScope, r: ExecuteResult) {
 export async function runAI(sql: Db, provider: AIProvider, scope: AIScope, req: ExecuteRequest): Promise<ExecuteResult> {
   const blocked = await budgetStatus(sql, scope);
   if (blocked) throw new BudgetExceededError(blocked);
-  const r = await provider.execute(req);
+  const r = await provider.execute({ ...req, workdirKey: req.workdirKey ?? scope.projectId ?? "workspace" });
   await recordUsage(sql, scope, r);
   return r;
 }

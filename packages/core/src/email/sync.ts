@@ -54,9 +54,8 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
 }
 
 async function fullReconcile(sql: Sql, workspaceId: string, accountId: string, accountEmail: string, provider: EmailProvider) {
+  // Per-project history searches are paginated and resumable (email/backfill.ts); here only known contacts.
   const ids = new Set<string>();
-  const projects = await sql`select id, email_config->>'historical_search_query' as q from projects where workspace_id = ${workspaceId} and status <> 'archived'`;
-  for (const p of projects) if (p.q?.trim()) (await provider.search(p.q.trim(), 200)).forEach((id) => ids.add(id));
   const addrs = (await sql`select email from contact_email_addresses where workspace_id = ${workspaceId}`).map((r) => r.email as string);
   for (let i = 0; i < addrs.length; i += 15) {
     const group = addrs.slice(i, i + 15).join(" OR ");

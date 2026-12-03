@@ -14,10 +14,35 @@ const run = promisify(execFile);
  * Authentication is whatever the user's own Codex installation uses (`codex login` → Sign in with ChatGPT,
  * or an API key). Atlas never reads or copies ~/.codex/auth.json.
  *
- * Safety: threads run with sandboxMode "read-only", approvalPolicy "never", in an empty per-project scratch
- * directory; the agent can browse/search the web but cannot modify files or reach Atlas credentials. All
- * persistence happens through Atlas's own validated code paths after the turn completes.
+ * Safety (F15): each project gets its own empty scratch directory; the process gets a minimal environment
+ * (no database URL, encryption key, OAuth secrets or OpenAI key); shell, apps, plugins, browser, computer use and
+ * MCP servers are switched off, so the agent's only tool is web search. Nothing it reads can change Atlas policy:
+ * all persistence happens through Atlas's own validated code paths after the turn completes.
+ * Billing (never silent): if Codex is signed in with an API key instead of ChatGPT, Atlas refuses to run it
+ * unless ATLAS_CODEX_ALLOW_API_KEY=1 is set, because that usage is billed separately.
  */
+
+/** Environment passed to the Codex CLI. Everything else (DATABASE_URL, ATLAS_*, GOOGLE_*, OPENAI_*) is withheld. */
+export function codexEnv(src: NodeJS.ProcessEnv = process.env) {
+  const keep = ["HOME", "PATH", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "CODEX_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+    "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+  const env: Record<string, string> = {};
+  for (const k of keep) if (src[k]) env[k] = src[k]!;
+  return env;
+}
+
+/** Codex tools Atlas never needs for research. Web search stays on. */
+export const CODEX_LOCKDOWN = {
+  mcp_servers: {},
+  features: {
+    shell_tool: false, unified_exec: false, apps: false, plugins: false, remote_plugin: false, browser_use: false, browser_use_external: false,
+    in_app_browser: false, computer_use: false, memories: false, skill_search: false,
+  },
+  shell_environment_policy: { inherit: "none" },
+  project_doc_max_bytes: 0,
+};
+
+let authCache: { at: number; mode?: string; loggedIn: boolean } | null = null;
 export class CodexLocalProvider implements AIProvider {
   readonly id = "codex_local" as const;
   private workdirRoot = join(homedir(), ".atlas", "codex-work");
@@ -66,10 +91,19 @@ export class CodexLocalProvider implements AIProvider {
 
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
     const started = Date.now();
+    if (!authCache || Date.now() - authCache.at > 10 * 60_000) {
+      const d = await this.detect();
+      authCache = { at: Date.now(), mode: d.authMode, loggedIn: d.loggedIn };
+    }
+    if (!authCache.loggedIn) throw new AIProviderError("Codex is not signed in. Run `codex login` and choose Sign in with ChatGPT.", "auth");
+    if (authCache.mode === "API key" && process.env.ATLAS_CODEX_ALLOW_API_KEY !== "1") {
+      throw new AIProviderError("Codex is signed in with an API key, which is billed separately from ChatGPT. Run `codex login` with ChatGPT, or allow API-key billing explicitly.", "auth");
+    }
     const { Codex } = await import("@openai/codex-sdk");
-    const codex = new Codex({ codexPathOverride: await this.binary() });
-    const workingDirectory = join(this.workdirRoot, "scratch");
-    mkdirSync(workingDirectory, { recursive: true });
+    const codex = new Codex({ codexPathOverride: await this.binary(), env: codexEnv(), config: CODEX_LOCKDOWN as never });
+    const scratch = (req.workdirKey ?? "shared").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || "shared";
+    const workingDirectory = join(this.workdirRoot, "projects", scratch);
+    mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
     const opts = {
       model: req.model || undefined,
       sandboxMode: "read-only" as const,
@@ -87,8 +121,16 @@ export class CodexLocalProvider implements AIProvider {
     let usage: ExecuteResult["usage"] = null;
     let threadId: string | null = req.sessionId ?? null;
     try {
-      const { events } = await thread.runStreamed(prompt, { outputSchema: req.schema, signal: req.signal });
+      // A research turn never needs to run commands or tools. If Codex starts one anyway, stop the turn.
+      const guard = new AbortController();
+      req.signal?.addEventListener("abort", () => guard.abort(), { once: true });
+      const { events } = await thread.runStreamed(prompt, { outputSchema: req.schema, signal: guard.signal });
       for await (const ev of events) {
+        if (ev.type === "item.started" && ["command_execution", "mcp_tool_call", "file_change"].includes(ev.item.type)) {
+          guard.abort();
+          await req.onEvent?.({ type: "security.blocked", message: `Stopped the agent: it tried to use a ${ev.item.type.replace("_", " ")}, which research turns are not allowed to do.` });
+          throw new AIProviderError("The agent tried to run a local command or tool; the turn was stopped.", "other");
+        }
         if (ev.type === "thread.started") threadId = ev.thread_id;
         else if (ev.type === "item.completed") {
           const it = ev.item;

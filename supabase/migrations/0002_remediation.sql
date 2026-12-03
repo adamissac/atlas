@@ -74,3 +74,8 @@ alter table outbox_jobs add column if not exists resolution text check (resoluti
 
 -- A re-send after an operator confirmed "not sent" needs a fresh idempotency key; keep the attempt number.
 alter table outbox_jobs add column if not exists attempt_no int not null default 1;
+
+-- F12: a thread found by a project's own history search is linked to that project, pending review.
+alter table thread_project_links drop constraint if exists thread_project_links_source_check;
+alter table thread_project_links add constraint thread_project_links_source_check
+  check (source in ('provider_thread','message_reference','outreach_record','contact_identity','manual','ai','project_search'));

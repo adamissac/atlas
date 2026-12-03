@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import {
   claimJob, CodexLocalProvider, completeJob, config, createSql, deferJob, emitEvent, extendLease, failJob, handleJob, heartbeat,
-  applyRetention, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
+  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, loadEnv, migrate, recordCodexStatus, redact, RetryLater, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
 
 /**
@@ -13,8 +14,11 @@ const VERSION = "0.1.0";
 const LEASE_SECONDS = 120;
 const CONCURRENCY = Math.max(1, Number(process.env.ATLAS_WORKER_CONCURRENCY || 2));
 const MODE = process.env.ATLAS_WORKER_MODE || "local";
-const WORKER_ID = process.env.ATLAS_WORKER_ID || `${MODE}-${hostname()}`;
-const ALL_TYPES: JobType[] = ["project.step", "outbox.process", "mail.sync", "draft.regenerate", "followups.scan", "agent.chat", "provider.check"];
+// Unique per process: two workers on one machine never share a lease owner, so one can't complete the other's job.
+const WORKER_ID = `${process.env.ATLAS_WORKER_ID || `${MODE}-${hostname()}`}-${process.pid}-${randomUUID().slice(0, 6)}`;
+/** Optional explicit allowlist, e.g. ATLAS_WORKER_TYPES=mail.sync,outbox.process for a mail-only worker. */
+const ONLY = (process.env.ATLAS_WORKER_TYPES || "").split(",").map((t) => t.trim()).filter(Boolean) as JobType[];
+let claimable: JobType[] = ALL_JOB_TYPES;
 
 const sql = createSql(config.databaseUrl, CONCURRENCY + 3);
 setDb(sql);
@@ -28,7 +32,11 @@ function log(...a: unknown[]) {
 
 async function detectCapabilities() {
   const codex = await new CodexLocalProvider().detect();
-  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, simulated: config.simulatedProviders };
+  const [openai] = await sql`select 1 from ai_connections where provider = 'openai_api' and status = 'connected' limit 1`;
+  const canRunAI = (codex.installed && codex.loggedIn) || !!openai || config.simulatedProviders;
+  // A worker without any usable AI provider leaves AI jobs for a worker that has one (capability routing).
+  claimable = (ONLY.length ? ONLY : ALL_JOB_TYPES).filter((t) => canRunAI || !AI_JOB_TYPES.includes(t));
+  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, openai: !!openai, simulated: config.simulatedProviders, jobTypes: claimable };
   const workspaces = await sql`select id from workspaces`;
   for (const w of workspaces) {
     await recordCodexStatus(sql, w.id, codex.installed && codex.loggedIn, codex.loggedIn ? `${codex.version} — ${codex.detail}` : codex.detail, { version: codex.version, authMode: codex.authMode, checkedBy: WORKER_ID });
@@ -82,7 +90,7 @@ async function loop(slot: number) {
   while (!stopping) {
     let job: Job | null = null;
     try {
-      job = await claimJob(sql, WORKER_ID, LEASE_SECONDS, ALL_TYPES);
+      job = await claimJob(sql, WORKER_ID, LEASE_SECONDS, claimable);
     } catch (e) {
       log(`claim failed (database unreachable?): ${(e as Error).message}`);
       await new Promise((r) => setTimeout(r, 5000));

@@ -67,6 +67,8 @@ export async function createProject(sql: Sql, workspaceId: string, userId: strin
     }
     await emitEvent(tx, { workspaceId, projectId: p.id, type: "project.created", message: `Project “${input.title}” created` });
     await audit(tx, { workspaceId, userId, action: "project.created", entity: "project", entityId: p.id });
+    // Every new project searches its own mailbox history (paginated, resumable) for past correspondence.
+    await (await import("../email/backfill")).startProjectBackfill(tx, workspaceId, p.id);
     return p.id as string;
   });
 }
@@ -89,6 +91,9 @@ export async function updateProject(sql: Db, workspaceId: string, projectId: str
     personal_context = ${sql.json(merged.personal_context as never)}, email_config = ${sql.json(merged.email_config)},
     execution_config = ${sql.json(merged.execution_config)}, updated_at = now()
     where id = ${projectId} and workspace_id = ${workspaceId}`;
+  if ((merged.email_config.historical_search_query ?? "") !== (p.email_config.historical_search_query ?? "")) {
+    await (await import("../email/backfill")).startProjectBackfill(sql, workspaceId, projectId);
+  }
 }
 
 export interface ProjectRow {

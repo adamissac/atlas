@@ -30,6 +30,11 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
     case "draft.retire":
       await retireMailboxDrafts(sql, job.workspace_id, job.payload.draftId as string);
       return;
+    case "mail.backfill": {
+      const { runBackfill } = await import("../email/backfill");
+      await runBackfill(sql, job.workspace_id, job.payload.accountId as string, job.payload.projectId as string);
+      return;
+    }
     case "mail.sync":
       await syncAccount(sql, job.workspace_id, job.payload.accountId as string);
       return;

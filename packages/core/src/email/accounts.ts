@@ -27,6 +27,7 @@ export async function saveGmailAccount(sql: Db, workspaceId: string, email: stri
     returning id`;
   await sql`insert into email_sync_state (account_id) values (${a.id}) on conflict do nothing`;
   await emitEvent(sql, { workspaceId, type: "integration.connected", message: `Gmail account ${email} connected` });
+  await (await import("./backfill")).startAccountBackfill(sql, workspaceId);
   return a.id as string;
 }
 
@@ -36,6 +37,7 @@ export async function connectSimulatedAccount(sql: Db, workspaceId: string, emai
     values (${workspaceId}, 'mock', ${email}, 'connected', now(), 'Simulated mailbox')
     on conflict (workspace_id, provider, email) do update set status = 'connected' returning id`;
   await sql`insert into email_sync_state (account_id) values (${a.id}) on conflict do nothing`;
+  await (await import("./backfill")).startAccountBackfill(sql, workspaceId);
   return a.id as string;
 }
 

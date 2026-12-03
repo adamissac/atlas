@@ -38,6 +38,8 @@ export interface ExecuteRequest {
   reasoningEffort?: "minimal" | "low" | "medium" | "high";
   webSearch: boolean;
   signal?: AbortSignal;
+  /** Isolation key for providers that use a working directory (Codex): one scratch dir per project. */
+  workdirKey?: string;
   onEvent?: (e: AgentStreamEvent) => void | Promise<void>;
 }
 

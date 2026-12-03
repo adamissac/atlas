@@ -260,3 +260,78 @@ describe("F17/F18 policy on every path", () => {
     }
   });
 });
+
+describe("F12 per-project history search is complete and resumable", () => {
+  it("pages through more than 200 messages, survives an interruption, and links threads for review", async () => {
+    const { runBackfill } = await import("../src/email/backfill");
+    const addr = "history@simulated.test";
+    const acc = await connectSimulatedAccount(sql, ws, addr);
+    const mb = simulatedMailbox(addr);
+    for (let i = 0; i < 450; i++) mb.receive({ from: `prof${i}@uni.edu`, subject: `Lab position ${i}`, body: "Thanks for reaching out" });
+    const p = await createProject(sql, ws, user, { title: "History", master_prompt: "x", email_config: { historical_search_query: "lab position" } as never, execution_config: { provider: "simulated" } as never });
+    // Interrupt partway through the second page.
+    const real = mb.getMessage.bind(mb);
+    let calls = 0;
+    mb.getMessage = async (id: string) => { if (++calls === 150) throw new Error("connection reset"); return real(id); };
+    await expect(runBackfill(sql, ws, acc, p)).rejects.toThrow("connection reset");
+    let [b] = await sql`select * from mail_backfill where account_id = ${acc} and project_id = ${p}`;
+    expect(b).toMatchObject({ status: "error", scanned: 100 });
+    mb.getMessage = real;
+    while (!(await runBackfill(sql, ws, acc, p)).done) { /* next job */ }
+    [b] = await sql`select * from mail_backfill where account_id = ${acc} and project_id = ${p}`;
+    expect(b).toMatchObject({ status: "done", scanned: 450 });
+    const [{ msgs }] = await sql`select count(*)::int as msgs from email_messages where account_id = ${acc}`;
+    expect(msgs).toBe(450); // nothing stored twice
+    const [{ linked }] = await sql`select count(*)::int as linked from thread_project_links l join email_threads t on t.id = l.thread_id where l.project_id = ${p} and t.needs_review`;
+    expect(linked).toBe(450);
+    await sql`update email_accounts set status = 'disconnected' where id = ${acc}`;
+  });
+});
+
+describe("F13 already-stored mail is still associated", () => {
+  it("a message stored before the contact was known is linked once the contact joins a project", async () => {
+    const { storeMessage } = await import("../src/email/sync");
+    const { upsertContact, linkProjectContact } = await import("../src/domain/contacts");
+    const mb = simulatedMailbox(MAILBOX);
+    const m = mb.receive({ from: "early.bird@uni.edu", subject: "Hello from before", body: "We spoke at the conference." });
+    await storeMessage(sql, ws, accountId, MAILBOX, m, { historical: true });
+    const [t] = await sql`select id from email_threads where provider_thread_id = ${m.threadId}`;
+    expect((await sql`select 1 from thread_project_links where thread_id = ${t.id}`).length).toBe(0);
+    const { contactId } = await upsertContact(sql, ws, { fullName: "Early Bird", email: "early.bird@uni.edu" });
+    await linkProjectContact(sql, projectId, contactId, {});
+    const again = await storeMessage(sql, ws, accountId, MAILBOX, m, { historical: true });
+    expect(again.stored).toBe(false);
+    const [l] = await sql`select project_id from thread_project_links where thread_id = ${t.id}`;
+    expect(l.project_id).toBe(projectId);
+  });
+});
+
+describe("F18 Pause all is durable", () => {
+  it("stops sends, follow-ups and runs, and restores queued drafts to approved", async () => {
+    const { pauseAllOutreach, resumeAllOutreach, startProject } = await import("../src/workflow/runs");
+    const { scanFollowUps } = await import("../src/workflow/handlers");
+    const p = await createProject(sql, ws, user, { title: "Pausable", master_prompt: "x", email_config: { account_id: accountId } as never, execution_config: { provider: "simulated", mode: "research_with_approved_outreach" } as never });
+    await startProject(sql, ws, p);
+    const { draftId, to } = await newDraft(undefined, p);
+    await approve(draftId);
+    const outboxId = await requestSend(sql, ws, user, draftId, accountId);
+    // a follow-up that is due
+    const sent = await newDraft(undefined, p);
+    await approve(sent.draftId);
+    await processOutbox(sql, await requestSend(sql, ws, user, sent.draftId, accountId));
+    await sql`update follow_up_tasks set due_at = now() - interval '1 day' where original_draft_id = ${sent.draftId}`;
+
+    await pauseAllOutreach(sql, ws, user);
+    expect((await sql`select status from outbox_jobs where id = ${outboxId}`)[0].status).toBe("cancelled");
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("approved");
+    expect((await sql`select status from ai_runs where project_id = ${p}`)[0].status).toBe("paused");
+    expect(await processOutbox(sql, outboxId)).toBe("noop");
+    await scanFollowUps(sql, ws, {});
+    expect((await sql`select status from follow_up_tasks where original_draft_id = ${sent.draftId}`)[0].status).toBe("pending"); // nothing drafted
+    await expect(requestSend(sql, ws, user, draftId, accountId)).rejects.toThrow(/paused/);
+    expect(sentTo(simulatedMailbox(MAILBOX), to)).toHaveLength(0);
+
+    await resumeAllOutreach(sql, ws);
+    expect(await processOutbox(sql, await requestSend(sql, ws, user, draftId, accountId))).toBe("succeeded");
+  });
+});

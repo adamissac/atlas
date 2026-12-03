@@ -184,3 +184,13 @@ describe("SSRF protection", () => {
     } finally { srv.close(); }
   });
 });
+
+describe("F15 Codex runs with a minimal environment and no local tools", () => {
+  it("withholds Atlas secrets and API keys from the Codex process", async () => {
+    const { codexEnv, CODEX_LOCKDOWN } = await import("../src/ai/codex");
+    const env = codexEnv({ HOME: "/home/u", PATH: "/bin", DATABASE_URL: "postgres://x", ATLAS_ENCRYPTION_KEY: "k", GOOGLE_CLIENT_SECRET: "s", OPENAI_API_KEY: "sk-x", CODEX_API_KEY: "sk-y", HTTPS_PROXY: "http://p" });
+    expect(env).toEqual({ HOME: "/home/u", PATH: "/bin", HTTPS_PROXY: "http://p" });
+    expect(CODEX_LOCKDOWN.features.shell_tool).toBe(false);
+    expect(CODEX_LOCKDOWN.mcp_servers).toEqual({});
+  });
+});

@@ -1,5 +1,5 @@
 import type { Db, Sql } from "../db/client";
-import { emitEvent, notify } from "../domain/events";
+import { audit, emitEvent, notify } from "../domain/events";
 import { getProject, setProjectStatus } from "../domain/projects";
 import { assertTransition, RunTransitions } from "../domain/state";
 import { cancelProjectJobs, enqueue } from "./queue";
@@ -71,4 +71,32 @@ export async function stopRun(sql: Db, run: Record<string, any>, status: "paused
   if (severity !== "info" || status === "completed") {
     await notify(sql, { workspaceId: run.workspace_id, kind: eventType, title: status === "completed" ? "Agent run finished" : "Agent paused", body: reason, link: `/projects/${run.project_id}?tab=agent` });
   }
+}
+
+/**
+ * "Pause all" (F18). Durable: the flag lives in the database and is checked again right before every send, every
+ * follow-up draft and every research step, so a job that was already queued or running can't slip through.
+ */
+export async function pauseAllOutreach(sql: Sql, workspaceId: string, userId?: string) {
+  await sql`update workspaces set outreach_paused = true where id = ${workspaceId}`;
+  const ps = await sql`select id from projects where workspace_id = ${workspaceId} and status = 'active'`;
+  for (const p of ps) await pauseProject(sql, workspaceId, p.id, "Paused by “Pause all”");
+  await sql.begin(async (tx) => {
+    const cancelled = await tx`update outbox_jobs set status = 'cancelled', last_error = 'Cancelled by Pause all', updated_at = now()
+      where workspace_id = ${workspaceId} and status = 'pending' and action = 'send' returning draft_id`;
+    if (cancelled.length) {
+      // Restore them to "approved" so nothing is lost: the user can send them again after resuming.
+      await tx`update email_drafts set status = 'approved', updated_at = now() where id in ${tx(cancelled.map((c) => c.draft_id))} and status = 'queued'`;
+    }
+    await tx`update workflow_jobs set status = 'cancelled', updated_at = now()
+      where workspace_id = ${workspaceId} and status = 'queued' and type in ('followups.scan','draft.regenerate','project.step')`;
+    await emitEvent(tx, { workspaceId, type: "workspace.paused", severity: "warning", message: `Pause all: ${ps.length} project(s) paused, ${cancelled.length} queued send(s) returned to approved` });
+    if (userId) await audit(tx, { workspaceId, userId, action: "workspace.paused", entity: "workspace", entityId: workspaceId });
+  });
+  return ps.length;
+}
+
+export async function resumeAllOutreach(sql: Sql, workspaceId: string) {
+  await sql`update workspaces set outreach_paused = false where id = ${workspaceId}`;
+  await emitEvent(sql, { workspaceId, type: "workspace.resumed", message: "Outreach resumed" });
 }

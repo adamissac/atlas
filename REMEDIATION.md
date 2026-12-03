@@ -32,17 +32,17 @@ Statuses:
 | 05 | Crit | `recordSent` non-transactional | fixed | `remediation.test.ts` › F05 (DB trigger injects a failure after the provider accepted) |
 | 06 | High | Gmail draft lifecycle (blind retry, send ignores draft, superseded drafts) | fixed (simulator) | `remediation.test.ts` › F06: ambiguous create reconciled; edit replaces draft; user-edited draft kept; retired after send/reject; sent-from-Gmail recorded. Gmail calls (`drafts.get/delete`, `drafts.list?q=`) still need live verification (F19). Sends use the approved content (`messages.send`), never the Gmail draft's current content, so a Gmail-side edit can't bypass approval. |
 | 07 | High | Overlapping runs, no fencing | fixed | `goal-loop.test.ts` › F07: concurrent Start → 1 run/1 job; stale step after pause→resume writes nothing; one step at a time (lease in checkpoint); time-limit pause resumes with a fresh window |
-| 08 | High | Worker claims every job type; lease owner = hostname | open | |
+| 08 | High | Worker claims every job type; lease owner = hostname | fixed | Lease owner is unique per process (`host-pid-random`); a worker with no usable AI provider doesn't claim AI jobs; `ATLAS_WORKER_TYPES` restricts a worker explicitly. Stale writes were already fenced by `locked_by`. |
 | 09 | High | Empty batch = done; `seen` name-only, last 200 | fixed | `goal-loop.test.ts` › F09: `discovery_frontier` + `project_candidates` tables; empty batch with sources left continues; normalized identity (name + org aliases) |
 | 10 | High | Candidate marked seen when generation fails | fixed | `goal-loop.test.ts` › F10: failed stage retried without rediscovery or re-verification; capped at 3 attempts |
 | 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed (logic) | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live check against real pages pending (F19). |
-| 12 | High | Per-project mail backfill capped at 200, not resumable | open | |
-| 13 | High | Sync skips association for already-stored messages | open | |
+| 12 | High | Per-project mail backfill capped at 200, not resumable | fixed | `email/backfill.ts`; `remediation.test.ts` › F12 (450 messages, interrupted mid-page, resumed from saved cursor, nothing stored twice, threads linked for review). Started on project create, query change and mailbox connect. |
+| 13 | High | Sync skips association for already-stored messages | fixed | `remediation.test.ts` › F13; also drafts sent from Gmail are reconciled (F06) |
 | 14 | High | Regenerate/chat/follow-ups bypass usage + budget | fixed | `ai/gate.ts` `runAI`; `goal-loop.test.ts` › F14 (regen refused before call; chat usage recorded; token limit stops run) |
-| 15 | High | Codex shared scratch dir, inherited env | open | |
+| 15 | High | Codex shared scratch dir, inherited env | fixed (config) / live check pending | Per-project scratch dir (0700); minimal env (no DB URL, keys, OAuth/OpenAI secrets); shell/apps/plugins/browser/computer-use/MCP off; turn aborted if Codex starts any command/tool (CLI 0.173 keeps `unified_exec` on regardless of config, so this guard matters); refuses API-key auth unless allowed. `unit.test.ts` › F15. |
 | 16 | High | SSRF via DNS rebinding; unbounded body/cache | fixed | `goal-loop.test.ts` › F16. Direct connections pin the checked address (`safeLookup`); streamed 2 MB cap; 200-entry LRU. When an egress proxy is configured, the proxy resolves DNS (documented). |
-| 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | partial | `domain/policy.ts` applied in `createDraft`, mailbox drafts and sends; tests in F17/F18 block. Regeneration path still to route through it. |
-| 18 | High | Pause-all leaves drafts queued, follow-up scanner running | open | |
+| 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | fixed | `domain/policy.ts` on agent drafts, edits, regeneration, follow-ups, mailbox drafts, sends; tests in `remediation.test.ts` › F17/F18 |
+| 18 | High | Pause-all leaves drafts queued, follow-up scanner running | fixed | `workspaces.outreach_paused` checked before every send, follow-up and step; queued sends return to approved; `remediation.test.ts` › F18 |
 | 19 | High | Gmail and Codex never verified live | blocked | Needs Google OAuth client + sign-in, Codex sign-in |
 | 20 | High | Outlook and Sheets missing | open | State clearly in the UI; Outlook only if the university allows Graph |
 
