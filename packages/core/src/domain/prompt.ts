@@ -27,7 +27,7 @@ export const EMAIL_RULES = `HOW TO WRITE THE EMAIL
 - Never paste a web address for the recipient's own paper, lab or profile into the email; name the work in words.
 - Links: if the USER PROFILE has links (GitHub, LinkedIn, website, portfolio), include at most two that support what you mention, as plain URLs. Never invent or guess a link.
 - If the profile and documents hold nothing relevant to this recipient, say less about the user. Do not fill the gap with invented or generic claims.
-- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used.`;
+- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used. Facts the user gave in their own request (WHAT THE USER ASKED FOR) count as user facts: list them too.`;
 
 const DOC_LIMIT = 12_000;
 const TOTAL_DOC_LIMIT = 30_000;
@@ -99,8 +99,9 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
       : `Mode: collect sourced results only (no people records, no emails)`,
   });
   const text = sections.map((s) => `## ${s.title}\n${s.body}`).join("\n\n");
+  // "documents" also holds the request itself: what the user said there is theirs, and a draft may rest on it.
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean), examples: memory.examples.map((e) => e.value) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
   };
 }

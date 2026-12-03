@@ -73,6 +73,7 @@ export async function createProjectFromBrief(sql: Sql, workspaceId: string, user
 }
 
 const ATLAS_NOTE = "Written by Atlas from your request";
+const DEFAULT_LENGTH = "150-220 words"; // the length a project starts with; a reading may change it only while it is still this
 const TARGET_KEYS: Record<Workflow, { looking_for: string; where: string; topics: string }> = {
   outreach: { looking_for: "target_roles", where: "institutions", topics: "research_areas" },
   research: { looking_for: "topics", where: "preferred_sources", topics: "topics" },
@@ -148,7 +149,7 @@ You turn a rough request into a project plan. The user writes the way they text:
   await sql`update projects set title = ${next.title}, workflow = ${workflow}, objective = ${next.objective},
     targets = ${mine.targets ? sql.json(targets) : sql.json(now.targets as never)},
     execution_config = execution_config || ${sql.json({ mode: workflow === "outreach" ? (now.execution_config.mode === "research_only" && now.workflow === "outreach" ? "research_only" : "research_and_drafts") : "research_only", max_qualified_total: next.how_many })},
-    email_config = email_config || ${sql.json({ tone: next.tone })},
+    email_config = email_config || ${sql.json({ tone: next.tone, ...(b.email_length && /\d/.test(b.email_length) && now.email_config.target_length === DEFAULT_LENGTH ? { target_length: b.email_length } : {}) })},
     understanding = ${sql.json({ ...applied, targets: mine.targets ? targets : undefined } as never)}
     where id = ${projectId} and workspace_id = ${workspaceId}`;
   // Instructions: Atlas writes them only over nothing, or over its own earlier version. The user's wording is never replaced.

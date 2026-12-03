@@ -312,6 +312,16 @@ describe("rough requests", () => {
     expect(p.targets.target_roles).toBe("query optimizer researchers"); // Atlas's own earlier value, replaced by the better reading
     await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
   });
+  it("takes 'short' in the request as the email length, and counts facts from the request as the user's own", async () => {
+    const id = await createProjectFromBrief(sql, ws, user, "email investors, keep it short. we make scheduling software used by 14 dental clinics");
+    await interpretProject(sql, ws, id);
+    expect((await getProject(sql, ws, id)).email_config.target_length).toBe("60-110 words");
+    const ctx = await assembleContext(sql, ws, id);
+    const v = validateDraftContent({ to: "a@b.vc", subject: "Hi", body: "We make scheduling software and 14 dental clinics use it. ".repeat(4), verifiedEmails: ["a@b.vc"], requiredAttachmentCount: 0, attachedCount: 0,
+      attachmentProblems: [], referenceTitles: [], kind: "initial", senderFacts: ["scheduling software used by 14 dental clinics"], knownAboutUser: [...ctx.used.facts, ...ctx.used.documents] });
+    expect(v.checks.find((c) => c.name === "About you")?.status).toBe("pass");
+    await sql`update workflow_jobs set status = 'cancelled' where status in ('queued', 'running')`;
+  });
   it("refuses to start a project that says nothing", async () => {
     const id = await createProject(sql, ws, user, { title: "Later" });
     await expect(startProject(sql, ws, id)).rejects.toThrow(/Describe what you want/);
