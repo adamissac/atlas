@@ -5,6 +5,15 @@ Nothing here is deployed: `remediation` and the production database are not touc
 `atlas_test` database; browser and real-AI checks on the local `atlas_ui` preview database with fictional owner data and a
 simulated mailbox that cannot send.
 
+## Final state (written near the 8-hour mark, 21:27Z)
+
+- Branch `overnight/assistant-first`, draft PR https://github.com/adamissac/atlas/pull/4, CI green on its last commit.
+- Not merged, not deployed. Production read-only check at 21:14Z: 8 migrations (0009 and 0010 not applied), 0 emails sent, healthy.
+- `pnpm test` 171 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 18 stages passed.
+- Not built: streaming answers, bulk select in lists, a screenshot as a request. Each needs more than a safe hour, or new plumbing
+  (the AI provider interface takes text only).
+- No independent review after commit `09de838`: review agents are blocked by an API usage limit until 2027-01-01.
+
 ## Rules for tonight
 
 - No real email, no paid service, no production data change, no deploy of unreviewed work.
