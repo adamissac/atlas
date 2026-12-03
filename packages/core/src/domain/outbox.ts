@@ -13,6 +13,16 @@ import { type EmailProvider, type MailboxDraft, ProviderError } from "../email/t
 /** After this many automatic reconciliation checks, an uncertain send waits for the user to resolve it. */
 export const MAX_AUTO_RECONCILE_ATTEMPTS = 12;
 
+/** Replies belong to the original mailbox; initial outreach belongs to the project's selected mailbox. */
+async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_to_thread_id?: string | null; email_config?: { account_id?: string } | null }, accountId: string) {
+  if (draft.reply_to_thread_id) {
+    const [thread] = await sql`select account_id from email_threads where id = ${draft.reply_to_thread_id} and workspace_id = ${workspaceId}`;
+    if (!thread || thread.account_id !== accountId) throw new Error("Use the mailbox that owns this conversation.");
+  } else if (draft.email_config?.account_id && draft.email_config.account_id !== accountId) {
+    throw new Error("Use the email account selected for this project.");
+  }
+}
+
 /**
  * Transactional outbox. The HTTP request only records intent (an outbox row with an idempotency key derived
  * from the immutable draft version); the worker performs the provider call and reconciles ambiguous results.
@@ -27,6 +37,7 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");
     const [cur] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id, forSend: true });
+    await assertDraftAccount(tx, workspaceId, d, accountId);
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error(`Sending account ${account.email} is ${account.status}.`);
     const limit = Number(d.email_config?.daily_send_limit ?? 10);
@@ -53,9 +64,11 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
 /** Save the current version as a mailbox draft (never sends). Does not require approval. */
 export async function requestProviderDraft(sql: Sql, workspaceId: string, draftId: string, accountId: string) {
   return sql.begin(async (tx) => {
-    const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId}`;
+    const [d] = await tx`select d.*, p.email_config from email_drafts d join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
     if (!d) throw new Error("Draft not found");
-    await getEmailAccount(tx, workspaceId, accountId);
+    await assertDraftAccount(tx, workspaceId, d, accountId);
+    const account = await getEmailAccount(tx, workspaceId, accountId);
+    if (account.status !== "connected") throw new Error("Selected email account is not connected.");
     const [cv] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cv.to_email, contactId: d.contact_id });
     const [v] = await tx`select id from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
@@ -244,7 +257,7 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
         message: `Draft ${how === "reconciled" ? "found in" : "saved to"} ${account.provider === "mock" ? "simulated mailbox" : "Gmail"} for ${v.to_email}${attachmentCount ? ` with ${attachmentCount} attachment(s)` : ""}`,
         metadata: { draftId: o.draft_id, providerDraftId: r.draftId } });
     });
-    await retireMailboxDrafts(sql, o.workspace_id, o.draft_id, provider, { keepOutboxId: o.id });
+    await retireMailboxDrafts(sql, o.workspace_id, o.draft_id, provider, { keepOutboxId: o.id, providerAccountId: account.id });
     return "succeeded" as const;
   };
   // The draft row may have moved on (new version, rejected, sent) while this job waited.
@@ -289,14 +302,14 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
  * A draft is deleted only if its current message is still exactly the one Atlas created; a draft the
  * user edited in Gmail is kept and flagged. Atlas never touches drafts it did not create.
  */
-export async function retireMailboxDrafts(sql: Db, workspaceId: string, draftId: string, provider?: EmailProvider, opts: { keepOutboxId?: string } = {}) {
+export async function retireMailboxDrafts(sql: Db, workspaceId: string, draftId: string, provider?: EmailProvider, opts: { keepOutboxId?: string; providerAccountId?: string } = {}) {
   const rows = await sql`select o.*, a.status as account_status from outbox_jobs o join email_accounts a on a.id = o.email_account_id
     where o.workspace_id = ${workspaceId} and o.draft_id = ${draftId} and o.action = 'provider_draft' and o.status = 'succeeded'
       and o.mailbox_state = 'active' ${opts.keepOutboxId ? sql`and o.id <> ${opts.keepOutboxId}` : sql``}`;
   const results: string[] = [];
   for (const r of rows) {
     if (r.account_status !== "connected") continue;
-    const p = provider ?? providerFor(sql, await getEmailAccount(sql, workspaceId, r.email_account_id));
+    const p = provider && (!opts.providerAccountId || opts.providerAccountId === r.email_account_id) ? provider : providerFor(sql, await getEmailAccount(sql, workspaceId, r.email_account_id));
     const current = await p.getDraft(r.provider_draft_id);
     let state: "retired" | "kept_user_edited" | "missing";
     if (!current) state = "missing";
