@@ -204,6 +204,29 @@ describe("F10 failed candidates resume without rediscovery", () => {
   });
 });
 
+describe("Codex usage runs out", () => {
+  it("pauses with progress kept, no other provider, no invented reset time", async () => {
+    const { classify } = await import("../src/ai/codex");
+    const err = classify("You've hit your usage limit. Upgrade to Pro or try again later.");
+    expect(err.kind).toBe("usage_limit");
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Barbara Liskov", "MIT", "liskov@mit.edu")], { sources: [{ kind: "lab", name: "CSAIL", url: null }] }));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    const drafts = (await sql`select 1 from email_drafts where project_id = ${p}`).length;
+    ai.execute = async () => { throw err; };
+    await runStep(p, ai);
+    const r = await run(p);
+    expect(r.status).toBe("paused");
+    expect(r.stop_reason).toContain("resume when your usage resets");
+    expect(r.stop_reason).not.toMatch(/\d+\s*(%|minutes|hours)|resets at/i);
+    expect((await sql`select 1 from workflow_jobs where project_id = ${p} and type = 'project.step' and status = 'queued'`).length).toBe(0);
+    expect((await sql`select 1 from email_drafts where project_id = ${p}`).length).toBe(drafts);
+    expect((await sql`select execution_config->>'provider' as v from projects where id = ${p}`)[0].v).toBe("simulated");
+  });
+});
+
 describe("F11 verification decides, not the model", () => {
   it("partial identity is not qualified and gets no draft", async () => {
     const p = await newProject();

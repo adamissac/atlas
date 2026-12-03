@@ -163,7 +163,7 @@ export class CodexLocalProvider implements AIProvider {
   }
 }
 
-function classify(message: string) {
+export function classify(message: string) {
   const m = message || "Codex error";
   if (/usage limit|plan limit|limit reached|quota/i.test(m)) return new AIProviderError(`Codex usage limit reached: ${m.slice(0, 300)}`, "usage_limit");
   if (/rate.?limit|429|too many requests/i.test(m)) return new AIProviderError(`Codex rate limited: ${m.slice(0, 300)}`, "rate_limit", 300);
