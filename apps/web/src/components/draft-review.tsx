@@ -29,7 +29,10 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
   const problems = checks.filter((c) => c.status !== "pass");
   const approved = d.approvals.find((a) => a.draft_version_id === d.current.id && !a.revoked_at);
   const configured = (d.draft.email_config as { account_id?: string })?.account_id;
-  const account = accounts.find((a) => a.id === configured)?.id ?? accounts[0]?.id ?? "";
+  const [replyThread] = d.draft.reply_to_thread_id ? await sql`select account_id from email_threads where id = ${d.draft.reply_to_thread_id} and workspace_id = ${workspaceId}` : [];
+  const requiredAccount = d.draft.reply_to_thread_id ? replyThread?.account_id : configured;
+  const selected = requiredAccount ? accounts.find((a) => a.id === requiredAccount) : (!d.draft.reply_to_thread_id && accounts.length === 1 ? accounts[0] : undefined);
+  const account = selected?.id ?? "";
   const live = ["queued", "sending", "sent", "uncertain"].includes(d.draft.status);
   const editable = !live && !["superseded", "rejected"].includes(d.draft.status);
   const lastSend = d.outbox.find((o) => o.action === "send");
@@ -50,17 +53,18 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
           <ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">Approve</ActionButton>
         )}
         {editable && !approved && v.passed === false && <span className="text-xs text-err">Fix the problems below before approving.</span>}
-        {approved && !live && accounts.length > 0 && (
-          <ActionForm action={sendDraftAction} hidden={{ draftId: d.draft.id, confirm: "yes", accountId: account }} confirm={`Send this email to ${d.current.to_email} now?`} className="inline-block">
+        {approved && !live && !!account && (
+          <ActionForm action={sendDraftAction} hidden={{ draftId: d.draft.id, confirm: "yes", accountId: account }} confirm={`Send this email from ${selected?.email} to ${d.current.to_email} now?`} className="inline-block">
             <Submit variant="primary">Send</Submit>
           </ActionForm>
         )}
-        {approved && !live && !accounts.length && <span className="text-xs text-muted"><Link href="/integrations" className="underline">Connect Gmail</Link> to send.</span>}
-        {editable && accounts.length > 0 && !inMailbox && (
+        {approved && !live && !account && <span className="text-xs text-muted"><Link href="/integrations" className="underline">Reconnect the selected Gmail account</Link> or choose an account in the project settings.</span>}
+        {editable && !!account && !inMailbox && (
           <ActionForm action={saveProviderDraftAction} hidden={{ draftId: d.draft.id, accountId: account }} className="inline-block">
             <Submit variant="secondary" title="Puts it in your Gmail drafts. Doesn't send.">Save to Gmail drafts</Submit>
           </ActionForm>
         )}
+        {account && <span className="text-xs text-muted">From: {selected?.email}</span>}
         {inMailbox && !live && <span className="text-xs text-muted">Also in your mailbox drafts</span>}
         {lastSend && (
           <span className="text-xs text-muted">

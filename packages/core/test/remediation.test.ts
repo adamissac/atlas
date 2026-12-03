@@ -335,3 +335,19 @@ describe("F18 Pause all is durable", () => {
     expect(await processOutbox(sql, await requestSend(sql, ws, user, draftId, accountId))).toBe("succeeded");
   });
 });
+
+
+describe("account binding", () => {
+  it("rejects a different mailbox for a project's approved email or Gmail draft", async () => {
+    const other = await connectSimulatedAccount(sql, ws, "other-owner-mailbox@simulated.test");
+    try {
+      const { draftId } = await newDraft();
+      await expect(requestProviderDraft(sql, ws, draftId, other)).rejects.toThrow(/selected for this project/);
+      await approve(draftId);
+      await expect(requestSend(sql, ws, user, draftId, other)).rejects.toThrow(/selected for this project/);
+      expect((await sql`select id from outbox_jobs where draft_id = ${draftId}`).length).toBe(0);
+    } finally {
+      await sql`update email_accounts set status = 'disconnected' where id = ${other}`;
+    }
+  });
+});

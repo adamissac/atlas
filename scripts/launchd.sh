@@ -10,12 +10,14 @@ labels=(com.atlas.worker com.atlas.web)
 cmds=("worker:start" "start")
 
 plist() { # label script
+  local extra=""
+  if [[ "$2" == "start" ]]; then extra="<string>--hostname</string><string>127.0.0.1</string>"; fi
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$1</string>
-  <key>ProgramArguments</key><array><string>$PNPM</string><string>$2</string></array>
+  <key>ProgramArguments</key><array><string>$PNPM</string><string>$2</string>$extra</array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(dirname "$PNPM"):/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
   <key>RunAtLoad</key><true/>
