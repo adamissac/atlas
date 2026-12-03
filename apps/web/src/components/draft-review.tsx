@@ -1,11 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, ExternalLink, Paperclip, X } from "lucide-react";
-import { db, getDraft, listEmailAccounts } from "@atlas/core";
+import { db, getDraft, listEmailAccounts, wordDiff } from "@atlas/core";
 import { approveDraftAction, saveExampleAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
-import { wordDiff } from "@/lib/diff";
 import { dateTime, label, statusTone } from "@/lib/format";
 
 type Check_ = { name: string; status: "pass" | "warn" | "fail"; detail?: string };

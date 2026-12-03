@@ -100,6 +100,14 @@ describe("text checks", () => {
     expect(similarity(body("Doe"), body("Roe"))).toBeGreaterThan(0.8);
     expect(similarity(body("Doe"), "Hi Dr. Lee, your paper on protein folding caught my eye because I spent last year building a small folding simulator. Could I ask two questions about the loss you used?")).toBeLessThan(0.2);
   });
+  it("shows exactly what changed between two versions of an email", async () => {
+    const { wordDiff } = await import("../src/domain/quality");
+    const d = wordDiff("Dear Professor Doe,\n\nI am very interested in your work.", "Dear Professor Doe,\n\nI am interested in your recent work.");
+    expect(d.filter((x) => x.kind === "removed").map((x) => x.text.trim())).toEqual(["very"]);
+    expect(d.filter((x) => x.kind === "added").map((x) => x.text.trim())).toEqual(["recent"]);
+    expect(d.filter((x) => x.kind !== "removed").map((x) => x.text).join("")).toBe("Dear Professor Doe,\n\nI am interested in your recent work."); // the new text, whole
+    expect(wordDiff("same", "same")).toEqual([{ kind: "same", text: "same" }]);
+  });
   it("keeps the passages of a long document that match the task", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Coursework ${i}\nIntroductory survey course number ${i} with weekly problem sets and a final exam.`).join("\n\n");
     const resume = `Test Student\ntest@example.com\n\n${filler}\n\nRobotics\nBuilt a three-joint robot arm with an inverse kinematics controller for grasping objects.\n\n${filler}`;
