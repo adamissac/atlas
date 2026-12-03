@@ -86,8 +86,8 @@ type Counts = Record<string, number>;
 /** What Atlas made of the request, the one thing to do next, the numbers that matter for this kind of project, and what happened lately. */
 async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow; counts: Counts; run?: Record<string, any> }) {
   const sql = core.db();
-  const [events, coverage, accounts, conns] = await Promise.all([
-    core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws),
+  const [events, coverage, accounts, conns, worker] = await Promise.all([
+    core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws), core.workerStatus(sql),
   ]);
   const u = core.readUnderstanding(p);
   const outreach = p.workflow === "outreach";
@@ -133,7 +133,8 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
             <div className="space-y-3 p-4 text-[13px]">
               {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
               <p>{(u?.by === "ai" ? u.summary : p.objective) || <span className="text-muted">No goal yet. Say what you want in Instructions, or ask Atlas.</span>}</p>
-              {reading && <p className="text-xs text-muted">Atlas is reading your request…</p>}
+              {reading && worker.macOnline && <p className="text-xs text-muted">Atlas is reading your request…</p>}
+              {u?.by === "rules" && !u.note && !worker.macOnline && p.execution_config.provider === "codex_local" && <p className="text-xs text-muted">This is a first guess. Atlas reads the request properly when your Mac is on (the AI runs there).</p>}
               {u?.note && <p className="text-xs text-warn">{u.note}</p>}
               {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
                 <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
