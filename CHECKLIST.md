@@ -11,7 +11,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
   `OVERNIGHT_PROGRESS.md` under "Known and left".
 - Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
   and person detail; draft edit, diff and approve; Ask Atlas (answers, yes/no cards, earlier chats); Memory; Instructions.
-  By hand with the preview tools: there is no automated browser test in the repository.
+  Also automated: `pnpm e2e` drives Chrome through the main paths on fictional data (not yet part of CI).
 - Real AI, rough requests: "find more profs like the ones we did before and be hella nice" became a project that copied the earlier
   project's schools and topics, set the tone to "very warm and friendly", and listed its three assumptions.
 - Real AI, Ask Atlas (`scripts/eval-assistant.mts`): follow-up ranking, why this person, remember (saved in the owner's words), never

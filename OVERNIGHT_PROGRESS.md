@@ -27,10 +27,20 @@ simulated mailbox that cannot send.
 - [x] 10. Fix what the second review found
 - [x] 11. Real-AI assistant questions on the post-review code: three direct requests ran at once, in the user's own words
 - [x] 12. CHECKLIST.md updated; branch pushed; draft PR https://github.com/adamissac/atlas/pull/4
-- [ ] 12b. Third independent review (newest code): running
+- [ ] 12b. Third independent review (newest code): **did not finish**. The review agent stopped on an API usage limit
+  ("You will regain access on 2027-01-01"). Code after `09de838` has tests and my own checks but no independent review.
+- [x] 14. Automated browser end-to-end script: `pnpm e2e` (12 stages, desktop and 375 px), passing
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- (latest) `scripts/e2e.mjs`, run with `pnpm e2e`: starts the web app and worker on a throwaway local database `atlas_e2e` with the
+  simulated AI and mailbox, drives the installed Chrome (`playwright-core`, no browser download), and checks: owner setup, five-place
+  navigation, test mailbox, Memory add, one rough sentence → draft project → AI reading shown → not started by itself, Start →
+  people list, person detail → Approve, Ask Atlas (remember, pause) with backend-confirmed cards, Memory shows what was
+  remembered, Inbox queue, nine pages at 375 px with no sideways scroll, Ask from the phone bar, sign-out. It found nothing
+  broken in the app; three fixes were to the script itself.
+- `18bd86a` Ask Atlas says so when no AI is connected. `e146cce` version diff moved into the tested core module.
 
 - `26db7f2` Draft check "Like your examples": with two or more saved examples, an email much longer than they run is pointed out.
 - `5cff07e`, `d6bfd8b` Plain words in every action message ("Started", "Sending. It shows as Sent once Gmail confirms it") instead
@@ -91,7 +101,7 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 164 passed (42 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after `26db7f2`.
+- `pnpm test`: 165 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed.
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.

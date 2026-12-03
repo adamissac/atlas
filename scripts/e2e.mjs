@@ -1,0 +1,131 @@
+// Browser end-to-end check of the main paths, on fictional data. Runs the real web app and worker against a throwaway local
+// database with the simulated AI and mailbox (nothing can be sent, no AI plan is used), and drives your installed Chrome.
+//   pnpm e2e            (stop any other `next dev` in apps/web first)
+// It refuses to touch any database that is not local and named atlas_e2e.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const BASE = (process.env.E2E_DATABASE_URL || "postgres://postgres@localhost:5432/atlas_e2e");
+if (!/@(localhost|127\.0\.0\.1)[:/].*\/atlas_e2e$/.test(BASE)) throw new Error("refusing: E2E_DATABASE_URL must be a local database named atlas_e2e");
+const PORT = 3222, URL_ = `http://localhost:${PORT}`;
+const data = mkdtempSync(join(tmpdir(), "atlas-e2e-"));
+const env = { ...process.env, DATABASE_URL: BASE, ATLAS_ENABLE_SIMULATED_PROVIDERS: "1", ATLAS_DATA_DIR: data, ATLAS_STORAGE_DRIVER: "local", ATLAS_STORAGE_DIR: join(data, "storage"),
+  ATLAS_APP_URL: URL_, ATLAS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), ATLAS_HOSTED: "", VERCEL: "" };
+
+// A clean database every run.
+const admin = BASE.replace(/\/atlas_e2e$/, "/postgres");
+execFileSync("psql", [admin, "-qc", "drop database if exists atlas_e2e"], { stdio: "inherit" });
+execFileSync("psql", [admin, "-qc", "create database atlas_e2e"], { stdio: "inherit" });
+execFileSync("node", ["--import", "tsx", "src/db/migrate-cli.ts"], { cwd: "packages/core", env, stdio: "ignore" });
+
+const procs = [
+  spawn("npx", ["next", "dev", "-p", String(PORT)], { cwd: "apps/web", env, stdio: "ignore", detached: true }),
+  spawn("node", ["--import", "tsx", "src/index.ts"], { cwd: "apps/worker", env, stdio: "ignore", detached: true }),
+];
+const stop = () => procs.forEach((p) => { try { process.kill(-p.pid); } catch { /* already gone */ } });
+process.on("exit", stop);
+
+let step = "";
+const say = (s) => { step = s; console.log(`· ${s}`); };
+const ok = (cond, what) => { if (!cond) throw new Error(`FAILED at "${step}": ${what}`); };
+
+async function main() {
+  for (let i = 0; i < 90; i++) { try { if ((await fetch(`${URL_}/api/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 1000)); }
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  page.setDefaultTimeout(45_000);
+  const main = page.locator("main");
+
+  say("first run: create the owner");
+  await page.goto(`${URL_}/setup`);
+  await page.fill('input[name="name"]', "Test Owner");
+  await page.fill('input[name="email"]', "owner@example.test");
+  await page.fill('input[name="password"]', "e2e-only-password-1");
+  await page.fill('input[name="confirm"]', "e2e-only-password-1");
+  await page.click("form button");
+  await page.waitForURL(/\/settings/);
+
+  say("navigation has five places");
+  const nav = await page.locator("aside nav a").allTextContents();
+  ok(["Home", "Projects", "Inbox", "Library", "Settings"].every((n, i) => nav[i]?.startsWith(n)), `nav was ${nav.join(", ")}`);
+
+  say("turn on the test mailbox");
+  await page.goto(`${URL_}/integrations`);
+  await main.getByRole("button", { name: "Turn on" }).click();
+  await main.getByText("you@simulated.test").first().waitFor();
+
+  say("memory: a preference and a never-mention rule");
+  await page.goto(`${URL_}/profile`);
+  await main.locator('input[name="text"]').first().fill("keep emails under 150 words");
+  await main.getByRole("button", { name: "Add", exact: true }).first().click();
+  await main.getByText("keep emails under 150 words").first().waitFor();
+
+  say("Home: one rough sentence becomes a draft project");
+  await page.goto(URL_);
+  await main.getByRole("heading", { name: "What do you want to do?" }).waitFor();
+  await main.locator("textarea").fill("email profs about robot grasping n be nice");
+  await main.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL(/\/projects\/[0-9a-f-]{36}/);
+  await main.getByText("You asked: email profs about robot grasping n be nice").first().waitFor();
+  await main.getByText("Simulated reading of").first().waitFor(); // the worker read it and the page refreshed itself
+  ok(await main.getByText("Not started").isVisible(), "a new project must not start by itself");
+
+  say("start it; people and their emails appear in one list");
+  await main.getByRole("button", { name: "Start", exact: true }).click();
+  await main.getByRole("link", { name: /People and emails/ }).click();
+  for (let i = 0; i < 45 && (await main.locator("table tbody tr").count()) < 2; i++) { await page.waitForTimeout(2000); await page.reload(); } // the list is a server page: reload to see new people
+  ok((await main.locator("table tbody tr").count()) >= 2, "expected at least two people");
+
+  say("open a person: why them, the email, and Approve");
+  await main.locator("table tbody tr a").first().click();
+  await main.getByText("Why this person").first().waitFor();
+  await main.getByRole("button", { name: "Approve" }).click();
+  await main.getByText("Ready to send").first().waitFor();
+
+  say("Ask Atlas sees the page and acts through the backend");
+  await page.keyboard.press("Meta+j");
+  const ask = page.getByRole("complementary", { name: "Ask Atlas" });
+  await ask.getByText("this person and their email").first().waitFor();
+  await ask.getByLabel("Message Atlas").fill("remember i like short follow-ups");
+  await ask.getByLabel("Send").click();
+  await ask.getByText("Saved to memory").first().waitFor();
+  await ask.getByLabel("Message Atlas").fill("pause");
+  await ask.getByLabel("Send").click();
+  await ask.getByText("Paused. Nothing new is researched").first().waitFor();
+
+  say("what it remembered is in Memory");
+  await page.goto(`${URL_}/profile`);
+  await main.getByText("i like short follow-ups").first().waitFor();
+
+  say("Inbox holds the emails to approve");
+  await page.goto(`${URL_}/approvals`);
+  await main.getByRole("link", { name: /Emails to approve/ }).waitFor();
+  ok((await main.locator("ul li a").count()) >= 1, "expected emails waiting in the queue");
+
+  say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {
+    await page.goto(URL_ + path);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    ok(over <= 1, `${path} scrolls sideways by ${over}px at 375px`);
+  }
+  await page.goto(URL_);
+  await page.locator("nav.fixed button", { hasText: "Ask" }).click();
+  await page.getByRole("complementary", { name: "Ask Atlas" }).getByText("Looking at: Everything in Atlas").first().waitFor();
+
+  say("sign out ends the session");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(URL_);
+  await page.locator('aside button[title="Sign out"]').click();
+  await page.waitForURL(/\/login/);
+  await page.goto(`${URL_}/profile`);
+  await page.waitForURL(/\/login/);
+
+  await browser.close();
+  console.log("\nAll end-to-end checks passed.");
+}
+
+main().then(() => { stop(); process.exit(0); }, (e) => { console.error(`\n${e.message}`); stop(); process.exit(1); });

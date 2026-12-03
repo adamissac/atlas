@@ -12,12 +12,14 @@
     "db:migrate": "pnpm --filter @atlas/core migrate",
     "test": "pnpm --filter @atlas/core test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "oxlint --deny-warnings apps packages"
+    "lint": "oxlint --deny-warnings apps packages",
+    "e2e": "node scripts/e2e.mjs"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "oxlint": "^1.96.0"
+    "oxlint": "^1.96.0",
+    "playwright-core": "^1.65.2"
   }
 }
