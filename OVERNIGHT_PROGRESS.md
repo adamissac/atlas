@@ -19,11 +19,11 @@ simulated mailbox that cannot send.
 - [x] 5. Show what changed between versions of an email
 - [x] 6. People list: search, order, follow-up later and cancel
 - [x] 7a. Real-AI checks: ambiguous "his email", add-a-note re-run, web question, "do that for all future emails"
-- [ ] 7b. Real-AI runs for other project kinds (customer discovery research, internships): running
+- [x] 7b. Real-AI runs for other project kinds: customer discovery research and internships, both good (see evidence)
 - [x] 8. A person's claimed interests are checked against their own page before the writer may state them
 - [x] 9. Answer Atlas's one clarifying question on the project page (real AI asked "What does your startup do?")
 - [ ] 10. Fix whatever the second review finds
-- [ ] 11. Re-run the real-AI assistant questions on the post-review code
+- [x] 11. Real-AI assistant questions on the post-review code: three direct requests ran at once, in the user's own words
 - [ ] 12. Browser pass over every changed page after the last fixes; update CHECKLIST.md; push the branch and open a draft PR
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
@@ -75,6 +75,15 @@ simulated mailbox that cannot send.
     no action.
   - "yeah do that for all future emails" → proposed ("Remember: keep all future emails short and direct"), not saved.
   - "dont follow up with him" when no follow-up was planned → reported as not done, with the reason.
+- Real AI, research project (`/tmp/atlas-eval-research.log` at the time): "find companies that might need our startup (scheduling
+  software that cuts no-shows for small dental clinics)…" → 4 real clinics, each with a quoted sentence from its own site; 3
+  verified by re-opening the page, 1 marked unverified because the site's certificate had expired. Each result separates what
+  the page says from what is inferred and lists what is still unknown.
+- Real AI, opportunities project: "summer 2027 robotics internships for undergrads w deadlines, US only" → 3 verified postings
+  (Simbe Robotics, Toyota Research Institute, Skydio) with eligibility quotes; where no deadline is published it says so.
+- Real AI, post-review code: "remember i like short follow-ups, 3 sentences max" → saved at once, in those words.
+  "dont mention my gpa in this project" → saved as a never-mention rule for that project only. "make this one warmer but keep
+  it short" with an email selected → that email rewritten.
 - Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
   sideways overflow, no page errors.
 - Browser (1440 px): person detail shows the diff fold (7 added, 7 removed runs on a real rewrite), search box, saved note,
