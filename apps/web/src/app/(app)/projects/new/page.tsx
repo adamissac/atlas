@@ -1,4 +1,4 @@
-import { config, db, getProfile, listAIConnections, listDocuments, listEmailAccounts, TEMPLATES, workerStatus } from "@atlas/core";
+import { chatGPTStatus, config, db, getProfile, listAIConnections, listDocuments, listEmailAccounts, TEMPLATES, workerStatus } from "@atlas/core";
 import { PageHeader } from "@/components/ui";
 import { requireSession } from "@/lib/session";
 import { ProjectForm } from "./project-form";
@@ -21,7 +21,7 @@ export default async function NewProject() {
         documents={docs.map((d) => ({ id: d.id, title: d.title, filename: d.filename, category: d.category, isDefaultResume: d.is_default_resume }))}
         accounts={accounts.filter((a) => a.status === "connected").map((a) => ({ id: a.id, email: a.email }))}
         providers={{
-          codex_local: conns.find((c) => c.provider === "codex_local")?.status ?? "unverified",
+          codex_local: chatGPTStatus(conns).status,
           openai_api: conns.find((c) => c.provider === "openai_api")?.status ?? "disconnected",
           simulated: config.simulatedProviders ? "connected" : "disabled",
         }}

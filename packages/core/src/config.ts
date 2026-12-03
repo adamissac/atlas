@@ -48,7 +48,9 @@ export const config = {
   get setupToken() { return env("ATLAS_SETUP_TOKEN"); },
   get isHosted() { return !!process.env.VERCEL || env("ATLAS_HOSTED") === "1"; },
   get storageDriver() { return (env("ATLAS_STORAGE_DRIVER") || "local") as "local" | "supabase"; },
-  get storageDir() { return env("ATLAS_STORAGE_DIR") || resolve(repoRoot(), ".atlas/storage"); },
+  /** This installation's private data (Codex home and scratch dirs). */
+  get dataDir() { return env("ATLAS_DATA_DIR") || resolve(repoRoot(), ".atlas"); },
+  get storageDir() { return env("ATLAS_STORAGE_DIR") || resolve(this.dataDir, "storage"); },
   get googleClientId() { return env("GOOGLE_CLIENT_ID"); },
   get googleClientSecret() { return env("GOOGLE_CLIENT_SECRET"); },
   get supabaseUrl() { return env("SUPABASE_URL"); },

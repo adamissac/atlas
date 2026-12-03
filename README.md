@@ -22,7 +22,7 @@ Open http://localhost:3000, create your owner account, then follow **Settings �
 | | How | Cost |
 |---|---|---|
 | **Gmail** | Create a Google OAuth client (SETUP.md §2), put it in `.env`, then Integrations › Connect Gmail | Free |
-| **ChatGPT (Codex)**, the default AI | On this computer: `npx codex login`, then Settings › Diagnostics › Check | Your ChatGPT plan's Codex usage |
+| **ChatGPT**, the default AI | Integrations › Continue with ChatGPT (open Atlas on this computer) | Your ChatGPT plan's usage |
 | **OpenAI API** (optional) | Integrations › paste a key; each project needs a spending limit | Paid per token |
 
 Not implemented: Outlook, Google Sheets sync (use the Excel/CSV export).

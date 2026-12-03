@@ -29,6 +29,7 @@ export * from "./ai/types";
 export * from "./ai/schemas";
 export * from "./ai/openai";
 export * from "./ai/codex";
+export * from "./ai/chatgpt-auth";
 export * from "./ai/simulated";
 export * from "./ai/registry";
 export * from "./research/verify";

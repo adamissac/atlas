@@ -1,4 +1,4 @@
-import { config, db, overviewStats, workerStatus } from "@atlas/core";
+import { chatGPTStatus, config, db, overviewStats, workerStatus } from "@atlas/core";
 import { Shell } from "@/components/shell";
 import { requireSession } from "@/lib/session";
 
@@ -10,13 +10,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [stats, worker, conns, projects] = await Promise.all([
     overviewStats(sql, s.workspaceId),
     workerStatus(sql),
-    sql`select provider, status from ai_connections where workspace_id = ${s.workspaceId}`,
+    sql<{ provider: string; status: string; config: Record<string, unknown> }[]>`select provider, status, config from ai_connections where workspace_id = ${s.workspaceId}`,
     sql<{ id: string; title: string }[]>`select id, title from projects where workspace_id = ${s.workspaceId} and status <> 'archived' order by last_activity_at desc nulls last limit 30`,
   ]);
-  const codex = conns.find((c) => c.provider === "codex_local");
+  const chatgpt = chatGPTStatus(conns);
   const openai = conns.find((c) => c.provider === "openai_api");
-  const providerOk = codex?.status === "connected" || openai?.status === "connected";
-  const providerLabel = codex?.status === "connected" ? "ChatGPT ready" : openai?.status === "connected" ? "OpenAI API ready" : "AI not connected";
+  const providerOk = chatgpt.status === "connected" || openai?.status === "connected";
+  const providerLabel = chatgpt.status === "connected" ? (chatgpt.via === "codex_cli" ? "ChatGPT ready (Codex CLI)" : "Using ChatGPT plan") : openai?.status === "connected" ? "OpenAI API ready" : "AI not connected";
   return (
     <Shell
       productName={config.productName}

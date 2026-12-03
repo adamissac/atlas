@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import * as core from "@atlas/core";
-import { checkCodexAction, emailAccountAction, openAIKeyAction } from "@/app/actions";
+import { chatGPTAction, checkCodexAction, emailAccountAction, openAIKeyAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Badge, ButtonLink, Card, Input, Notice, PageHeader } from "@/components/ui";
 import { ago } from "@/lib/format";
@@ -40,7 +40,12 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
   const gmail = accounts.filter((a) => a.provider === "gmail");
   const mock = accounts.filter((a) => a.provider === "mock");
   const gmailStatus: [string, "ok" | "warn" | "neutral"] = gmail.some((a) => a.status === "connected") ? ["Connected", "ok"] : gmail.some((a) => a.status === "reauth_required") ? ["Reconnect needed", "warn"] : ["Not connected", "neutral"];
-  const codexStatus: [string, "ok" | "warn" | "neutral"] = codex?.status === "connected" ? ["Ready", "ok"] : codex?.status === "error" ? ["Not signed in", "warn"] : ["Not checked", "neutral"];
+  const own = conns.find((c) => c.provider === "chatgpt");
+  const cfg = (own?.config ?? {}) as { email?: string; welcomed?: boolean; plan_enabled?: boolean };
+  const signedIn = !!own && own.status !== "disconnected";
+  const chatgpt = core.chatGPTStatus(conns);
+  const chatgptBadge: [string, "ok" | "warn" | "neutral"] = chatgpt.status === "connected" ? [chatgpt.via === "codex_cli" ? "Ready via Codex CLI" : "Using ChatGPT plan", "ok"] : signedIn ? ["Sign in again", "warn"] : ["Not connected", "neutral"];
+  const cliChatGPT = codex?.status === "connected" && (codex.config as { authMode?: string }).authMode === "ChatGPT";
 
   return (
     <>
@@ -67,15 +72,44 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
           )}
         </Service>
 
-        <Service name="ChatGPT (Codex)" what="The default AI. Uses your ChatGPT plan." status={codexStatus}>
-          {!worker.online && <p className="text-warn">Start the worker first: {code("pnpm worker:dev")}</p>}
-          {codex?.status === "connected" && <p className="text-muted">Checked {ago(codex.last_verified_at)}</p>}
-          <ActionButton action={checkCodexAction} variant={codex?.status === "connected" ? "ghost" : "secondary"}>Check now</ActionButton>
-          {codex?.status !== "connected" && (
-            <HowTo>
-              <li>On your Mac, run {code("npx @openai/codex login")} and sign in with ChatGPT.</li>
-              <li>Click <b>Check now</b>.</li>
-            </HowTo>
+        <Service name="ChatGPT" what="The default AI. Uses your own ChatGPT plan (Plus or Pro)." status={chatgptBadge}>
+          {signedIn && own.status === "connected" && !cfg.welcomed && (
+            <Notice tone="ok" title="You're using your ChatGPT plan">
+              Eligible usage in Atlas uses your ChatGPT plan. Manage usage in your ChatGPT settings.{" "}
+              <ActionButton action={chatGPTAction} hidden={{ op: "welcomed" }} variant="ghost">Got it</ActionButton>
+            </Notice>
+          )}
+          {signedIn ? (
+            <div className="rounded-md border border-line px-3 py-2">
+              <div className="text-[13px] font-medium">{cfg.email ?? "ChatGPT account"}</div>
+              <div className={own.last_error ? "text-err" : "text-muted"}>{own.last_error ?? `Signed in ${ago(own.last_verified_at)} · Atlas refreshes the sign-in on its own`}</div>
+            </div>
+          ) : chatgpt.via === "codex_cli" && chatgpt.status === "connected" ? (
+            <p className="text-muted">Atlas is using the Codex CLI&apos;s ChatGPT sign-in on this computer. Click Continue with ChatGPT to connect your account to Atlas directly.</p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            {(!signedIn || own.status !== "connected") && (
+              <ButtonLink href="/api/chatgpt/start" variant={chatgpt.status === "connected" ? "secondary" : "primary"} prefetch={false}>Continue with ChatGPT</ButtonLink>
+            )}
+            {signedIn && <a className="inline-flex items-center rounded-md px-2.5 py-1.5 text-[13px] text-accent hover:underline" href={core.CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Manage usage</a>}
+            {signedIn && <ActionButton action={chatGPTAction} hidden={{ op: "signout" }} variant="ghost" confirm={`Sign out of ChatGPT${cfg.email ? ` (${cfg.email})` : ""}? Running projects that use ChatGPT will pause.`}>Sign out</ActionButton>}
+            {own?.config && <ButtonLink href="/api/chatgpt/start?fresh=1" variant="ghost" prefetch={false}>Use a different ChatGPT account</ButtonLink>}
+          </div>
+          {!worker.online && <p className="text-warn">The worker is off. Start Atlas with {code("./atlas start")} so research can run.</p>}
+          <p className="text-muted">Atlas never switches to paid API billing on its own. If you reach a ChatGPT limit, the project pauses.</p>
+          {!signedIn && (
+            <details>
+              <summary className="cursor-pointer text-muted hover:text-fg">Already signed in to the Codex CLI on this computer?</summary>
+              <div className="mt-2 space-y-2 text-muted">
+                <p>
+                  {cliChatGPT ? "Codex on this computer is signed in with ChatGPT. Atlas uses it until you click Continue with ChatGPT."
+                    : codex?.status === "connected" ? "Codex on this computer isn't signed in with ChatGPT, so Atlas won't use it."
+                    : "Codex on this computer isn't signed in."}
+                  {codex?.last_verified_at && ` Checked ${ago(codex.last_verified_at)}.`}
+                </p>
+                <ActionButton action={checkCodexAction} variant="ghost">Check now</ActionButton>
+              </div>
+            </details>
           )}
         </Service>
 

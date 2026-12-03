@@ -439,7 +439,7 @@ async function handleProviderError(sql: Sql, run: Run, job: Job, e: unknown) {
       return;
     }
     if (e.name === "BudgetExceededError") return stopRun(sql, run, "paused", e.message, "budget.reached", "warning");
-    if (e.kind === "usage_limit") return stopRun(sql, run, "paused", `${e.message} Progress is saved; resume when your usage resets.`, "provider.rate_limited", "warning");
+    if (e.kind === "usage_limit") return stopRun(sql, run, "paused", `${e.message} Progress is saved; resume when you have usage again.`, "provider.rate_limited", "warning");
     if (e.kind === "auth" || e.kind === "unavailable") return stopRun(sql, run, "paused", e.message, "provider.disconnected", "error");
   }
   throw e;

@@ -8,7 +8,7 @@ import { ago, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Settings" };
-const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
+const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", chatgpt: "ChatGPT", openai_api: "OpenAI API", simulated: "Test mode" };
 
 /** Everything that isn't day-to-day work: setup status, the global stop, workspace limits, and (folded) diagnostics. */
 export default async function Settings() {
@@ -29,14 +29,15 @@ export default async function Settings() {
   const st = (w.settings ?? {}) as { daily_budget_usd?: number; monthly_budget_usd?: number; retention_days?: number };
   const name = (profile.profile as { full_name?: string }).full_name;
   const resume = docs.find((d) => d.is_default_resume) ?? docs.find((d) => d.category === "resume");
-  const ai = conns.filter((c) => c.status === "connected" && c.provider !== "simulated");
+  const ai = [...(core.chatGPTStatus(conns).status === "connected" ? ["codex_local"] : []), ...(conns.some((c) => c.provider === "openai_api" && c.status === "connected") ? ["openai_api"] : [])];
   const mail = accounts.filter((a) => a.provider !== "mock" && a.status === "connected");
   const codex = conns.find((c) => c.provider === "codex_local");
+  const chatgpt = core.chatGPTStatus(conns);
   const steps: [boolean, string, string, string][] = [
     [!!name, "Your name", name ?? "Used to sign emails", "/profile"],
     [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
     [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
-    [ai.length > 0, "AI connected", ai.map((c) => AI_NAME[c.provider] ?? c.provider).join(", "), "/integrations"],
+    [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
     [worker.online, "Worker running", worker.online ? "" : "Start it with ./atlas start", "#diagnostics"],
     [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
   ];
@@ -106,7 +107,7 @@ export default async function Settings() {
               </Card>
               <Card className="p-4">
                 <div className="text-xs text-muted">ChatGPT (Codex)</div>
-                <div className="mt-1 text-[14px] font-semibold">{codex?.status === "connected" ? "Signed in" : codex?.status === "error" ? "Not signed in" : "Not checked"}</div>
+                <div className="mt-1 text-[14px] font-semibold">{chatgpt.status === "connected" ? (chatgpt.via === "chatgpt_signin" ? `Using ChatGPT plan${chatgpt.email ? ` (${chatgpt.email})` : ""}` : "Codex CLI signed in with ChatGPT") : chatgpt.via ? "Needs sign-in" : "Not connected"}</div>
                 <div className="mt-1 flex items-center gap-2 text-xs text-muted">{codex?.last_verified_at && <span>Checked {ago(codex.last_verified_at)}</span>}<ActionButton action={checkCodexAction} variant="ghost">Check</ActionButton></div>
               </Card>
             </div>

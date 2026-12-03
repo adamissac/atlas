@@ -13,7 +13,7 @@ export function simulatedProvider() {
 }
 /** Tests can inject a provider. */
 export async function listAIConnections(sql: Db, workspaceId: string) {
-  return sql<{ provider: ProviderId; status: string; last_verified_at: Date | null; last_error: string | null; config: Record<string, unknown>; has_secret: boolean }[]>`
+  return sql<{ provider: ProviderId | "chatgpt"; status: string; last_verified_at: Date | null; last_error: string | null; config: Record<string, unknown>; has_secret: boolean }[]>`
     select provider, status, last_verified_at, last_error, config, encrypted_secret is not null as has_secret
     from ai_connections where workspace_id = ${workspaceId}`;
 }
@@ -47,8 +47,20 @@ export async function getProvider(sql: Db, workspaceId: string, id: ProviderId):
     if (!config.simulatedProviders) throw new Error("Simulated provider is disabled (set ATLAS_ENABLE_SIMULATED_PROVIDERS=1 for tests/demos).");
     return simulatedProvider();
   }
-  if (id === "codex_local") return new CodexLocalProvider();
+  if (id === "codex_local") return new CodexLocalProvider({ sql, workspaceId });
   const [c] = await sql`select encrypted_secret from ai_connections where workspace_id = ${workspaceId} and provider = 'openai_api'`;
   if (!c?.encrypted_secret) throw new Error("OpenAI API is not connected. Add an API key in Integrations.");
   return new OpenAIResponsesProvider(decrypt(c.encrypted_secret));
+}
+
+/**
+ * The "ChatGPT (Codex)" AI option is ready when Atlas's own Continue with ChatGPT sign-in works, or, only when there is
+ * no such sign-in, when the Codex CLI on this computer is signed in with ChatGPT. Mirrors resolveCodexAuth().
+ */
+export function chatGPTStatus(conns: { provider: string; status: string; config?: Record<string, unknown> | null }[]) {
+  const own = conns.find((c) => c.provider === "chatgpt" && c.status !== "disconnected");
+  if (own) return { status: own.status === "connected" ? "connected" : "error", via: "chatgpt_signin" as const, email: own.config?.email as string | undefined };
+  const cli = conns.find((c) => c.provider === "codex_local");
+  const cliOk = cli?.status === "connected" && cli.config?.authMode === "ChatGPT";
+  return { status: cliOk ? "connected" : cli?.status === "connected" ? "error" : cli?.status ?? "unverified", via: cli ? ("codex_cli" as const) : null, email: undefined };
 }

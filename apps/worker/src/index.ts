@@ -30,13 +30,17 @@ function log(...a: unknown[]) {
   console.log(new Date().toISOString(), ...a);
 }
 
-async function detectCapabilities() {
-  const codex = await new CodexLocalProvider().detect();
+let codex: Awaited<ReturnType<CodexLocalProvider["detect"]>> = { installed: false, loggedIn: false, detail: "not checked" };
+/** Codex CLI detection spawns processes, so it runs every 10 minutes; the cheap database part runs every minute (e.g. right after Continue with ChatGPT). */
+async function detectCapabilities(checkCli = true) {
+  if (checkCli) codex = await new CodexLocalProvider().detect();
   const [openai] = await sql`select 1 from ai_connections where provider = 'openai_api' and status = 'connected' limit 1`;
-  const canRunAI = (codex.installed && codex.loggedIn) || !!openai || config.simulatedProviders;
+  const [chatgpt] = await sql`select 1 from ai_connections where provider = 'chatgpt' and encrypted_secret is not null limit 1`;
+  const canRunAI = (codex.installed && (codex.loggedIn || !!chatgpt)) || !!openai || config.simulatedProviders;
   // A worker without any usable AI provider leaves AI jobs for a worker that has one (capability routing).
   claimable = (ONLY.length ? ONLY : ALL_JOB_TYPES).filter((t) => canRunAI || !AI_JOB_TYPES.includes(t));
-  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, openai: !!openai, simulated: config.simulatedProviders, jobTypes: claimable };
+  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, chatgptSignIn: !!chatgpt, openai: !!openai, simulated: config.simulatedProviders, jobTypes: claimable };
+  if (!checkCli) return;
   const workspaces = await sql`select id from workspaces`;
   for (const w of workspaces) {
     await recordCodexStatus(sql, w.id, codex.installed && codex.loggedIn, codex.loggedIn ? `${codex.version} — ${codex.detail}` : codex.detail, { version: codex.version, authMode: codex.authMode, checkedBy: WORKER_ID });
@@ -118,6 +122,7 @@ async function main() {
     setInterval(() => scheduleRecurring(sql).catch((e) => log("scheduler", e.message)), 5 * 60_000),
     setInterval(() => applyRetention(sql).catch((e) => log("retention", e.message)), 6 * 60 * 60_000),
     setInterval(() => detectCapabilities().catch(() => {}), 10 * 60_000),
+    setInterval(() => detectCapabilities(false).catch(() => {}), 60_000),
   ];
   await scheduleRecurring(sql).catch((e) => log("scheduler", e.message));
 

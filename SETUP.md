@@ -58,22 +58,16 @@ Notes:
 - In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "reconnect required" when that happens; click Connect Gmail again. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
 - Scopes: `gmail.readonly` lets Atlas find relevant mail (replies, prior contact with a recipient). `gmail.compose` lets it create drafts and send the emails you approve. Atlas never deletes, archives or relabels your messages. The only thing it deletes is an older Gmail draft it created itself, and only if you haven't edited it.
 
-## 3. Codex (default AI provider, uses your ChatGPT plan)
+## 3. ChatGPT (default AI, uses your own ChatGPT plan)
 
-The worker runs Codex through the official `@openai/codex-sdk`, which bundles the Codex CLI. On the machine that runs the worker:
+Open Atlas at **http://127.0.0.1:3000** (or localhost), go to **Integrations → ChatGPT → Continue with ChatGPT**, sign in to your ChatGPT account (Plus or Pro) in the browser and allow Atlas to use your plan. You come back to Atlas signed in, with your account shown.
 
-```bash
-npx @openai/codex login              # opens a browser for "Sign in with ChatGPT"
-# headless machine: npx @openai/codex login --device-auth
-```
+- This is OpenAI's *Sign in with ChatGPT* for open-source apps that run locally. Each Atlas installation registers itself the first time; nobody else's account, key or configuration is involved.
+- Research runs through the Codex engine bundled with Atlas, using your sign-in. Atlas keeps the tokens encrypted in its own database and renews them on its own.
+- Usage counts against your ChatGPT plan (on Plus, the 5-hour limit is shared with every app that uses your plan). Atlas doesn't show remaining usage because OpenAI doesn't provide it; **Manage usage** opens ChatGPT settings. When you reach a limit, the project pauses and you resume it later. Atlas never switches to paid API billing on its own.
+- **Sign out** revokes the sign-in at OpenAI and deletes the tokens. You can also disconnect Atlas in ChatGPT settings.
 
-(If you installed Codex globally, `codex login` works too; set `CODEX_PATH` to use that binary.)
-
-Then in Atlas: **Integrations → Codex → Check now**. The status becomes *Connected* only after the worker has run `codex --version` and `codex login status` successfully.
-
-Codex usage counts against your ChatGPT plan's Codex limits. OpenAI doesn't expose those limits to third-party apps, so Atlas doesn't display them. When Codex reports a limit, the project pauses with a checkpoint and you resume it later.
-
-Codex credentials stay in `~/.codex` on your machine. Don't copy them to a server; a cloud worker should use the OpenAI API provider instead.
+Already use the Codex CLI? If you never click Continue with ChatGPT, Atlas uses the CLI's own sign-in on this computer (`npx @openai/codex login`), but only when it is signed in with ChatGPT; an API-key login is refused (it would be billed separately). Once you sign in inside Atlas, only that account is used, and if it stops working Atlas pauses instead of falling back.
 
 ## 4. OpenAI API (optional, paid)
 

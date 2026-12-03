@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "../config";
+import type { Db } from "../db/client";
+import { CHATGPT_USAGE_URL, chatGPTAccessToken, getChatGPTConnection } from "./chatgpt-auth";
 import { parseJsonOutput } from "./schemas";
 import { AIProviderError, type AIProvider, type Capabilities, type ExecuteRequest, type ExecuteResult } from "./types";
 
@@ -11,8 +12,12 @@ const run = promisify(execFile);
 
 /**
  * Local Codex worker via the official @openai/codex-sdk (wraps the `codex` CLI, JSONL over stdio).
- * Authentication is whatever the user's own Codex installation uses (`codex login` → Sign in with ChatGPT,
- * or an API key). Atlas never reads or copies ~/.codex/auth.json.
+ * Authentication, checked before every turn (no caching):
+ *  1. "Continue with ChatGPT" inside Atlas (Sign in with ChatGPT, chatgpt-auth.ts): Codex runs with its own empty
+ *     CODEX_HOME and the OAuth access token in ACCESS_TOKEN, against OpenAI's ChatGPT-plan provider configuration.
+ *     If that sign-in exists but is unusable, Atlas stops; it never falls back to another account.
+ *  2. Otherwise the Codex CLI's own sign-in on this computer (`codex login` → Sign in with ChatGPT).
+ *     Atlas never reads or copies ~/.codex/auth.json.
  *
  * Safety (F15): each project gets its own empty scratch directory; the process gets a minimal environment
  * (no database URL, encryption key, OAuth secrets or OpenAI key); shell, apps, plugins, browser, computer use and
@@ -42,10 +47,45 @@ export const CODEX_LOCKDOWN = {
   project_doc_max_bytes: 0,
 };
 
-let authCache: { at: number; mode?: string; loggedIn: boolean } | null = null;
+/** OpenAI's documented provider configuration for ChatGPT-plan usage with a Sign in with ChatGPT access token. */
+export const CHATGPT_PLAN_PROVIDER = {
+  model_provider: "openai_chatgpt_plan",
+  model_providers: {
+    openai_chatgpt_plan: {
+      name: "ChatGPT plan", base_url: "https://api.openai.com/v1", env_key: "ACCESS_TOKEN", wire_api: "responses",
+      requires_openai_auth: false, supports_websockets: false,
+    },
+  },
+};
+
+export type CodexAuth =
+  | { kind: "chatgpt_signin"; token: string; email?: string }
+  | { kind: "codex_cli"; mode: string };
+
+/** Decide how this turn authenticates. Throws (fails closed) for anything Atlas can't confirm is the user's ChatGPT plan. */
+export async function resolveCodexAuth(sql: Db | undefined, workspaceId: string | undefined, detect: () => ReturnType<CodexLocalProvider["detect"]>): Promise<CodexAuth> {
+  if (sql && workspaceId) {
+    const c = await getChatGPTConnection(sql, workspaceId);
+    if (c && c.status !== "disconnected") {
+      const t = await chatGPTAccessToken(sql, workspaceId);
+      return { kind: "chatgpt_signin", token: t.token, email: t.email };
+    }
+  }
+  const d = await detect();
+  if (!d.installed) throw new AIProviderError(`Codex isn't available: ${d.detail}`, "unavailable");
+  if (!d.loggedIn) throw new AIProviderError("ChatGPT isn't connected. Open Integrations and click Continue with ChatGPT.", "auth");
+  if (d.authMode === "ChatGPT") return { kind: "codex_cli", mode: "ChatGPT" };
+  if (d.authMode === "API key") {
+    if (process.env.ATLAS_CODEX_ALLOW_API_KEY === "1") return { kind: "codex_cli", mode: "API key" };
+    throw new AIProviderError("Codex on this computer is signed in with an API key, which is billed separately from ChatGPT. Use Continue with ChatGPT in Integrations, or allow API-key billing explicitly.", "auth");
+  }
+  throw new AIProviderError("Atlas couldn't confirm how Codex is signed in on this computer, so it won't use it. Use Continue with ChatGPT in Integrations.", "auth");
+}
+
 export class CodexLocalProvider implements AIProvider {
   readonly id = "codex_local" as const;
-  private workdirRoot = join(homedir(), ".atlas", "codex-work");
+  private workdirRoot = join(config.dataDir, "codex-work");
+  constructor(private ctx: { sql?: Db; workspaceId?: string } = {}) {}
 
   getCapabilities(): Capabilities {
     return {
@@ -91,16 +131,18 @@ export class CodexLocalProvider implements AIProvider {
 
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
     const started = Date.now();
-    if (!authCache || Date.now() - authCache.at > 10 * 60_000) {
-      const d = await this.detect();
-      authCache = { at: Date.now(), mode: d.authMode, loggedIn: d.loggedIn };
-    }
-    if (!authCache.loggedIn) throw new AIProviderError("Codex is not signed in. Run `codex login` and choose Sign in with ChatGPT.", "auth");
-    if (authCache.mode === "API key" && process.env.ATLAS_CODEX_ALLOW_API_KEY !== "1") {
-      throw new AIProviderError("Codex is signed in with an API key, which is billed separately from ChatGPT. Run `codex login` with ChatGPT, or allow API-key billing explicitly.", "auth");
-    }
+    const auth = await resolveCodexAuth(this.ctx.sql, this.ctx.workspaceId, () => this.detect());
     const { Codex } = await import("@openai/codex-sdk");
-    const codex = new Codex({ codexPathOverride: await this.binary(), env: codexEnv(), config: CODEX_LOCKDOWN as never });
+    const env = codexEnv();
+    let cfg: Record<string, unknown> = CODEX_LOCKDOWN;
+    if (auth.kind === "chatgpt_signin") {
+      // Own Codex home: no CLI sign-in, config or history from ~/.codex is used for this account.
+      env.CODEX_HOME = join(config.dataDir, "codex-home");
+      mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
+      env.ACCESS_TOKEN = auth.token;
+      cfg = { ...CODEX_LOCKDOWN, ...CHATGPT_PLAN_PROVIDER };
+    }
+    const codex = new Codex({ codexPathOverride: await this.binary(), env, config: cfg as never });
     const scratch = (req.workdirKey ?? "shared").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || "shared";
     const workingDirectory = join(this.workdirRoot, "projects", scratch);
     mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
@@ -165,6 +207,12 @@ export class CodexLocalProvider implements AIProvider {
 
 export function classify(message: string) {
   const m = message || "Codex error";
+  // ChatGPT-plan (Sign in with ChatGPT) error codes. OpenAI never switches billing on its own; neither does Atlas.
+  if (/subscription_sharing_usage_limit_exceeded/.test(m)) return new AIProviderError(`ChatGPT usage limit reached. Review your plan or Atlas's limit in ChatGPT settings (${CHATGPT_USAGE_URL}), then resume.`, "usage_limit");
+  if (/subscription_sharing_user_not_eligible/.test(m)) return new AIProviderError("ChatGPT plan use isn't available for this account, workspace or region. Use another AI option for this project.", "auth");
+  if (/subscription_sharing_(usage_unavailable|user_unavailable)/.test(m)) return new AIProviderError("ChatGPT couldn't check usage right now. Atlas will try again shortly.", "rate_limit", 300);
+  if (/subscription_sharing_invalid_user|chatpass_v2_/.test(m)) return new AIProviderError("ChatGPT didn't accept this sign-in. Open Integrations and click Continue with ChatGPT.", "auth");
+  if (/subscription_sharing_unsupported_capability|subscription_sharing_route_not_supported/.test(m)) return new AIProviderError(`ChatGPT plan use doesn't support part of this request: ${m.slice(0, 300)}`, "other");
   if (/usage limit|plan limit|limit reached|quota/i.test(m)) return new AIProviderError(`Codex usage limit reached: ${m.slice(0, 300)}`, "usage_limit");
   if (/rate.?limit|429|too many requests/i.test(m)) return new AIProviderError(`Codex rate limited: ${m.slice(0, 300)}`, "rate_limit", 300);
   if (/not logged in|unauthori[sz]ed|401|login/i.test(m)) return new AIProviderError(`Codex authentication required: ${m.slice(0, 300)}`, "auth");

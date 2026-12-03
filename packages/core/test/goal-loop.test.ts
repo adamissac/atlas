@@ -259,7 +259,7 @@ describe("Codex usage runs out", () => {
     await runStep(p, ai);
     const r = await run(p);
     expect(r.status).toBe("paused");
-    expect(r.stop_reason).toContain("resume when your usage resets");
+    expect(r.stop_reason).toContain("resume when you have usage again");
     expect(r.stop_reason).not.toMatch(/\d+\s*(%|minutes|hours)|resets at/i);
     expect((await sql`select 1 from workflow_jobs where project_id = ${p} and type = 'project.step' and status = 'queued'`).length).toBe(0);
     expect((await sql`select 1 from email_drafts where project_id = ${p}`).length).toBe(drafts);

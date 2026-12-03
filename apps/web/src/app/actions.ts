@@ -357,6 +357,13 @@ export async function openAIKeyAction(_: ActionState, fd: FormData) {
     return done(r.detail);
   });
 }
+export async function chatGPTAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    if (s(fd, "op") === "welcomed") { await core.markChatGPTWelcomed(db(), ctx.workspaceId); return; }
+    const r = await core.signOutChatGPT(db(), ctx.workspaceId);
+    return done(r.revoked ? "Signed out of ChatGPT." : "Signed out on this computer. OpenAI didn't confirm the revocation; you can also disconnect Atlas in ChatGPT settings.");
+  }, ["/integrations", "/"]);
+}
 export async function checkCodexAction() {
   return guarded(async (ctx) => {
     await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "provider.check", priority: 1 });
