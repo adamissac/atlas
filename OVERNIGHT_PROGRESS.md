@@ -12,7 +12,9 @@ simulated mailbox that cannot send.
 
 ## Worklist (highest impact first)
 
-- [x] 1. Independent review of the assistant-first code: 20 findings, all fixed with tests (`b528f03`). Second review of the fixes: running
+- [x] 1. Independent review of the assistant-first code: 20 findings, all fixed with tests (`b528f03`).
+- [x] 1b. Second independent review of those fixes: 8 confirmed fixed, 9 partly, 10 new edge cases. All addressed in the next commit
+  except the three listed under "Known and left" below.
 - [x] 2. Ask Atlas answers questions that need the web, with sources
 - [x] 3. Ask Atlas: follow-up later / no follow-up / mark a result; New chat
 - [x] 4. Propose a preference from an email the owner edited before approving
@@ -22,12 +24,26 @@ simulated mailbox that cannot send.
 - [x] 7b. Real-AI runs for other project kinds: customer discovery research and internships, both good (see evidence)
 - [x] 8. A person's claimed interests are checked against their own page before the writer may state them
 - [x] 9. Answer Atlas's one clarifying question on the project page (real AI asked "What does your startup do?")
-- [ ] 10. Fix whatever the second review finds
+- [x] 10. Fix what the second review found
 - [x] 11. Real-AI assistant questions on the post-review code: three direct requests ran at once, in the user's own words
 - [ ] 12. Browser pass over every changed page after the last fixes; update CHECKLIST.md; push the branch and open a draft PR
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- (latest commit) **Second review fixes.**
+  - Taint now lasts: a reply written with mail in view marks the conversation, and recent "reply received" lines (which quote a
+    sender's name and subject) count as outside text. While tainted: no web access, every action needs a yes. "New chat" clears it.
+  - "Ask again" appears only when no job is queued or running for that question, so it cannot produce a second answer; a
+    bookkeeping error after an action no longer makes the question look failed. "New chat" is hidden while an answer is pending.
+  - Never-mention: stems (courses/course, divorce/divorced), `SAT/ACT`, `&`, `nor`, names with "and" (Ernst and Young),
+    abbreviations (Ph.D., U.S.), wrapped lines, and scope words ("in this project") handled. 17 reviewer cases are now tests.
+  - The AI reading of a request is applied field by field: a field is rewritten only while it still holds what Atlas itself put
+    there. Picking a mailbox or budget first no longer drops the reading; the user's own instructions are never replaced.
+  - A confirmation card shows the whole text that will be saved or acted on (long text is refused instead of clipped).
+  - Web links in replies show their site next to the label; internal links are resolved before the `/api/` check.
+  - People list: "Bounced" and "Declined" are their own states and filters, not "Replied".
+  - Inbox reply box has "Have Atlas draft it".
 
 - `cefbf2f` Test that approved emails reach the writer as a voice sample (closest first, "never reuse their sentences").
 - `b749f13` When Atlas has a question about a new request, the project page shows it with an answer box. The answer is added under
@@ -66,7 +82,7 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 157 passed (35 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after `cefbf2f`.
+- `pnpm test`: 162 passed (40 in `assistant.test.ts`). `pnpm lint`, `pnpm typecheck` clean. Last run after the second-review commit.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
   - "make his email shorter" in a fresh conversation with five people and nobody selected → "Which researcher's email should I
@@ -88,6 +104,14 @@ simulated mailbox that cannot send.
   sideways overflow, no page errors.
 - Browser (1440 px): person detail shows the diff fold (7 added, 7 removed runs on a real rewrite), search box, saved note,
   Ask Atlas with "New chat". No page errors.
+
+## Known and left (from the second review)
+
+- A never-mention rule can still block a sentence that happens to contain all its words in another sense ("Current students say
+  the job market is hard" against "my current job"). It errs toward blocking; the fix is one edit by the owner.
+- If the owner pastes an email's text into the chat box themselves, an instruction inside it counts as their own words.
+- An MCP server named with quotes in `~/.codex/config.toml` (`[mcp_servers."my server"]`) is not switched off. The research
+  turn then stops with a security block, as before; it does not run the tool.
 
 ## Blockers that need the owner
 
