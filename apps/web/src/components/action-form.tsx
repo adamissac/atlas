@@ -24,7 +24,7 @@ export function ActionForm({ action, children, className, hidden, resetOnSuccess
   );
 }
 
-export function Status({ state }: { state: ActionState }) {
+function Status({ state }: { state: ActionState }) {
   if (!state) return null;
   return (
     <p key={state.at} role="status" className={cn("fade-in mt-2 text-xs", state.error ? "text-err" : "text-ok")}>

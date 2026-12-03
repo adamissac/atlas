@@ -35,7 +35,7 @@ function useContext(projects: Project[]) {
     documentId: path === "/files" ? pick("doc") : undefined,
   };
   const project = projects.find((p) => p.id === inProject);
-  const thing = ctx.draftId ? "this email" : ctx.threadId ? "this conversation" : ctx.contactId ? "this person" : ctx.documentId ? "this file" : null;
+  const thing = ctx.draftId ? "this email" : ctx.threadId ? "this conversation" : ctx.contactId ? (inProject ? "this person and their email" : "this person") : ctx.documentId ? "this file" : null;
   const label = [project?.title, thing].filter(Boolean).join(" · ") || "Everything in Atlas";
   return { ctx, label, project, thing };
 }
@@ -110,7 +110,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     router.refresh();
   }
 
-  const ideas = thing === "this email" ? ["make this shorter n less formal", "why this person?", "dont mention my gpa"]
+  const ideas = thing === "this email" || thing === "this person and their email" ? ["make this shorter n less formal", "why this person?", "dont mention my gpa"]
     : thing === "this conversation" ? ["draft a reply saying yes, im free next week", "what did they ask for?"]
     : project ? ["who should i follow up with?", "what happened since yesterday?", "who replied?"]
     : ["what needs me today?", "find the email i sent about the internship", "remember i like short follow-ups"];

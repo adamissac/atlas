@@ -42,6 +42,8 @@ export function validateDraftContent(input: {
   senderFacts?: string[];
   /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
   knownAboutUser?: string[];
+  /** The user asked for this length themselves ("make it shorter"), so the project's usual length is not a reason to flag it. */
+  lengthIsUsersCall?: boolean;
   /** The user's "never mention" rules in force for this email. */
   neverMention?: string[];
   /** Other recent emails in the same project, to catch a copy with the name swapped. */
@@ -65,7 +67,7 @@ export function validateDraftContent(input: {
   const [lo, hi] = parseLengthRange(input.targetLength);
   const floor = input.kind === "initial" ? 30 : 8; // a follow-up or reply may be two lines
   if (words < floor || words > 450) add("Length", "fail", `${words} words — outside acceptable bounds.`);
-  else if (input.kind === "initial" && (words < lo * 0.75 || words > hi * 1.25)) add("Length", "warn", `${words} words (target ${lo}-${hi}).`);
+  else if (input.kind === "initial" && !input.lengthIsUsersCall && (words < lo * 0.75 || words > hi * 1.25)) add("Length", "warn", `${words} words (target ${lo}-${hi}).`);
   else add("Length", "pass", `${words} words.`);
 
   const flattery = FLATTERY.filter((re) => re.test(input.body));

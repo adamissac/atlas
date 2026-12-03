@@ -17,11 +17,24 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  async function attach(list: FileList | null) {
+    if (!list?.length) return;
+    const fd = new FormData();
+    [...list].forEach((f) => fd.append("file", f));
+    setBusy(true);
+    const r = await fetch("/api/upload", { method: "POST", body: fd }).then((x) => x.json()).catch(() => ({ error: "Upload failed" }));
+    setBusy(false);
+    const results = (r.results ?? []) as { name: string; documentId?: string; error?: string }[];
+    const bad = results.filter((x) => x.error).map((x) => `${x.name}: ${x.error}`);
+    setError(r.error ?? bad.join("; "));
+    setFiles((cur) => [...cur, ...results.filter((x) => x.documentId).map((x) => ({ id: x.documentId!, name: x.name }))]);
+  }
   async function go() {
     if (!text.trim() || busy) return;
     setBusy(true);
     setError("");
-    const r = await createFromBriefAction(text);
+    const r = await createFromBriefAction(text, files.map((f) => f.id));
     if (r.error || !r.id) { setBusy(false); return setError(r.error ?? "That didn't save. Try again."); }
     router.push(`/projects/${r.id}`);
   }
@@ -35,8 +48,11 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
         />
-        <div className="mt-2 flex items-center justify-between gap-3">
-          <span className="text-xs text-muted">Nothing starts until you say so</span>
+        <div className="mt-2 flex items-center gap-3">
+          <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-1 text-xs text-muted hover:text-fg">
+            + Attach files<input type="file" multiple className="hidden" onChange={(e) => attach(e.target.files)} />
+          </label>
+          <span className="mr-auto truncate text-xs text-muted">{files.length ? files.map((f) => f.name).join(", ") : "Nothing starts until you say so"}</span>
           <Button variant="primary" disabled={busy || !text.trim()} onClick={go}>{busy ? "Reading…" : "Continue"}</Button>
         </div>
       </div>

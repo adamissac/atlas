@@ -9,7 +9,7 @@ import { ago, bytes, label } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Files" };
-const USAGE: Record<string, string> = { required_attachment: "Attached to every email", optional_attachment: "Attached if useful", context: "AI can read it", internal: "Private" };
+const USAGE: Record<string, string> = { required_attachment: "Attached to every email", optional_attachment: "AI can read it", context: "AI can read it", internal: "Private" };
 const CATEGORIES = ["resume", "cv", "transcript", "cover_letter", "portfolio", "writing_sample", "research_paper", "project_brief", "spreadsheet", "image", "other"];
 
 export default async function Files({ searchParams }: { searchParams: Promise<{ doc?: string }> }) {

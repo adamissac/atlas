@@ -89,6 +89,7 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
     attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
+    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents],
   });
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
 }

@@ -47,7 +47,7 @@ const MORE_TARGETS: [string, string][] = [
 ];
 const PERSONAL: [string, string][] = [["academic_standing", "Your year or status"], ["background", "Your background"]];
 const ABOUT_YOU: [string, string, string][] = [["accomplishments", "Mention this in these emails", "e.g. my optimizer benchmark project"], ["exclude", "Never mention", "e.g. my GPA"]];
-const USAGE: [string, string][] = [["required_attachment", "Attach to every email"], ["optional_attachment", "Attach if useful"], ["context", "AI reads it, no attachment"]];
+const USAGE: [string, string][] = [["required_attachment", "Attach to every email"], ["context", "AI reads it, no attachment"]];
 const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["openai_api", "OpenAI API", "Paid per use, needs a budget"], ["simulated", "Test mode", "Fictional data"]] as const;
 
 function Section({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {

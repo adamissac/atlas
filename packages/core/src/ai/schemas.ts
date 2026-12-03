@@ -16,7 +16,7 @@ export const ResearchSchemaJson = obj({
   exhausted: { type: "boolean", description: "true if no further qualified candidates can be found for these criteria" },
   sources_to_explore: {
     type: "array",
-    description: "institutions or labs worth exploring in later steps (not yet covered)",
+    description: "organizations worth exploring in later steps, not yet covered (institution = university, company or fund; lab = a lab or team inside one)",
     items: obj({ kind: { type: "string", enum: ["institution", "lab"] }, name: str, url: nstr }),
   },
   candidates: {

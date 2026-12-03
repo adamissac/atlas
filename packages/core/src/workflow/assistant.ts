@@ -36,6 +36,11 @@ export async function postAssistantMessage(sql: Sql, workspaceId: string, conten
     const links = await sql`select l.project_id from thread_project_links l join email_threads t on t.id = l.thread_id where t.id = ${c.threadId} and t.workspace_id = ${workspaceId}`;
     if (links.length === 1) projectId = links[0].project_id;
   }
+  // In a project, picking a person also shows the email written to them: "this email" must mean that one.
+  if (projectId && c.contactId && !c.draftId) {
+    c.draftId = (await sql`select id from email_drafts where project_id = ${projectId} and contact_id = ${c.contactId} and workspace_id = ${workspaceId}
+      and status not in ('superseded', 'rejected') order by created_at desc limit 1`)[0]?.id;
+  }
   const [m] = await sql`insert into agent_messages (workspace_id, project_id, role, kind, content, context)
     values (${workspaceId}, ${projectId ?? null}, 'user', 'chat', ${text}, ${sql.json({ ...c, projectId } as never)}) returning id`;
   await enqueue(sql, { workspaceId, projectId: projectId ?? null, type: "agent.chat", payload: { messageId: m.id }, priority: 5, idempotencyKey: `chat:${m.id}`, maxAttempts: 3 });
@@ -134,6 +139,7 @@ You are Atlas, the user's personal assistant inside their own workspace. They wr
 Answering
 - Answer from the records below. Name the real people, emails, results and dates, and link them with the links given, like [Jane Doe](/contacts?contact=...). Only use links that appear in the records.
 - If the records do not hold the answer, say what you could not find. Never invent a person, an email, a reply, a date or a number.
+- Do not comment on what the records lack, how they are stored, or how sure you are, unless that is the answer to what they asked.
 - "this", "him", "her", "that email", "these people" mean SELECTED when something is selected, otherwise what was last discussed. If two different records fit and picking wrong would matter, ask one short question and take no action.
 - When asked who to follow up with or which are best, rank from the records (match, whether they replied, how long since the email went out) and give the reason for each in a few words.
 
@@ -205,7 +211,7 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
       const links = await sql`select pc.project_id, c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id
         where pc.contact_id = ${cid} and c.workspace_id = ${workspaceId} ${projectId ? sql`and pc.project_id = ${projectId}` : sql``}`;
       if (links.length !== 1) throw new Error(links.length ? "That person is in more than one project. Open the project first." : "That person isn't in a project yet.");
-      if (a.type === "add_note") await sql`update project_contacts set notes = concat_ws(E'\n', nullif(notes, ''), ${text}), updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
+      if (a.type === "add_note") await sql`update project_contacts set notes = concat_ws(E'\n', nullif(notes, ''), ${text}::text), updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
       else await sql`update project_contacts set next_action = ${text.slice(0, 500)}, updated_at = now() where project_id = ${links[0].project_id} and contact_id = ${cid}`;
       return { status: "done", summary: `${a.type === "add_note" ? "Note" : "Next step"} for ${links[0].full_name}: ${clip(text, 140)}`, result: "Saved.", link: `/projects/${links[0].project_id}?tab=results&item=${cid}` };
     }

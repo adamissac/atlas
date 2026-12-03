@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "../config";
@@ -46,6 +47,21 @@ export const CODEX_LOCKDOWN = {
   shell_environment_policy: { inherit: "none" },
   project_doc_max_bytes: 0,
 };
+
+/**
+ * With the Codex CLI's own sign-in, Codex also starts every MCP server listed in the user's ~/.codex/config.toml.
+ * An empty mcp_servers table does not remove them, so the model could reach for one and the turn was stopped as a
+ * security block, every time. Each named server is switched off for Atlas's runs; the user's file is not touched.
+ */
+export function userMcpServersOff(home = process.env.CODEX_HOME || join(homedir(), ".codex")): Record<string, { enabled: false }> {
+  try {
+    const text = readFileSync(join(home, "config.toml"), "utf8");
+    const names = [...text.matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]);
+    return Object.fromEntries(names.map((n) => [n, { enabled: false as const }]));
+  } catch {
+    return {}; // no config file: nothing to switch off
+  }
+}
 
 /** OpenAI's documented provider configuration for ChatGPT-plan usage with a Sign in with ChatGPT access token. */
 export const CHATGPT_PLAN_PROVIDER = {
@@ -134,7 +150,7 @@ export class CodexLocalProvider implements AIProvider {
     const auth = await resolveCodexAuth(this.ctx.sql, this.ctx.workspaceId, () => this.detect());
     const { Codex } = await import("@openai/codex-sdk");
     const env = codexEnv();
-    let cfg: Record<string, unknown> = CODEX_LOCKDOWN;
+    let cfg: Record<string, unknown> = { ...CODEX_LOCKDOWN, mcp_servers: userMcpServersOff() };
     if (auth.kind === "chatgpt_signin") {
       // Own Codex home: no CLI sign-in, config or history from ~/.codex is used for this account.
       env.CODEX_HOME = join(config.dataDir, "codex-home");
@@ -170,7 +186,7 @@ export class CodexLocalProvider implements AIProvider {
       for await (const ev of events) {
         if (ev.type === "item.started" && ["command_execution", "mcp_tool_call", "file_change"].includes(ev.item.type)) {
           guard.abort();
-          await req.onEvent?.({ type: "security.blocked", message: `Stopped the agent: it tried to use a ${ev.item.type.replace("_", " ")}, which research turns are not allowed to do.` });
+          await req.onEvent?.({ type: "security.blocked", message: `Stopped the agent: it tried to use a ${ev.item.type.replace(/_/g, " ")}${ev.item.type === "mcp_tool_call" ? ` (${ev.item.server}.${ev.item.tool})` : ""}, which research turns are not allowed to do.` });
           throw new AIProviderError("The agent tried to run a local command or tool; the turn was stopped.", "other");
         }
         if (ev.type === "thread.started") threadId = ev.thread_id;

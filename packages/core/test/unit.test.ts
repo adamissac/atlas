@@ -221,3 +221,16 @@ describe("Google token client auth", () => {
     expect(decoded).toBe("id+1.apps.googleusercontent.com:s%2Fe%3Ac%2Br");
   });
 });
+
+describe("Codex CLI sign-in on a machine with its own MCP servers", () => {
+  it("switches off every server named in the user's config, and nothing when there is no config", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { userMcpServersOff } = await import("../src/ai/codex");
+    const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+    expect(userMcpServersOff(home)).toEqual({});
+    writeFileSync(join(home, "config.toml"), 'model = "x"\n[mcp_servers.node_repl]\ncommand = "node"\n[mcp_servers.node_repl.env]\nA = "1"\n[mcp_servers.computer-use]\ncommand = "cu"\n[features]\nx = true\n');
+    expect(userMcpServersOff(home)).toEqual({ node_repl: { enabled: false }, "computer-use": { enabled: false } });
+  });
+});

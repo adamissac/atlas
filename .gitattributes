@@ -1,3 +1,2 @@
 # Development-only audit notes stay out of release archives (git archive / scripts/release.sh).
-REMEDIATION.md export-ignore
-RELEASE_AUDIT.md export-ignore
+docs/history export-ignore

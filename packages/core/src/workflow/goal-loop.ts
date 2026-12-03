@@ -187,8 +187,6 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
 
   if (!batch.length) {
     // ── DISCOVER ── from the persistent frontier (institutions/labs still to explore)
-    const temp = await sql`select id, content from agent_messages where project_id = ${run.project_id} and kind = 'temporary_instruction' and status in ('new','consumed') and created_at > ${run.created_at} order by created_at`;
-    if (temp.length) ctx = await assembleContext(sql, run.workspace_id, run.project_id, { temporaryInstructions: temp.map((t) => t.content) });
     const [focus] = await sql`select * from discovery_frontier where project_id = ${run.project_id} and status = 'pending' order by visits, created_at limit 1`;
     const [{ known }] = await sql`select count(*)::int as known from project_candidates where project_id = ${run.project_id}`;
     const recent = await sql`select full_name, organization from project_candidates where project_id = ${run.project_id} order by created_at desc limit 80`;
@@ -201,15 +199,15 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
 
 ## TASK
 Find up to MAX_CANDIDATES: ${cfg.max_candidates_per_step} NEW people who satisfy the target criteria and the master prompt.
-${focus ? `FOCUS THIS STEP ON: ${focus.label}${focus.url ? ` (${focus.url})` : ""} (${focus.kind}).` : "Pick a promising institution or lab that is not in the explored list below."}
+${focus ? `FOCUS THIS STEP ON: ${focus.label}${focus.url ? ` (${focus.url})` : ""} (${focus.kind}).` : "Pick a promising organization (a university, lab, company, fund or team, whichever fits this project) that is not in the explored list below."}
 Atlas already has ALREADY_SEEN_COUNT: ${known} people for this project. Do not return any of these (most recent shown):
 ${recent.map((r) => `- ${r.full_name} (${r.organization ?? ""})`).join("\n") || "(none)"}
 Already contacted in other projects (do not return):
 ${contacted.map((r) => `- ${r.full_name}`).join("\n") || "(none)"}
-Institutions/labs already explored or queued:
+Organizations already explored or queued:
 ${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
 For every person include source URLs for each claim, and only an email address that is published on an official page.
-In sources_to_explore, list other institutions or labs worth exploring later. Set "exhausted": true only if no further qualified people exist anywhere.`;
+In sources_to_explore, list other organizations worth exploring later (kind "institution" for a university, company or fund; "lab" for a lab or team inside one). Set "exhausted": true only if no further qualified people exist anywhere.`;
 
     let research: ExecuteResult;
     try {
@@ -222,7 +220,6 @@ In sources_to_explore, list other institutions or labs worth exploring later. Se
       await log("research.invalid_output", "Agent returned output that failed validation; retrying", {}, "warning");
       throw new Error("Invalid research output");
     }
-    if (temp.length) await sql`update agent_messages set status = 'consumed' where id in ${sql(temp.map((t) => t.id))} and status = 'new'`;
 
     for (const raw of parsed.data.sources_to_explore.slice(0, 10)) {
       const s = SourceZ.safeParse(raw);
@@ -369,10 +366,10 @@ async function processCandidate(
   const research = [
     `RECIPIENT_NAME: ${cand.full_name}`,
     `Role: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")} (identity verified on ${new URL(cand.profile_url).hostname})`,
-    `Research interests (from their profile): ${cand.research_interests.join(", ")}`,
+    `What they work on (from their profile): ${cand.research_interests.join(", ")}`,
     verifiedPubs.length
-      ? `VERIFIED PAPERS (Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  ${p.summarySupported === false ? "Summary: NOT CONFIRMED on the page. Name the paper only; do not describe what it found or how." : `Summary (its content was found on the page): ${p.summary}`}`).join("\n")}`
-      : "No paper could be verified. Do NOT name or describe any specific paper; refer to their research area instead.",
+      ? `VERIFIED WORK (papers, posts, products or talks; Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  ${p.summarySupported === false ? "Summary: NOT CONFIRMED on the page. Name the paper only; do not describe what it found or how." : `Summary (its content was found on the page): ${p.summary}`}`).join("\n")}`
+      : "No specific paper, post or product of theirs could be verified. Do NOT name or describe one; refer to their area of work instead.",
     `Why they fit: ${cand.alignment_rationale}`,
     `Opportunity: ${cand.opportunity_type}; eligibility: ${cand.eligibility_notes ?? "unknown"}; remote: ${cand.remote_notes ?? "unknown"}`,
   ].join("\n");
@@ -436,9 +433,7 @@ async function resultsStep(
   const noun = kind === "opportunity" ? "opportunities" : "findings";
   const check = o.verifier.finding ?? verifyFinding;
 
-  let ctx = o.ctx;
-  const temp = await sql`select id, content from agent_messages where project_id = ${run.project_id} and kind = 'temporary_instruction' and status in ('new','consumed') and created_at > ${run.created_at} order by created_at`;
-  if (temp.length) ctx = await assembleContext(sql, run.workspace_id, run.project_id, { temporaryInstructions: temp.map((t) => t.content) });
+  const ctx = o.ctx;
   const [focus] = await sql`select * from discovery_frontier where project_id = ${run.project_id} and status = 'pending' order by visits, created_at limit 1`;
   const [{ known }] = await sql`select count(*)::int as known from research_items where project_id = ${run.project_id} and kind = ${kind}`;
   const recent = await sql`select title, url from research_items where project_id = ${run.project_id} and kind = ${kind} order by created_at desc limit 80`;
@@ -471,7 +466,6 @@ Never invent results, deadlines or URLs. In sources_to_explore, list other sourc
     await log("research.invalid_output", "Agent returned output that failed validation; retrying", {}, "warning");
     throw new Error("Invalid research output");
   }
-  if (temp.length) await sql`update agent_messages set status = 'consumed' where id in ${sql(temp.map((t) => t.id))} and status = 'new'`;
   for (const raw of parsed.data.sources_to_explore.slice(0, 10)) {
     const src = FindingSourceZ.safeParse(raw);
     if (!src.success) continue;

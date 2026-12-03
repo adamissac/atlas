@@ -59,7 +59,7 @@ export function ProjectFiles({ projectId, docs, assigned }: { projectId: string;
           <div className="min-w-0 flex-1 truncate text-[13px]">{d.title}</div>
           <Select className="w-52 shrink-0 grow-0 basis-52" value={usage[d.id] ?? ""} onChange={(e) => setUsage({ ...usage, [d.id]: e.target.value })}>
             <option value="">Don't use</option><option value="required_attachment">Attach to every email</option>
-            <option value="optional_attachment">Attach if useful</option><option value="context">AI can read it</option><option value="internal">Keep private</option>
+            <option value="context">AI can read it</option><option value="internal">Keep private</option>
           </Select>
         </div>
       ))}

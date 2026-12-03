@@ -38,9 +38,6 @@ export function statusTone(s: string | null | undefined): Tone {
       return "neutral";
   }
 }
-export function severityTone(s: string): Tone {
-  return s === "error" ? "err" : s === "warning" ? "warn" : s === "debug" ? "neutral" : "accent";
-}
 export function host(u: string) {
   try { return new URL(u).hostname; } catch { return u; }
 }
