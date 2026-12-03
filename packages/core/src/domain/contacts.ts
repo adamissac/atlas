@@ -1,6 +1,6 @@
 import type { Db, Sql } from "../db/client";
 import { emitEvent } from "./events";
-import { normalizeEmail, normalizeName, normalizeOrg } from "./normalize";
+import { isValidEmail, normalizeEmail, normalizeName, normalizeOrg } from "./normalize";
 
 export async function upsertOrganization(sql: Db, workspaceId: string, name: string, website?: string | null) {
   const n = normalizeOrg(name);
@@ -136,4 +136,31 @@ export async function listContacts(sql: Db, workspaceId: string, opts: { project
     where c.workspace_id = ${workspaceId} and c.merged_into is null
       ${opts.q ? sql`and (c.full_name ilike ${"%" + opts.q + "%"} or o.name ilike ${"%" + opts.q + "%"} or exists (select 1 from contact_email_addresses a where a.contact_id = c.id and a.email ilike ${"%" + opts.q + "%"}))` : sql``}
     order by c.created_at desc limit 500`;
+}
+
+/**
+ * The owner knows this person's address (a card, an intro, an earlier email) though no page publishes it. It is stored as
+ * verified by the owner, and the person goes back in line so the next run writes their email. Suppression, duplicate checks
+ * and approval still apply to that email like any other.
+ */
+export async function giveContactEmail(sql: Sql, workspaceId: string, projectId: string, contactId: string, email: string) {
+  const address = email.trim();
+  if (!isValidEmail(address)) throw new Error("That doesn't look like an email address.");
+  const normalized = normalizeEmail(address);
+  return sql.begin(async (tx) => {
+    const [link] = await tx`select c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id join projects p on p.id = pc.project_id
+      where pc.project_id = ${projectId} and pc.contact_id = ${contactId} and p.workspace_id = ${workspaceId} and c.workspace_id = ${workspaceId}`;
+    if (!link) throw new Error("That person isn't in this project.");
+    const [taken] = await tx`select c.full_name from contact_email_addresses a join contacts c on c.id = a.contact_id
+      where a.workspace_id = ${workspaceId} and a.email_normalized = ${normalized} and a.contact_id <> ${contactId}`;
+    if (taken) throw new Error(`That address already belongs to ${taken.full_name}.`);
+    await tx`insert into contact_email_addresses (workspace_id, contact_id, email, email_normalized, verified) values (${workspaceId}, ${contactId}, ${address}, ${normalized}, true)
+      on conflict (workspace_id, email_normalized) do update set verified = true`;
+    const verified = { status: "verified", detail: "Address given by you." };
+    await tx`update project_candidates set stage = 'ready', last_error = null, updated_at = now(),
+        payload = jsonb_set(jsonb_set(payload, '{candidate,email}', to_jsonb(${address}::text)), '{verification,email}', ${tx.json(verified)}::jsonb)
+      where project_id = ${projectId} and contact_id = ${contactId} and stage in ('skipped', 'ready', 'needs_review') and payload ? 'verification'`;
+    await tx`update project_contacts set next_action = 'Email will be written on the next run', updated_at = now() where project_id = ${projectId} and contact_id = ${contactId}`;
+    return link.full_name as string;
+  });
 }

@@ -316,6 +316,26 @@ describe("F11 verification decides, not the model", () => {
     expect(recipient).toContain("PAPER_TITLE:"); // the paper itself was verified, so it may be named
   });
 
+  it("writes to a person with no published address only after the owner supplies one", async () => {
+    const { giveContactEmail } = await import("../src/domain/contacts");
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Petra Nopublished", "Lakeside Ventures", null)]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    const [c1] = await sql`select stage, contact_id from project_candidates where project_id = ${p}`;
+    expect(c1.stage).toBe("skipped"); // found and qualified, but nothing to send to
+    expect(ai.count("personalized_email")).toBe(0);
+    await expect(giveContactEmail(sql, ws, p, c1.contact_id, "not an address")).rejects.toThrow(/doesn't look like/);
+    await giveContactEmail(sql, ws, p, c1.contact_id, "petra@lakeside.example");
+    expect((await sql`select stage from project_candidates where project_id = ${p}`)[0].stage).toBe("ready");
+    await sql`update ai_runs set status = 'paused' where project_id = ${p} and status not in ('queued', 'running')`;
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    const [d] = await sql`select v.to_email, d.status from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.project_id = ${p}`;
+    expect([d.to_email, d.status]).toEqual(["petra@lakeside.example", "pending_approval"]); // drafted, and still waiting for approval
+  });
+
   it("unverified papers are never given to the writer", async () => {
     const p = await newProject();
     const ai = new Scripted();

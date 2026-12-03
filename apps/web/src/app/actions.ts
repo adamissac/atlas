@@ -368,6 +368,13 @@ export async function markEmailVerifiedAction(_: ActionState, fd: FormData) {
     return done("Email marked as verified by you");
   });
 }
+export async function giveEmailAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const name = await core.giveContactEmail(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "contactId"), s(fd, "email"));
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "contact.email_given_by_owner", entity: "contact", entityId: s(fd, "contactId") });
+    return done(`Saved. Atlas writes ${name}'s email the next time this project runs`);
+  });
+}
 export async function mergeContactsAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.mergeContacts(db(), ctx.workspaceId, s(fd, "into"), s(fd, "from"));

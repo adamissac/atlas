@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { answerQuestionAction, deleteProjectAction, followUpAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -262,6 +262,13 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
         <CardHeader title={r.contact_name} sub={[r.role, r.department, r.institution].filter(Boolean).join(" · ")} action={<Badge tone={st.tone}>{st.text}</Badge>} />
         <div className="space-y-3 p-4 text-[13px]">
           <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (r.email_verified ? " · found on an official page" : " · not confirmed")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
+          {!r.email && (
+            <ActionForm action={giveEmailAction} hidden={{ projectId: id, contactId: r.contact_id }} className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">Atlas found no published address and never guesses one. Know it yourself?</span>
+              <div className="min-w-0 flex-1 basis-48"><Input name="email" type="email" placeholder="their@email" aria-label="Their email address" required /></div>
+              <Submit variant="secondary">Use this address</Submit>
+            </ActionForm>
+          )}
           {r.alignment && <div><div className="text-xs text-muted">Why this person</div><p className="mt-1">{r.alignment}</p></div>}
           {claims.length > 0 && (
             <ul className="space-y-1 text-xs">
