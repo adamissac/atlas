@@ -15,9 +15,10 @@ import { type EmailProvider, ProviderError } from "../email/types";
  */
 export async function requestSend(sql: Sql, workspaceId: string, userId: string, draftId: string, accountId: string) {
   return sql.begin(async (tx) => {
-    const [d] = await tx`select d.*, p.email_config from email_drafts d join projects p on p.id = d.project_id
+    const [d] = await tx`select d.*, p.email_config, p.execution_config from email_drafts d join projects p on p.id = d.project_id
       where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d, p`;
     if (!d) throw new Error("Draft not found");
+    if (d.execution_config?.mode === "research_only") throw new Error("Research-only projects cannot send email.");
     if (d.status !== "approved") throw new Error(`Only approved drafts can be sent (current status: ${d.status}).`);
     const approval = await getValidApproval(tx, draftId);
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");
@@ -58,7 +59,7 @@ export async function requestProviderDraft(sql: Sql, workspaceId: string, draftI
 }
 
 async function loadOutgoing(sql: Db, o: Record<string, any>) {
-  const [v] = await sql`select v.*, d.workspace_id, d.project_id, d.contact_id, d.kind, d.reply_to_thread_id, p.email_config
+  const [v] = await sql`select v.*, d.workspace_id, d.project_id, d.contact_id, d.kind, d.reply_to_thread_id, p.email_config, p.execution_config
     from draft_versions v join email_drafts d on d.id = v.draft_id join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
   const atts = await sql`select * from draft_attachments where draft_version_id = ${v.id}`;
   const attachments = [];
@@ -161,14 +162,22 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
       return "uncertain";
     }
     if (found) {
-      await recordSent(sql, o, v, account, found);
+      await sql.begin(async (tx) => { await recordSent(tx, o, v, account, found!); });
       await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.reconciled", message: `Confirmed earlier ambiguous send to ${v.to_email}; not resending.` });
       return "succeeded";
+    }
+    if (o.prev_status === "uncertain" && provider.kind !== "simulated") {
+      await sql`update outbox_jobs set status = 'uncertain', last_error = 'No indexed sent message yet; automatic resend disabled', updated_at = now() where id = ${o.id}`;
+      return "uncertain";
     }
   }
 
   const approval = await getValidApproval(sql, o.draft_id);
   if (!approval || approval.draft_version_id !== o.draft_version_id) return fail("Approval no longer matches this version.");
+  if (v.execution_config?.mode === "research_only") return fail("Research-only projects cannot send email.");
+  const allowedDomains = String(v.email_config?.allowed_recipient_domains ?? "").split(/[\s,;]+/).filter(Boolean).map((d) => d.toLowerCase().replace(/^@/, ""));
+  const recipientDomain = normalizeEmail(v.to_email).split("@").pop() ?? "";
+  if (allowedDomains.length && !allowedDomains.some((d) => recipientDomain === d || recipientDomain.endsWith("." + d))) return fail("Recipient domain is outside this project's allowlist.");
   if (v.kind === "initial") {
     const accounts = (await listEmailAccounts(sql, o.workspace_id)).filter((a) => a.status === 'connected');
     const providers = await Promise.all(accounts.map(async (a) => ({ label: `${a.provider} ${a.email}`, provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));
@@ -181,13 +190,15 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
   const [currentAccount] = await sql`select status from email_accounts where id = ${account.id} and workspace_id = ${o.workspace_id}`;
   if (currentAccount?.status !== "connected") return fail("Sending account is not connected.");
   await sql`update email_drafts set status = 'sending', updated_at = now() where id = ${o.draft_id}`;
+  let accepted = false;
   try {
     const res = await provider.send(msg);
-    await recordSent(sql, o, v, account, res);
+    accepted = true;
+    await sql.begin(async (tx) => { await recordSent(tx, o, v, account, res); });
     return "succeeded";
   } catch (e) {
-    if (e instanceof ProviderError && e.ambiguous) {
-      await sql`update outbox_jobs set status = 'uncertain', last_error = ${e.message.slice(0, 500)}, updated_at = now() where id = ${o.id}`;
+    if (accepted || (e instanceof ProviderError && e.ambiguous)) {
+      await sql`update outbox_jobs set status = 'uncertain', last_error = ${(e as Error).message.slice(0, 500)}, updated_at = now() where id = ${o.id}`;
       await sql`update email_drafts set status = 'uncertain', updated_at = now() where id = ${o.draft_id}`;
       await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.uncertain", severity: "warning", message: `Send to ${v.to_email} timed out; will reconcile with the mailbox before any retry.` });
       return "uncertain";
