@@ -11,7 +11,7 @@ import { emitEvent } from "../domain/events";
 import { normalizeEmail, normalizeName, normalizeOrg, normalizeUrl } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { isWorkspacePaused, PolicyError } from "../domain/policy";
-import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
+import { assembleContext, SECURITY_POLICY, EMAIL_RULES } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
 import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
 import { verifyEmailOnPage, verifyFinding, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
@@ -379,7 +379,7 @@ async function processCandidate(
   const profile = await getAgentProfileContext(sql, run.workspace_id);
   const email = await execWithEvents(sql, provider, run, scope, {
     sessionId: null,
-    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.`,
+    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${EMAIL_RULES}`,
     input: `${ctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
   }, o.deps);
@@ -391,7 +391,7 @@ async function processCandidate(
   const attachmentProblems = await verifyAttachments(sql, o.required);
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
-    attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial",
+    attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
   });
   const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`;
   try {

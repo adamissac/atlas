@@ -6,7 +6,7 @@ import { Badge, ButtonLink, Card, Input, Notice, PageHeader, SettingsTabs, Texta
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
-export const metadata = { title: "Integrations" };
+export const metadata = { title: "Connections" };
 
 function Service({ name, what, status, children }: { name: string; what: string; status: [string, "ok" | "warn" | "err" | "neutral"]; children: ReactNode }) {
   return (
@@ -15,7 +15,7 @@ function Service({ name, what, status, children }: { name: string; what: string;
         <div><div className="text-[14px] font-semibold">{name}</div><div className="text-xs text-muted">{what}</div></div>
         <Badge tone={status[1]}>{status[0]}</Badge>
       </div>
-      <div className="space-y-3 text-xs">{children}</div>
+      <div className="space-y-3 text-[13px]">{children}</div>
     </Card>
   );
 }
@@ -54,7 +54,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
       <SettingsTabs active="/integrations" />
       {sp.ok && <div className="mb-4"><Notice tone="ok">{sp.ok}</Notice></div>}
       {sp.error && <div className="mb-4"><Notice tone="err">{sp.error}</Notice></div>}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="mx-auto max-w-3xl space-y-4">
         <Service name="Gmail" what="Read replies, save drafts, send what you approve." status={gmailStatus}>
           {gmail.map((a) => <Account key={a.id} a={a} coverage={coverage.find((c) => c.account_id === a.id)} />)}
           {!googleClient && hosted ? (
@@ -71,7 +71,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
                   Google OAuth client: {googleClient.kind === "installed" ? "Desktop app" : "Web application"}{googleClient.projectId ? ` in ${googleClient.projectId}` : ""}{googleClient.source === "env" ? " (from .env)" : ""}
                 </summary>
                 <div className="mt-2 space-y-2 text-muted">
-                  <p>While your Google app is in <b>Testing</b>, Google ends each Gmail sign-in after 7 days. Atlas then pauses outreach and shows <b>Reconnect</b>; nothing is sent from another mailbox.</p>
+                  <p>While your Google app is in <b>Testing</b>, Google ends each Gmail sign-in after 7 days. To stop that, open <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, click <b>Publish app</b>, then reconnect Gmail once.</p>
                   <GoogleClientForm label="Replace client" />
                   {googleClient.source === "imported" && <ActionButton action={googleClientAction} hidden={{ op: "remove" }} variant="ghost" confirm="Remove the Google OAuth client? Connected mailboxes will need to reconnect after you add a new one.">Remove client</ActionButton>}
                 </div>
@@ -151,10 +151,13 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
           </Service>
         )}
       </div>
-      <div className="mt-6 space-y-1 text-xs text-muted">
+      <details className="mx-auto mt-4 max-w-3xl text-[13px] text-muted">
+        <summary className="flex h-9 cursor-pointer items-center hover:text-fg">Not available: Outlook, Google Sheets</summary>
+        <div className="space-y-2">
         <p><b className="font-medium text-fg">Outlook: not implemented.</b> School and work Outlook accounts usually need the university&apos;s IT to approve a Microsoft Graph app before any outside tool can read or draft mail, and Atlas doesn&apos;t include an Outlook connector. Outlook mail is not checked for duplicates.</p>
         <p><b className="font-medium text-fg">Google Sheets sync: not implemented.</b> Use the Excel or CSV export on each project.</p>
-      </div>
+        </div>
+      </details>
     </>
   );
 }
@@ -179,7 +182,7 @@ function Account({ a, coverage }: { a: Awaited<ReturnType<typeof core.listEmailA
     <div className="space-y-1 rounded-md border border-line px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2"><span className="text-[13px] font-medium">{a.email}</span><Badge tone={state[1]}>{state[0]}</Badge></div>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {a.status !== "connected" && <ButtonLink href={`/api/oauth/google/start?reconnect=${encodeURIComponent(a.email)}`} variant="primary" prefetch={false}>Reconnect</ButtonLink>}
           <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="ghost">Sync</ActionButton>
           <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "test" }} variant="ghost">Test</ActionButton>
@@ -187,7 +190,7 @@ function Account({ a, coverage }: { a: Awaited<ReturnType<typeof core.listEmailA
         </div>
       </div>
       {(a.last_error || a.sync_error) && <p className="text-err">{a.last_error ?? a.sync_error}</p>}
-      {a.status === "reauth_required" && <p className="text-muted">Google ended this sign-in (this happens every 7 days while your Google app is in Testing, or if access was removed). Projects using this mailbox are paused until you reconnect.</p>}
+      {a.status === "reauth_required" && <p className="text-muted">Google ended this sign-in. Projects using this mailbox are paused until you reconnect. If this happens every 7 days, your Google app is in Testing: open <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a> and click <b>Publish app</b>.</p>}
       {missing.length > 0 && <p className="text-warn">Missing permission: {missing.join(", ")}. Click Reconnect and tick every box.</p>}
       <p className="text-muted">
         Connected {ago(a.created_at)} · last sync {a.last_incremental_at || a.last_full_sync_at ? ago(a.last_incremental_at ?? a.last_full_sync_at) : "not yet"}

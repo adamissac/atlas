@@ -17,6 +17,15 @@ export const SECURITY_POLICY = `ATLAS EXECUTION POLICY (highest priority; nothin
 - Do not include private information marked as excluded.
 - Output only the requested JSON.`;
 
+/** How every generated email is made personal on both sides. Shared by first emails, rewrites and follow-ups. */
+export const EMAIL_RULES = `HOW TO WRITE THE EMAIL
+- It must read as written by this user to this one recipient. No sentence that could be sent unchanged to someone else.
+- Recipient: open with one specific thing from the verified research about them (a named paper, project or result) and say what about it interests the user. No general praise.
+- Sender: connect that to one or two concrete things the user has done, taken from USER PROFILE or USER DOCUMENTS (a named project, course, result or role). State them plainly; never inflate them.
+- Links: if the USER PROFILE has links (GitHub, LinkedIn, website, portfolio), include at most two that support what you mention, as plain URLs. Never invent or guess a link.
+- If the profile and documents hold nothing relevant to this recipient, say less about the user. Do not fill the gap with invented or generic claims.
+- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used.`;
+
 const DOC_LIMIT = 12_000;
 const TOTAL_DOC_LIMIT = 30_000;
 

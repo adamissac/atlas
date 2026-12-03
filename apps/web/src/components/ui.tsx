@@ -67,14 +67,16 @@ export function Dot({ tone = "neutral" }: { tone?: Tone }) {
 
 // text-base on phones: iOS zooms the page when a focused field has text under 16px
 export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-base md:text-[13px] outline-none placeholder:text-muted/70 focus:border-accent";
+/** A field is full width unless the caller gives it a width. */
+const ctl = (c?: string) => (c && /(^|\s|:)w-/.test(c) ? inputCls.replace("w-full ", "") : inputCls);
 export function Input(p: ComponentProps<"input">) {
-  return <input {...p} className={cn(inputCls, "h-10 md:h-8", p.className)} />;
+  return <input {...p} className={cn(ctl(p.className), "h-10 md:h-8", p.className)} />;
 }
 export function Textarea(p: ComponentProps<"textarea">) {
-  return <textarea {...p} className={cn(inputCls, "leading-relaxed", p.className)} />;
+  return <textarea {...p} className={cn(ctl(p.className), "leading-relaxed", p.className)} />;
 }
 export function Select(p: ComponentProps<"select">) {
-  return <select {...p} className={cn(inputCls, "h-10 md:h-8 pr-6", p.className)} />;
+  return <select {...p} className={cn(ctl(p.className), "h-10 md:h-8 pr-6", p.className)} />;
 }
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (

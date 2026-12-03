@@ -1,4 +1,4 @@
-import { db, emitEvent, MAX_UPLOAD_BYTES, uploadDocument } from "@atlas/core";
+import { db, emitEvent, MAX_UPLOAD_BYTES, uploadDocument, setAsResume } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -23,7 +23,8 @@ export async function POST(req: Request) {
         replaceDocumentId: String(fd.get("replace") || "") || undefined,
       });
       await emitEvent(db(), { workspaceId: s.workspaceId, type: "document.uploaded", message: `Uploaded ${f.name}${r.version > 1 ? ` (version ${r.version})` : ""}` });
-      results.push({ name: f.name, ...r });
+      const facts = fd.get("category") === "resume" ? await setAsResume(db(), s.workspaceId, r.documentId) : undefined;
+      results.push({ name: f.name, ...r, facts });
     } catch (e) {
       results.push({ name: f.name, error: (e as Error).message });
     }

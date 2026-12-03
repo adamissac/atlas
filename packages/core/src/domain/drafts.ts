@@ -37,6 +37,8 @@ export function validateDraftContent(input: {
   targetLength?: string;
   duplicate?: DuplicateCheck;
   kind: "initial" | "follow_up" | "reply";
+  /** Profile facts the AI says it used. Omit for emails a person wrote. */
+  senderFacts?: string[];
 }): Validation {
   const checks: Check[] = [];
   const add = (name: string, status: Check["status"], detail: string) => checks.push({ name, status, detail });
@@ -70,6 +72,11 @@ export function validateDraftContent(input: {
     const forms = (t: string) => { const full = t.toLowerCase().trim(); const short = full.split(/[:\u2014]| - /)[0].trim(); return [full.slice(0, 40), ...(short.length >= 4 && short !== full ? [short] : [])]; };
     const hit = input.referenceTitles.some((t) => t && forms(t).some((f) => lower.includes(f)));
     add("Research reference", hit ? "pass" : "warn", hit ? "References a verified publication/project from research." : "Does not reference any verified publication title from the research record.");
+  }
+
+  if (input.kind === "initial" && input.senderFacts) {
+    const n = input.senderFacts.filter((f) => f.trim()).length;
+    add("About you", n ? "pass" : "warn", n ? `Uses ${n} fact${n === 1 ? "" : "s"} from your profile or résumé.` : "Says nothing specific about you. Add your résumé, links and a few facts in Settings › Profile, then ask for a rewrite.");
   }
 
   if (input.requiredAttachmentCount > input.attachedCount) add("Attachments", "fail", "A required attachment is missing.");

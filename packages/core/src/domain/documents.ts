@@ -3,6 +3,7 @@ import type { Db, Sql } from "../db/client";
 import { sha256 } from "../security/crypto";
 import { storage } from "../storage";
 import { audit } from "./events";
+import { importResumeFacts } from "./profile";
 
 export const ALLOWED_MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -151,7 +152,23 @@ export async function getAgentDocumentContext(sql: Db, projectId: string) {
     join document_versions v on v.document_id = d.id and v.version = d.current_version
     left join document_extractions x on x.document_version_id = v.id
     where pd.project_id = ${projectId} and pd.usage <> 'internal'
-    order by d.title`;
+    union all
+    select d.id, d.title, 'context', v.filename, x.text, v.id, v.sha256, v.mime_type
+    from projects p
+    join documents d on d.workspace_id = p.workspace_id and d.is_default_resume
+    join document_versions v on v.document_id = d.id and v.version = d.current_version
+    left join document_extractions x on x.document_version_id = v.id
+    where p.id = ${projectId} and not exists (select 1 from project_documents pd where pd.project_id = p.id and pd.document_id = d.id)
+    order by title`;
+}
+
+/** A file uploaded as the résumé: becomes the main résumé if there is none, and its facts go to the profile for review. */
+export async function setAsResume(sql: Db, workspaceId: string, documentId: string) {
+  await sql`update documents set is_default_resume = true, category = 'resume' where id = ${documentId} and workspace_id = ${workspaceId}
+    and not exists (select 1 from documents where workspace_id = ${workspaceId} and is_default_resume)`;
+  const [x] = await sql`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
+    join document_extractions x on x.document_version_id = v.id where d.id = ${documentId} and d.workspace_id = ${workspaceId}`;
+  return x?.text ? importResumeFacts(sql, workspaceId, documentId, x.text) : 0;
 }
 
 export async function getRequiredAttachments(sql: Db, projectId: string) {

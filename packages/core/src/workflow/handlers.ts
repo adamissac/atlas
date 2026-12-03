@@ -7,7 +7,7 @@ import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "..
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
-import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
+import { assembleContext, EMAIL_RULES, SECURITY_POLICY } from "../domain/prompt";
 import { getProject } from "../domain/projects";
 import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain/policy";
 import { syncAccount } from "../email/sync";
@@ -61,7 +61,7 @@ async function generateEmail(sql: Sql, workspaceId: string, projectId: string, t
   const ctx = await assembleContext(sql, workspaceId, projectId);
   const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
   const r = await runAI(sql, provider, projectScope(ctx.project), {
-    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.`, input: `${ctx.text}\n\n## TASK\n${task}`,
+    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.\n\n${EMAIL_RULES}`, input: `${ctx.text}\n\n## TASK\n${task}`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: ctx.project.execution_config.model || undefined, webSearch: false,
   });
   const g = EmailZ.safeParse(r.output);

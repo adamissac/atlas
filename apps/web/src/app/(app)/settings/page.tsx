@@ -35,7 +35,8 @@ export default async function Settings() {
   const chatgpt = core.chatGPTStatus(conns);
   const steps: [boolean, string, string, string][] = [
     [!!name, "Your name", name ?? "Used to sign emails", "/profile"],
-    [!!resume, "Résumé uploaded", resume?.filename ?? "Stays private", "/files"],
+    [!!resume, "Résumé uploaded", resume?.filename ?? "So emails can mention your real work", "/profile"],
+    [profile.facts.some((f) => f.section === "links" && f.status === "confirmed"), "Links added", "GitHub, LinkedIn or your website", "/profile"],
     [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
     [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
     [worker.macOnline, "Atlas running on your Mac", worker.macOnline ? "" : "On your Mac: ./atlas start (or ./atlas autostart on)", "#diagnostics"],
@@ -48,7 +49,7 @@ export default async function Settings() {
     ["Database", true, "Connected"],
     ["Encryption key", (() => { try { return !!core.config.encryptionKey; } catch { return false; } })(), "ATLAS_ENCRYPTION_KEY"],
     ["File storage", storageOk, `${core.config.storageDriver} storage writable`],
-    ["Google OAuth client", !!googleClient, googleClient ? `${googleClient.kind === "installed" ? "Desktop app" : "Web application"} client (${googleClient.source === "imported" ? "imported in Integrations" : "from .env"})` : "Not set up yet (Integrations → Gmail)"],
+    ["Google OAuth client", !!googleClient, googleClient ? `${googleClient.kind === "installed" ? "Desktop app" : "Web application"} client (${googleClient.source === "imported" ? "imported in Connections" : "from .env"})` : "Not set up yet (Connections, Gmail)"],
     ["Test mode", !core.config.simulatedProviders, core.config.simulatedProviders ? "ON: simulated mail and AI, fictional data" : "Off"],
   ];
 
@@ -59,12 +60,14 @@ export default async function Settings() {
       <div className="mx-auto max-w-3xl space-y-4">
         <Card>
           <CardHeader title="Setup" sub={`${steps.filter((x) => x[0]).length} of ${steps.length} done`} />
-          <ul className="grid gap-x-4 px-4 py-2 sm:grid-cols-2">
+          <ul className="divide-y divide-line">
             {steps.map(([done, title, detail, href]) => (
-              <li key={title} className="flex items-center gap-2 py-1.5 text-[13px]">
-                {done ? <CheckCircle2 size={15} className="text-ok" /> : <Circle size={15} className="text-muted" />}
-                {done ? <span>{title}</span> : <Link href={href} className="text-accent hover:underline">{title}</Link>}
-                {detail && <span className="truncate text-xs text-muted">{detail}</span>}
+              <li key={title}>
+                <Link href={href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
+                  {done ? <CheckCircle2 size={16} className="shrink-0 text-ok" /> : <Circle size={16} className="shrink-0 text-muted" />}
+                  <span className="min-w-0 flex-1"><span className={done ? "" : "font-medium"}>{title}</span>{detail && <span className="block truncate text-xs text-muted">{detail}</span>}</span>
+                  {!done && <span className="shrink-0 text-muted">Do this</span>}
+                </Link>
               </li>
             ))}
           </ul>
@@ -85,10 +88,10 @@ export default async function Settings() {
         </Card>
 
         <Card>
-          <CardHeader title="General" action={<Link href="/profile" className="text-xs text-accent hover:underline">Your profile</Link>} />
+          <CardHeader title="General" />
           <ActionForm action={workspaceSettingsAction} className="space-y-3 p-4">
             <Field label="Workspace name"><Input name="name" defaultValue={w.name} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="OpenAI API: max per day (USD)"><Input name="daily_budget_usd" type="number" step="0.5" min={0} defaultValue={st.daily_budget_usd ?? 0} /></Field>
               <Field label="OpenAI API: max per month (USD)"><Input name="monthly_budget_usd" type="number" step="1" min={0} defaultValue={st.monthly_budget_usd ?? 0} /></Field>
             </div>
@@ -98,7 +101,7 @@ export default async function Settings() {
         </Card>
 
         <details id="diagnostics" className="group">
-          <summary className="cursor-pointer text-xs text-muted hover:text-fg">Diagnostics</summary>
+          <summary className="flex h-9 cursor-pointer items-center text-[13px] text-muted hover:text-fg">Diagnostics (for when something is wrong)</summary>
           <div className="mt-3 space-y-4">
             {!worker.macOnline && <Notice tone="warn">{worker.cloudOnline ? "Atlas isn't running on your Mac. Mail sync and sending still run in the cloud; research on your ChatGPT plan waits for the Mac." : "Atlas isn't running on your Mac or in the cloud, so research, sending and mail sync wait."}</Notice>}
             <div className="grid gap-3 sm:grid-cols-2">

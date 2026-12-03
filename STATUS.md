@@ -2,6 +2,14 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-03 (Mac session): Emails personal to both sides. `EMAIL_RULES` (`domain/prompt.ts`) is in every email prompt:
+  open with a specific verified thing about the recipient, tie it to concrete things the sender did, at most two profile
+  links, nothing generic or invented. The main résumé is now background for every project unless that project marks it
+  private (`getAgentDocumentContext`). New draft check "About you" warns when an email uses no sender facts. Profile has
+  a Links card (GitHub, LinkedIn, Website, Portfolio; `saveLinks`) and a résumé upload that sets the main résumé and
+  queues its facts for review (`setAsResume`). Profile, Settings, Connections and the new-project form are redesigned
+  (form: outreach first, plain sections, "About you" section). Tests 121/121. Not checked with a real AI provider.
+
 - 2026-12-03 (Mac session): UI redesign, second pass (inner pages). New primitives in `ui.tsx`: `Split` (list beside
   detail; on a phone the list, then the detail with a back link), `Segments` (view switch), `StatStrip`, `wideOnly`
   (table cells hidden on phones). Approvals, inbox, contacts, files and the project emails tab use `Split`. Draft review

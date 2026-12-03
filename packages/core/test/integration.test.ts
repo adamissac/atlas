@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb, makePdf } from "./helpers";
 import { createOwner, login, resolveSession } from "../src/domain/auth";
-import { uploadDocument, getAgentDocumentContext } from "../src/domain/documents";
+import { uploadDocument, getAgentDocumentContext, setAsResume } from "../src/domain/documents";
 import { createProject, getProject, savePromptVersion, getPromptVersions } from "../src/domain/projects";
-import { addFact } from "../src/domain/profile";
+import { addFact, saveLinks } from "../src/domain/profile";
 import { assembleContext } from "../src/domain/prompt";
 import { startProject, pauseProject } from "../src/workflow/runs";
 import { claimJob, completeJob, enqueue, extendLease } from "../src/workflow/queue";
@@ -88,6 +88,25 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     expect(ctx.text).not.toContain("SECRET INTERNAL NOTE"); // internal docs never reach the agent
     expect(ctx.text).toContain("Georgia Institute of Technology"); // assigned résumé text does
     expect((await getAgentDocumentContext(sql, projectId)).length).toBe(1);
+  });
+
+  it("gives every project the main résumé as background, unless that project marks it private", async () => {
+    const other = await createProject(sql, ws, user, { title: "No files", master_prompt: "x" });
+    expect((await getAgentDocumentContext(sql, other)).length).toBe(0);
+    expect(await setAsResume(sql, ws, resumeDoc)).toBeGreaterThan(0); // becomes the main résumé; its facts wait for review
+    expect((await getAgentDocumentContext(sql, other)).map((d) => d.document_id)).toEqual([resumeDoc]);
+    expect((await getAgentDocumentContext(sql, projectId)).length).toBe(1); // already assigned: not listed twice
+    await sql`insert into project_documents (project_id, document_id, usage) values (${other}, ${resumeDoc}, 'internal')`;
+    expect((await getAgentDocumentContext(sql, other)).length).toBe(0);
+    await sql`delete from profile_facts where workspace_id = ${ws} and status = 'pending_review'`;
+  });
+
+  it("saves profile links as facts the AI may cite, and refuses things that aren't links", async () => {
+    await saveLinks(sql, ws, { GitHub: "github.com/test-student", LinkedIn: "" });
+    expect((await assembleContext(sql, ws, projectId)).text).toContain("[links] GitHub: https://github.com/test-student");
+    await expect(saveLinks(sql, ws, { Website: "not a link" })).rejects.toThrow(/link/);
+    await saveLinks(sql, ws, {});
+    expect((await assembleContext(sql, ws, projectId)).text).not.toContain("[links]");
   });
 
   it("versions the master prompt", async () => {

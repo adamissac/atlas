@@ -26,7 +26,7 @@ export default async function NewProject() {
           simulated: config.simulatedProviders ? "connected" : "disabled",
         }}
         openaiModels={(conns.find((c) => c.provider === "openai_api")?.config?.models as string[] | undefined) ?? []}
-        profile={{ name: (profile.profile as { full_name?: string }).full_name ?? "", signature: (profile.profile as { signature?: string }).signature ?? "", facts: profile.facts.filter((f) => f.status === "confirmed").length }}
+        profile={{ name: (profile.profile as { full_name?: string }).full_name ?? "", signature: (profile.profile as { signature?: string }).signature ?? "", facts: profile.facts.filter((f) => f.status === "confirmed" && !f.is_private).length, links: profile.facts.filter((f) => f.status === "confirmed" && f.section === "links").length, hasResume: docs.some((d) => d.is_default_resume) }}
         workerOnline={worker.macOnline}
       />
     </>

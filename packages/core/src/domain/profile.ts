@@ -1,4 +1,4 @@
-import type { Db } from "../db/client";
+import type { Db, Sql } from "../db/client";
 
 export const PROFILE_SECTIONS = ["personal", "education", "experience", "research", "skills", "projects", "publications", "awards", "interests", "links", "other"] as const;
 export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
@@ -21,6 +21,24 @@ export async function addFact(sql: Db, workspaceId: string, f: { section: Profil
   const [r] = await sql`insert into profile_facts (workspace_id, section, label, value, is_private, provenance, status)
     values (${workspaceId}, ${f.section}, ${f.label}, ${f.value}, ${f.is_private ?? false}, ${f.provenance ?? "manual"}, ${f.status ?? "confirmed"}) returning id`;
   return r.id as string;
+}
+
+/** The links the profile asks for by name. Stored as confirmed facts in the "links" section, so the AI may cite them. */
+export const PROFILE_LINKS = ["GitHub", "LinkedIn", "Website", "Portfolio"] as const;
+
+/** Replaces the named links. An empty value removes that link. Values must be http(s) URLs. */
+export async function saveLinks(sql: Sql, workspaceId: string, links: Record<string, string>) {
+  const clean: [string, string][] = [];
+  for (const name of PROFILE_LINKS) {
+    const raw = (links[name] ?? "").trim();
+    const url = raw && !/^https?:\/\//i.test(raw) ? `https://${raw}` : raw;
+    if (url && !URL.canParse(url)) throw new Error(`${name}: that doesn't look like a link.`);
+    clean.push([name, url]);
+  }
+  await sql.begin(async (tx) => {
+    await tx`delete from profile_facts where workspace_id = ${workspaceId} and section = 'links' and label in ${tx([...PROFILE_LINKS])}`;
+    for (const [name, url] of clean) if (url) await tx`insert into profile_facts (workspace_id, section, label, value) values (${workspaceId}, 'links', ${name}, ${url})`;
+  });
 }
 
 /** Profile context made available to agents: confirmed, non-private facts only. */

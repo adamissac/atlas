@@ -53,6 +53,10 @@ describe("draft validation", () => {
     expect(v.passed).toBe(true);
   });
   it("accepts a paper referred to by its short name (bug found in the live test)", () => {
+    const about = (senderFacts?: string[]) => validateDraftContent({ ...base, senderFacts }).checks.find((c) => c.name === "About you")?.status;
+    expect(about(["Benchmarked optimizers"])).toBe("pass");
+    expect(about([])).toBe("warn"); // an email that says nothing about the sender is flagged, not blocked
+    expect(about(undefined)).toBeUndefined();
     const ref = (title: string, body: string) => validateDraftContent({ ...base, referenceTitles: [title], body }).checks.find((c) => c.name === "Research reference")?.status;
     const body = "Dear Professor Doe,\n\n" + "In GraspFlow, I was interested in how touch feedback adjusts a grasping policy. ".repeat(4);
     expect(ref("GraspFlow: Learning Touch-Guided Grasp Corrections for Visual Policies", body)).toBe("pass");

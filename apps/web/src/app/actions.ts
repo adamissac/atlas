@@ -341,6 +341,12 @@ export async function updateProfileAction(_: ActionState, fd: FormData) {
     return done("Profile saved");
   });
 }
+export async function linksAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.saveLinks(db(), ctx.workspaceId, Object.fromEntries(core.PROFILE_LINKS.map((n) => [n, String(fd.get(n) ?? "")])));
+    return done("Links saved");
+  });
+}
 export async function factAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const op = s(fd, "op");

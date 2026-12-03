@@ -15,9 +15,11 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, events, worker, accounts, conns] = await Promise.all([
+  const [st, projects, events, worker, accounts, conns, [me]] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), listEvents(sql, s.workspaceId, { limit: 10 }), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
+    sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
+      (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'pending_review') as unchecked`,
   ]);
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
@@ -27,6 +29,8 @@ export default async function HomePage() {
   if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "reply needs", "replies need")} a project`, href: "/inbox", go: "Open inbox" });
   if (!accounts.length) todo.push({ tone: "warn", text: "Gmail isn't connected, so nothing can be sent", href: "/integrations", go: "Connect" });
   if (!aiOk) todo.push({ tone: "warn", text: "AI isn't connected, so research can't run", href: "/integrations", go: "Connect" });
+  if (!me.resumes) todo.push({ tone: "warn", text: "No résumé yet, so emails can't mention your real work", href: "/profile", go: "Add it" });
+  if (me.unchecked) todo.push({ tone: "accent", text: `${plural(me.unchecked, "fact", "facts")} from your résumé to check before the AI uses ${me.unchecked === 1 ? "it" : "them"}`, href: "/profile", go: "Check" });
   if (!worker.macOnline) {
     todo.push(worker.cloudOnline
       ? { tone: "neutral", text: "Your Mac is off. Mail and sending still run; research on your ChatGPT plan waits for it", href: "/settings#diagnostics", go: "Details" }
