@@ -160,6 +160,8 @@ simulated mailbox that cannot send.
 - Real AI, a request that is mostly a link: "labs like this one https://autolab.berkeley.edu/ - find 3 more n tell me what makes
   each different" → "Labs Similar to Berkeley AUTOLab", research (not outreach), topics taken from the page (grasping,
   manipulation, robotics theory with deep learning), stop after 3, AUTOLab itself excluded; assumptions listed, no question.
+- Browser, investor project: all three people show "Good match, no email yet"; the "Use this address" form saved a test address
+  and the line then read "given by you" (it first said "found on an official page", which was untrue; fixed in `f6e333a`).
 - Browser, light theme, 1440 px: Home (request box, needs-attention list, projects). Earlier-chats list and read-only view.
 - Browser (375 px): project question card, person detail with back link, people list, Memory page, Ask Atlas full screen: no
   sideways overflow, no page errors.
