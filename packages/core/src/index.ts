@@ -8,6 +8,7 @@ export * from "./domain/normalize";
 export * from "./domain/state";
 export * from "./domain/events";
 export * from "./domain/auth";
+export * from "./domain/account";
 export * from "./domain/documents";
 export * from "./domain/templates";
 export * from "./domain/projects";

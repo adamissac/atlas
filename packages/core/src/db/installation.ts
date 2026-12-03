@@ -47,6 +47,12 @@ export async function bindInstallation(sql: Db, o: { adopt?: boolean } = {}) {
     }
   }
 
+  if (config.isHosted) {
+    // Hosted: one shared database by design, so the local-folder binding doesn't apply. The key check above still
+    // makes sure the web app and the worker use the same encryption key.
+    if (!row.key_check) await sql`update installation set key_check = ${encrypt(KEY_CHECK)}, bound_at = coalesce(bound_at, now())`;
+    return { id: row.id, status: "hosted" as const };
+  }
   if (!row.bound_at) {
     // First start of this database: claim it for this folder.
     const id = local?.id ?? row.id;

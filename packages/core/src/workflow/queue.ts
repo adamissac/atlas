@@ -88,11 +88,14 @@ export async function heartbeat(sql: Db, w: { workerId: string; hostname: string
 
 export const WORKER_OFFLINE_AFTER_SECONDS = 45;
 
-export async function workerStatus(sql: Db) {
+/** Worker liveness plus queue counts for ONE workspace (never other tenants' activity). workspaceId null = liveness only. */
+export async function workerStatus(sql: Db, workspaceId: string | null) {
   const rows = await sql<{ worker_id: string; hostname: string; mode: string; version: string; capabilities: Record<string, unknown>; active_jobs: number; started_at: Date; last_seen_at: Date; online: boolean }[]>`
     select *, last_seen_at > now() - ${WORKER_OFFLINE_AFTER_SECONDS + " seconds"}::interval as online
     from worker_heartbeats order by last_seen_at desc limit 10`;
-  const [q] = await sql`select count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
-    count(*) filter (where status = 'failed' and updated_at > now() - interval '24 hours')::int as failed_24h from workflow_jobs`;
+  const [q] = workspaceId
+    ? await sql`select count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
+        count(*) filter (where status = 'failed' and updated_at > now() - interval '24 hours')::int as failed_24h from workflow_jobs where workspace_id = ${workspaceId}`
+    : [{ queued: 0, running: 0, failed_24h: 0 }];
   return { workers: rows, online: rows.some((r) => r.online), queue: q as { queued: number; running: number; failed_24h: number } };
 }

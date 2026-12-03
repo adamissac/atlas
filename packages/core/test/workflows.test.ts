@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { freshDb } from "./helpers";
-import { createOwner } from "../src/domain/auth";
+import { createAccount } from "../src/domain/auth";
 import { createProject, getProject, updateProject } from "../src/domain/projects";
 import { normalizeUrl } from "../src/domain/normalize";
 import { RESULT_COLUMNS, resultRows, toCsv } from "../src/domain/tracker";
@@ -64,7 +64,7 @@ const items = (p: string) => sql`select * from research_items where project_id =
 
 beforeAll(async () => {
   sql = await freshDb();
-  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "wf@example.com", password: "correct horse battery", name: "WF" }));
+  ({ userId: user, workspaceId: ws } = await createAccount(sql, { email: "wf@example.com", name: "WF" }));
 });
 afterAll(async () => sql?.end());
 

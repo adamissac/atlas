@@ -6,7 +6,7 @@ import {
   Activity, Bell, CheckCircle2, FileText, FolderKanban, Inbox, LayoutDashboard, LogOut, Moon, Plug, Plus, Search,
   Settings, Sun, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { logoutAction } from "@/app/actions";
+import { logoutAction } from "@/app/auth-actions";
 import { cn, Dot } from "./ui";
 import { CommandPalette } from "./command-palette";
 

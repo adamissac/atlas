@@ -9,7 +9,7 @@ export default async function NewProject() {
   const s = await requireSession();
   const sql = db();
   const [docs, accounts, conns, profile, worker, templates] = await Promise.all([
-    listDocuments(sql, s.workspaceId), listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId), getProfile(sql, s.workspaceId), workerStatus(sql),
+    listDocuments(sql, s.workspaceId), listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId), getProfile(sql, s.workspaceId), workerStatus(sql, s.workspaceId),
     sql`select id, name, content from prompt_templates where workspace_id = ${s.workspaceId} order by created_at desc`,
   ]);
   return (
