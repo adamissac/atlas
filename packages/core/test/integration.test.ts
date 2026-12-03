@@ -134,6 +134,8 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     // …but a check for a new draft to the same person still sees it.
     const fresh = await checkDuplicateOutreach(sql, ws, own.to_email, { providers });
     expect(fresh.warnings.some((w) => /existing mailbox draft/.test(w))).toBe(true);
+    expect(fresh.allowed).toBe(false);
+    expect(fresh.blockers.some((w) => /existing mailbox draft/.test(w))).toBe(true);
   });
 
   it("resumes from the checkpoint without repeating candidates or drafts", async () => {

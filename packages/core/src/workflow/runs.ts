@@ -12,12 +12,14 @@ export async function getLiveRun(sql: Db, projectId: string) {
 /** Start (or resume) the project's goal loop. Exactly one live run per project (DB-enforced). */
 export async function startProject(sql: Sql, workspaceId: string, projectId: string) {
   return sql.begin(async (tx) => {
+    await tx`select id from projects where id = ${projectId} and workspace_id = ${workspaceId} for update`;
     const p = await getProject(tx, workspaceId, projectId);
     if (p.status === "archived") throw new Error("Archived projects cannot run.");
     let run = await getLiveRun(tx, projectId);
+    if (run && ["queued", "running"].includes(run.status)) return run.id as string;
     if (run && run.status === "paused") {
       assertTransition("run", RunTransitions, run.status, "queued");
-      await tx`update ai_runs set status = 'queued', stop_reason = null where id = ${run.id}`;
+      await tx`update ai_runs set status = 'queued', stop_reason = null, checkpoint = checkpoint - 'started_at' where id = ${run.id}`;
       await emitEvent(tx, { workspaceId, projectId, runId: run.id, type: "project.resumed", message: `Resumed from checkpoint (step ${run.step_count})` });
     } else if (!run) {
       [run] = await tx`insert into ai_runs (workspace_id, project_id, provider, model, status, checkpoint)
@@ -41,6 +43,7 @@ async function carryOverCheckpoint(sql: Db, projectId: string) {
 
 export async function pauseProject(sql: Sql, workspaceId: string, projectId: string, reason = "Paused by user") {
   await sql.begin(async (tx) => {
+    await getProject(tx, workspaceId, projectId);
     const run = await getLiveRun(tx, projectId);
     if (run && run.status !== "paused") {
       await tx`update ai_runs set status = 'paused', stop_reason = ${reason} where id = ${run.id}`;

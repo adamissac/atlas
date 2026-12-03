@@ -12,7 +12,7 @@ import { normalizeEmail } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
-import { listEmailAccounts, providerFor } from "../email/accounts";
+import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
 import { verifyEmailOnPage, verifyNameOnPage, type VerificationResult } from "../research/verify";
 import { enqueue, type Job } from "./queue";
 import { stopRun } from "./runs";
@@ -164,7 +164,15 @@ For every candidate include source URLs for each claim. Set "exhausted": true on
   let qualifiedThisStep = 0;
 
   try {
-    for (const raw of parsed.data.candidates) {
+    for (const raw of parsed.data.candidates.slice(0, cfg.max_candidates_per_step)) {
+      if (await deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
+      if (cp.qualified + qualifiedThisStep >= cfg.max_qualified_total) break;
+      const remainingBudget = await budgetStatus(sql, run, cfg);
+      if (remainingBudget) {
+        cp.qualified += qualifiedThisStep;
+        await sql`update ai_runs set checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
+        return stopRun(sql, run, "paused", remainingBudget, "budget.reached", "warning");
+      }
       const c = CandidateZ.safeParse(raw);
       if (!c.success) { await log("research.candidate_rejected", "Discarded a candidate with malformed or unsourced data", { issues: c.error.issues.slice(0, 3).map((i) => i.path.join(".") + ": " + i.message) }, "warning"); continue; }
       const cand = c.data;
@@ -244,7 +252,7 @@ async function processCandidate(
 
   // ── PERSONALIZE ──
   if (project.execution_config.mode === "research_only" || !cand.email || emailCheck.status !== "verified") return true;
-  const mailboxProviders = o.accounts.map((a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, a as never) }));
+  const mailboxProviders = await Promise.all(o.accounts.map(async (a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
   const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers: mailboxProviders, orgId: organizationId });
   if (!dup.allowed) {
     await sql`update project_contacts set status = 'existing_relationship', next_action = ${"Existing relationship: " + dup.blockers[0]} where project_id = ${run.project_id} and contact_id = ${contactId}`;
@@ -269,6 +277,7 @@ async function processCandidate(
   }
   const g = EmailZ.safeParse(email.output);
   if (!g.success) { await log("draft.generation_failed", `Generated email for ${cand.full_name} failed schema validation`, {}, "warning"); return true; }
+  if (await o.deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
   const signature = (project.email_config.signature || profile.signature || "").trim();
   const body = signature ? `${g.data.body.trim()}\n\n${signature}` : g.data.body.trim();
   const attachmentProblems = await verifyAttachments(sql, o.required);
