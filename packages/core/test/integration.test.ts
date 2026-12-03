@@ -113,7 +113,8 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     expect(drafts.every((d) => d.validation.passed)).toBe(true);
     const [run] = await sql`select * from ai_runs where project_id = ${projectId}`;
     expect(run.step_count).toBe(1);
-    expect(run.checkpoint.seen).toHaveLength(2);
+    const cands = await sql`select stage from project_candidates where project_id = ${projectId}`;
+    expect(cands.map((c) => c.stage)).toEqual(["drafted", "drafted"]); // persisted queue, not model memory
 
     await pauseProject(sql, ws, projectId);
     expect(await drain(20, ["project.step"])).toBe(0); // queued step was cancelled
@@ -150,7 +151,7 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     const [{ n }] = await sql`select count(*)::int as n from (select recipient_email_normalized from email_drafts group by 1 having count(*) > 1) x`;
     expect(n).toBe(0);
     const events = await sql`select type from agent_events where project_id = ${projectId}`;
-    for (const t of ["project.started", "research.started", "contact.discovered", "contact.verified", "draft.created", "checkpoint.saved", "project.paused", "project.resumed", "draft.uploaded"]) {
+    for (const t of ["project.started", "research.started", "contact.discovered", "research.result", "draft.created", "checkpoint.saved", "project.paused", "project.resumed", "draft.uploaded"]) {
       expect(events.map((e) => e.type)).toContain(t);
     }
   });

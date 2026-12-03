@@ -15,7 +15,7 @@ export class OpenAIResponsesProvider implements AIProvider {
 
   getCapabilities(): Capabilities {
     return {
-      persistentSessions: true, resumeSessions: true, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true,
+      persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true,
       usageReporting: "provider_reported_tokens", costReporting: "application_estimated", subscriptionBased: false,
       unsupported: ["Remaining account balance is not exposed by the API", "Live token streaming is not used (events are emitted per tool call after each response)"],
     };
@@ -58,12 +58,12 @@ export class OpenAIResponsesProvider implements AIProvider {
       model,
       instructions: req.instructions,
       input: req.input,
-      store: true,
+      // Atlas keeps its own state (discovery queue, checkpoints); nothing needs to be stored at OpenAI.
+      store: false,
       text: { format: { type: "json_schema", name: req.schemaName, schema: req.schema, strict: true } },
     };
     if (req.webSearch) body.tools = [{ type: "web_search" }];
     if (req.reasoningEffort && /^(gpt-5|o\d)/.test(model)) body.reasoning = { effort: req.reasoningEffort };
-    if (req.sessionId) body.previous_response_id = req.sessionId;
 
     const j = await this.req("/responses", { method: "POST", body: JSON.stringify(body), signal: req.signal });
     if (j.status && j.status !== "completed") {

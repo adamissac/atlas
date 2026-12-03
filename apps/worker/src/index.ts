@@ -52,8 +52,9 @@ async function runJob(job: Job) {
       shouldAbort: async () => {
         if (ac.signal.aborted || stopping) return true;
         if (job.type !== "project.step") return false;
-        const [r] = await sql`select status from ai_runs where id = ${job.payload.runId as string}`;
-        return !r || !["queued", "running"].includes(r.status);
+        const [r] = await sql`select status, generation from ai_runs where id = ${job.payload.runId as string}`;
+        const gen = job.payload.generation as number | undefined;
+        return !r || !["queued", "running"].includes(r.status) || (gen !== undefined && r.generation !== gen);
       },
     });
     await completeJob(sql, job.id, WORKER_ID);

@@ -19,26 +19,23 @@ export async function startProject(sql: Sql, workspaceId: string, projectId: str
     if (run && ["queued", "running"].includes(run.status)) return run.id as string;
     if (run && run.status === "paused") {
       assertTransition("run", RunTransitions, run.status, "queued");
-      await tx`update ai_runs set status = 'queued', stop_reason = null, checkpoint = checkpoint - 'started_at' where id = ${run.id}`;
+      // New generation: any step job queued before the pause is now stale and exits without writing.
+      [run] = await tx`update ai_runs set status = 'queued', stop_reason = null, generation = generation + 1,
+        checkpoint = checkpoint - 'started_at' - 'step_owner' - 'step_owner_until' where id = ${run.id} returning *`;
       await emitEvent(tx, { workspaceId, projectId, runId: run.id, type: "project.resumed", message: `Resumed from checkpoint (step ${run.step_count})` });
     } else if (!run) {
-      [run] = await tx`insert into ai_runs (workspace_id, project_id, provider, model, status, checkpoint)
+      // Progress lives in project_candidates / discovery_frontier, so a new run continues where the last one stopped.
+      [run] = await tx`insert into ai_runs (workspace_id, project_id, provider, model, status, checkpoint, generation)
         values (${workspaceId}, ${projectId}, ${p.execution_config.provider}, ${p.execution_config.model || null}, 'queued',
-          ${tx.json(await carryOverCheckpoint(tx, projectId))}) returning *`;
+          ${tx.json({ step: 0, qualified: 0, exhausted: false })}, 1) returning *`;
       await emitEvent(tx, { workspaceId, projectId, runId: run.id, type: "project.started", message: `Agent run started with ${p.execution_config.provider.replace("_", " ")}` });
     }
     if (p.status !== "active") {
       await tx`update projects set status = 'active', updated_at = now() where id = ${projectId}`;
     }
-    await enqueue(tx, { workspaceId, projectId, type: "project.step", payload: { runId: run.id }, idempotencyKey: `step:${run.id}:${run.step_count + 1}:${Date.now()}` });
+    await enqueue(tx, { workspaceId, projectId, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${run.step_count + 1}` });
     return run.id as string;
   });
-}
-
-/** A new run continues from what previous runs learned (seen candidates), so nothing is re-researched. */
-async function carryOverCheckpoint(sql: Db, projectId: string) {
-  const seen = await sql`select c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id where pc.project_id = ${projectId}`;
-  return { step: 0, seen: seen.map((s) => s.full_name), qualified: 0, exhausted: false };
 }
 
 export async function pauseProject(sql: Sql, workspaceId: string, projectId: string, reason = "Paused by user") {
@@ -46,7 +43,7 @@ export async function pauseProject(sql: Sql, workspaceId: string, projectId: str
     await getProject(tx, workspaceId, projectId);
     const run = await getLiveRun(tx, projectId);
     if (run && run.status !== "paused") {
-      await tx`update ai_runs set status = 'paused', stop_reason = ${reason} where id = ${run.id}`;
+      await tx`update ai_runs set status = 'paused', stop_reason = ${reason}, generation = generation + 1 where id = ${run.id}`;
     }
     await cancelProjectJobs(tx, projectId);
     await setProjectStatus(tx, workspaceId, projectId, "paused").catch(() => {});
@@ -58,7 +55,7 @@ export async function cancelRun(sql: Sql, workspaceId: string, projectId: string
   await sql.begin(async (tx) => {
     const run = await getLiveRun(tx, projectId);
     if (!run) return;
-    await tx`update ai_runs set status = 'cancelled', stop_reason = 'Cancelled by user', ended_at = now() where id = ${run.id}`;
+    await tx`update ai_runs set status = 'cancelled', stop_reason = 'Cancelled by user', ended_at = now(), generation = generation + 1 where id = ${run.id}`;
     await cancelProjectJobs(tx, projectId);
     await tx`update projects set status = 'paused', updated_at = now() where id = ${projectId} and status = 'active'`;
     await emitEvent(tx, { workspaceId, projectId, runId: run.id, type: "run.cancelled", message: "Execution cancelled" });

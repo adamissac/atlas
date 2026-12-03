@@ -10,7 +10,7 @@ const NAMES = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
 export class SimulatedProvider implements AIProvider {
   readonly id = "simulated" as const;
   calls = 0;
-  failNext: null | "rate_limit" | "bad_output" = null;
+  failNext: null | "rate_limit" | "bad_output" | "email_error" = null;
 
   getCapabilities(): Capabilities {
     return { persistentSessions: true, resumeSessions: true, streamingEvents: true, structuredOutput: true, webSearch: false, interrupt: true, usageReporting: "none", costReporting: "none", subscriptionBased: false, unsupported: ["Produces fictional data for testing only"] };
@@ -28,6 +28,11 @@ export class SimulatedProvider implements AIProvider {
       const { AIProviderError } = await import("./types");
       throw new AIProviderError("Simulated rate limit", "rate_limit", 60);
     }
+    if (f === "email_error" && req.schemaName !== "personalized_email") this.failNext = f; // keep it for the email call
+    if (f === "email_error" && req.schemaName === "personalized_email") {
+      const { AIProviderError } = await import("./types");
+      throw new AIProviderError("Simulated generation failure", "other");
+    }
     await req.onEvent?.({ type: "tool.web_search", message: "Simulated search (no network)" });
     const session = req.sessionId ?? `sim-${Math.random().toString(36).slice(2, 10)}`;
     let output: unknown;
@@ -39,6 +44,7 @@ export class SimulatedProvider implements AIProvider {
       output = {
         search_summary: `Simulated search returned ${n} candidates`,
         exhausted: seen + n >= total,
+        sources_to_explore: seen === 0 ? [{ kind: "institution", name: "Simulated University", url: "https://example.edu" }, { kind: "lab", name: "Simulated Optimization Lab", url: null }] : [],
         candidates: Array.from({ length: n }, (_, i) => {
           const k = seen + i + 1;
           const nm = NAMES[(k - 1) % NAMES.length];

@@ -1,59 +1,147 @@
-import { lookup } from "node:dns/promises";
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { normalizeName, normalizeOrg } from "../domain/normalize";
 
 /**
- * Independent, deterministic verification of AI-reported facts: Atlas itself fetches the cited page and
- * checks that the email address / name actually appears there. Results are stored per claim.
+ * Independent, deterministic verification of AI-reported facts. Atlas fetches the cited pages itself and checks
+ * that the person, their affiliation, their email address and their papers actually appear there. The model's
+ * own claims are never taken as verification.
  */
 
 export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string };
 
+const MAX_BYTES = 2_000_000;
+const CACHE_MAX = 200;
+const CACHE_TTL = 10 * 60_000;
 const cache = new Map<string, { at: number; text: string | null; error?: string }>();
 
 export function isPrivateAddress(ip: string) {
   const v = ip.toLowerCase().replace(/^::ffff:/, ""); // IPv4-mapped IPv6
   return /^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|192\.0\.0\.|198\.1[89]\.|22[4-9]\.|2[3-5]\d\.)/.test(v)
-    || v === "::" || v === "::1" || /^(fc|fd|fe[89ab])/.test(v);
+    || v === "::" || v === "::1" || /^(fc|fd|fe[89ab])/.test(v) || /^64:ff9b:/.test(v);
 }
 
-/** Throws unless every address the host resolves to is public. */
-async function assertPublicHost(u: URL) {
+function assertPublicUrl(u: URL) {
   if (!/^https?:$/.test(u.protocol)) throw new Error("unsupported protocol");
   if (u.username || u.password) throw new Error("credentials in URL not allowed");
   const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (/^localhost$|\.localhost$|\.local$|\.internal$/i.test(host)) throw new Error("private address blocked");
-  const addrs = isIP(host) ? [host] : (await lookup(host, { all: true })).map((a) => a.address);
-  if (!addrs.length || addrs.some(isPrivateAddress)) throw new Error("private address blocked");
+  if (/^localhost$|\.localhost$|\.local$|\.internal$|\.home\.arpa$/i.test(host)) throw new Error("private address blocked");
+  if (isIP(host) && isPrivateAddress(host)) throw new Error("private address blocked");
+}
+
+/**
+ * DNS lookup used for the actual socket connection. Every resolved address is checked, and the socket connects
+ * to exactly the address that was checked, so DNS rebinding between "check" and "connect" is impossible.
+ */
+export function safeLookup(hostname: string, options: object, cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void) {
+  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return cb(err, "");
+    const list = addresses as LookupAddress[];
+    if (!list.length || list.some((a) => isPrivateAddress(a.address))) {
+      return cb(Object.assign(new Error("private address blocked"), { code: "EPRIVATE" }), "");
+    }
+    if ((options as { all?: boolean }).all) return cb(null, list);
+    cb(null, list[0].address, list[0].family);
+  });
+}
+
+function proxyConfigured() {
+  return !!(process.env.HTTPS_PROXY || process.env.https_proxy);
+}
+
+type Fetched = { status: number; location: string | null; type: string; body: Buffer };
+
+/** Reads at most MAX_BYTES and then stops the download. */
+async function readBounded(chunks: AsyncIterable<Uint8Array>, onLimit: () => void) {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const c of chunks) {
+    const b = Buffer.from(c);
+    parts.push(b.subarray(0, Math.max(0, MAX_BYTES - size)));
+    size += b.length;
+    if (size >= MAX_BYTES) { onLimit(); break; }
+  }
+  return Buffer.concat(parts);
+}
+
+const HEADERS = { "User-Agent": "Mozilla/5.0 (compatible; AtlasResearchVerifier/1.0)", Accept: "text/html,application/xhtml+xml,text/plain,application/xml;q=0.9" };
+
+/** Direct connection with the address pinned by safeLookup. Used on a normal machine (no proxy). */
+function fetchPinned(u: URL, signal: AbortSignal): Promise<Fetched> {
+  return new Promise((resolve, reject) => {
+    const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, { method: "GET", headers: HEADERS, lookup: safeLookup as never, signal }, (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      const type = String(res.headers["content-type"] ?? "");
+      if (status >= 300 && status < 400) { res.resume(); return resolve({ status, location: res.headers.location ?? null, type, body: Buffer.alloc(0) }); }
+      if (!/text|html|xml|json/.test(type)) { res.destroy(); return resolve({ status, location: null, type, body: Buffer.alloc(0) }); }
+      readBounded(res, () => res.destroy()).then((body) => resolve({ status, location: null, type, body }), reject);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
+ * Through an explicitly configured egress proxy (e.g. a sandbox whose only network path is a proxy). The proxy
+ * resolves DNS, so the address can't be pinned here; the URL is still checked and the body still bounded.
+ */
+async function fetchViaProxy(u: URL, signal: AbortSignal): Promise<Fetched> {
+  const r = await fetch(u, { headers: HEADERS, redirect: "manual", signal });
+  const type = r.headers.get("content-type") ?? "";
+  if (r.status >= 300 && r.status < 400) return { status: r.status, location: r.headers.get("location"), type, body: Buffer.alloc(0) };
+  if (!r.body || !/text|html|xml|json/.test(type)) { await r.body?.cancel(); return { status: r.status, location: null, type, body: Buffer.alloc(0) }; }
+  const reader = r.body as unknown as AsyncIterable<Uint8Array>;
+  return { status: r.status, location: null, type, body: await readBounded(reader, () => void r.body?.cancel().catch(() => {})) };
+}
+
+function remember(url: string, v: { text: string | null; error?: string }) {
+  cache.delete(url);
+  cache.set(url, { at: Date.now(), ...v });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+  return v;
 }
 
 /** SSRF-safe fetch of public http(s) pages only, text up to 2 MB. Every redirect hop is re-validated. */
 export async function fetchPublicPage(url: string, timeoutMs = 12_000): Promise<{ text: string | null; error?: string }> {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
-  let res: { text: string | null; error?: string };
+  if (hit && Date.now() - hit.at < CACHE_TTL) return hit;
   try {
     let u = new URL(url);
     const signal = AbortSignal.timeout(timeoutMs);
-    let r: Response | null = null;
+    const get = proxyConfigured() ? fetchViaProxy : fetchPinned;
     for (let hop = 0; hop <= 5; hop++) {
-      await assertPublicHost(u);
-      r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; AtlasResearchVerifier/1.0)", Accept: "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.5" }, redirect: "manual", signal });
-      if (r.status < 300 || r.status >= 400) break;
-      const loc = r.headers.get("location");
-      if (!loc) break;
-      if (hop === 5) throw new Error("too many redirects");
-      u = new URL(loc, u);
+      assertPublicUrl(u);
+      const r = await get(u, signal);
+      if (r.status >= 300 && r.status < 400 && r.location) {
+        if (hop === 5) throw new Error("too many redirects");
+        u = new URL(r.location, u);
+        continue;
+      }
+      if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`);
+      if (!/text|html|xml|json/.test(r.type)) throw new Error(`non-text content (${r.type.split(";")[0]})`);
+      return remember(url, { text: r.body.toString("utf8") });
     }
-    if (!r || !r.ok) throw new Error(`HTTP ${r?.status ?? "?"}`);
-    const type = r.headers.get("content-type") ?? "";
-    if (!/text|html|xml|json/.test(type)) throw new Error(`non-text content (${type.split(";")[0]})`);
-    const buf = Buffer.from(await r.arrayBuffer()).subarray(0, 2_000_000);
-    res = { text: buf.toString("utf8") };
+    throw new Error("too many redirects");
   } catch (e) {
-    res = { text: null, error: (e as Error).message };
+    const err = e as NodeJS.ErrnoException & { cause?: { code?: string; message?: string } };
+    const msg = err.code === "EPRIVATE" || err.cause?.code === "EPRIVATE" ? "private address blocked" : err.cause?.message ?? err.message;
+    return remember(url, { text: null, error: msg });
   }
-  cache.set(url, { at: Date.now(), ...res });
-  return res;
+}
+
+/** Visible text of an HTML page, lowercased, accents removed, whitespace collapsed. */
+export function pageText(html: string) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/&amp;/g, "&")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ");
 }
 
 /** Recognise common obfuscations: "name [at] dept [dot] edu", HTML entities, mailto. */
@@ -73,18 +161,94 @@ export function pageContainsEmail(html: string, email: string) {
   return re.test(text);
 }
 
-export async function verifyEmailOnPage(email: string, url: string | null): Promise<VerificationResult> {
-  if (!url) return { status: "unverified", detail: "No source URL provided for the email address." };
-  const p = await fetchPublicPage(url);
-  if (!p.text) return { status: "partially_verified", detail: `Could not fetch source (${p.error}); verify manually.` };
-  return pageContainsEmail(p.text, email)
-    ? { status: "verified", detail: `Address found on ${new URL(url).hostname}.` }
+/** "jane q. doe" → first "jane", last "doe". Initials and honorifics are ignored. */
+function nameParts(fullName: string) {
+  const tokens = normalizeName(fullName).split(/[\s-]+/).filter((t) => t.length > 1);
+  return { first: tokens[0] ?? "", last: tokens[tokens.length - 1] ?? "" };
+}
+
+/** Full name match: first and last name both present, close together, in either order ("Doe, Jane"). */
+export function textMentionsPerson(text: string, fullName: string) {
+  const { first, last } = nameParts(fullName);
+  if (!first || !last || first === last) return { full: false, lastOnly: !!last && new RegExp(`\\b${last}\\b`).test(text) };
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const near = new RegExp(`\\b${esc(first)}\\b.{0,40}?\\b${esc(last)}\\b|\\b${esc(last)}\\b,?.{0,5}?\\b${esc(first)}\\b`);
+  return { full: near.test(text), lastOnly: new RegExp(`\\b${esc(last)}\\b`).test(text) };
+}
+
+/** Registrable-ish domain ("cc.gatech.edu" → "gatech.edu"). Good enough for .edu/.com/.org and ac.uk style. */
+export function baseDomain(host: string) {
+  const parts = host.toLowerCase().replace(/^www\./, "").split(".");
+  const n = /^(ac|co|edu|gov|org)$/.test(parts[parts.length - 2] ?? "") && parts.length > 2 ? 3 : 2;
+  return parts.slice(-n).join(".");
+}
+
+function mentionsOrg(text: string, org: string) {
+  const n = normalizeOrg(org);
+  if (n && text.includes(n)) return true;
+  const raw = org.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  return raw.length > 2 && text.includes(raw);
+}
+
+/**
+ * Person verification: the cited profile page must show the full name AND the affiliation (named on the page,
+ * or the page is on the same institutional domain as the person's published email).
+ */
+export async function verifyPerson(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult> {
+  const p = await fetchPublicPage(c.profileUrl);
+  if (!p.text) return { status: "unverified", detail: `Could not open the profile page (${p.error}).` };
+  const text = pageText(p.text);
+  const name = textMentionsPerson(text, c.fullName);
+  const host = baseDomain(new URL(c.profileUrl).hostname);
+  const affiliation = mentionsOrg(text, c.organization) || (!!c.email && baseDomain(c.email.split("@")[1] ?? "") === host);
+  if (name.full && affiliation) return { status: "verified", detail: `Name and affiliation found on ${new URL(c.profileUrl).hostname}.` };
+  if (name.full) return { status: "partially_verified", detail: `Name found on ${host}, but the affiliation “${c.organization}” was not confirmed.` };
+  if (name.lastOnly) return { status: "partially_verified", detail: "Only the last name appears on the page." };
+  return { status: "unverified", detail: "Name not found on the cited page." };
+}
+
+/** Email verification: the address must be published on the cited page (or on the profile page). */
+export async function verifyEmailOnPage(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult> {
+  const urls = [...new Set([url, profileUrl].filter(Boolean) as string[])];
+  if (!urls.length) return { status: "unverified", detail: "No source URL provided for the email address." };
+  const errors: string[] = [];
+  for (const u of urls) {
+    const p = await fetchPublicPage(u);
+    if (!p.text) { errors.push(String(p.error)); continue; }
+    if (pageContainsEmail(p.text, email)) return { status: "verified", detail: `Address found on ${new URL(u).hostname}.` };
+  }
+  return errors.length === urls.length
+    ? { status: "unverified", detail: `Could not open the source (${errors[0]}); not verified.` }
     : { status: "unverified", detail: "Address NOT found on the cited page." };
 }
 
+/** Publication verification: the cited page must show the paper's title and the person's last name. */
+export async function verifyPublication(p: { title: string; url: string }, authorName: string): Promise<VerificationResult> {
+  const page = await fetchPublicPage(p.url);
+  if (!page.text) return { status: "unverified", detail: `Could not open (${page.error}).` };
+  const text = pageText(page.text);
+  const title = pageText(p.title).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const flat = text.replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ");
+  const head = title.split(" ").slice(0, 8).join(" ");
+  const titleFound = !!head && flat.includes(head);
+  const author = textMentionsPerson(text, authorName);
+  if (titleFound && (author.full || author.lastOnly)) return { status: "verified", detail: `Title and author found on ${new URL(p.url).hostname}.` };
+  if (titleFound) return { status: "partially_verified", detail: "Title found, author not confirmed." };
+  return { status: "unverified", detail: "Title not found on the cited page." };
+}
+
+/** Kept for callers that only need a name check. */
 export async function verifyNameOnPage(fullName: string, url: string): Promise<VerificationResult> {
   const p = await fetchPublicPage(url);
-  if (!p.text) return { status: "partially_verified", detail: `Could not fetch (${p.error}).` };
-  const last = fullName.trim().split(/\s+/).pop()!.toLowerCase();
-  return p.text.toLowerCase().includes(last) ? { status: "verified", detail: "Name appears on the page." } : { status: "unverified", detail: "Name not found on the page." };
+  if (!p.text) return { status: "unverified", detail: `Could not fetch (${p.error}).` };
+  const m = textMentionsPerson(pageText(p.text), fullName);
+  return m.full ? { status: "verified", detail: "Full name appears on the page." } : m.lastOnly ? { status: "partially_verified", detail: "Only the last name appears." } : { status: "unverified", detail: "Name not found on the page." };
+}
+
+/** Test helpers. */
+export function clearPageCache() {
+  cache.clear();
+}
+export function pageCacheSize() {
+  return cache.size;
 }

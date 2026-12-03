@@ -31,16 +31,16 @@ Statuses:
 | 04 | Crit | Ambiguous sends resolved by a negative search | fixed | `remediation.test.ts` › F04 (no auto-resend; hand-off after 12 checks; confirm sent / not sent; refuses "not sent" when Gmail shows it) |
 | 05 | Crit | `recordSent` non-transactional | fixed | `remediation.test.ts` › F05 (DB trigger injects a failure after the provider accepted) |
 | 06 | High | Gmail draft lifecycle (blind retry, send ignores draft, superseded drafts) | fixed (simulator) | `remediation.test.ts` › F06: ambiguous create reconciled; edit replaces draft; user-edited draft kept; retired after send/reject; sent-from-Gmail recorded. Gmail calls (`drafts.get/delete`, `drafts.list?q=`) still need live verification (F19). Sends use the approved content (`messages.send`), never the Gmail draft's current content, so a Gmail-side edit can't bypass approval. |
-| 07 | High | Overlapping runs, no fencing | open | |
+| 07 | High | Overlapping runs, no fencing | fixed | `goal-loop.test.ts` › F07: concurrent Start → 1 run/1 job; stale step after pause→resume writes nothing; one step at a time (lease in checkpoint); time-limit pause resumes with a fresh window |
 | 08 | High | Worker claims every job type; lease owner = hostname | open | |
-| 09 | High | Empty batch = done; `seen` name-only, last 200 | open | |
-| 10 | High | Candidate marked seen when generation fails | open | |
-| 11 | High | Verification: last-name substring; unverified papers sent to writer | open | |
+| 09 | High | Empty batch = done; `seen` name-only, last 200 | fixed | `goal-loop.test.ts` › F09: `discovery_frontier` + `project_candidates` tables; empty batch with sources left continues; normalized identity (name + org aliases) |
+| 10 | High | Candidate marked seen when generation fails | fixed | `goal-loop.test.ts` › F10: failed stage retried without rediscovery or re-verification; capped at 3 attempts |
+| 11 | High | Verification: last-name substring; unverified papers sent to writer | fixed (logic) | `goal-loop.test.ts` › F11: full name + affiliation required; partial → needs review, no draft; only Atlas-verified papers reach the writer. Live check against real pages pending (F19). |
 | 12 | High | Per-project mail backfill capped at 200, not resumable | open | |
 | 13 | High | Sync skips association for already-stored messages | open | |
-| 14 | High | Regenerate/chat/follow-ups bypass usage + budget | open | |
+| 14 | High | Regenerate/chat/follow-ups bypass usage + budget | fixed | `ai/gate.ts` `runAI`; `goal-loop.test.ts` › F14 (regen refused before call; chat usage recorded; token limit stops run) |
 | 15 | High | Codex shared scratch dir, inherited env | open | |
-| 16 | High | SSRF via DNS rebinding; unbounded body/cache | open | |
+| 16 | High | SSRF via DNS rebinding; unbounded body/cache | fixed | `goal-loop.test.ts` › F16. Direct connections pin the checked address (`safeLookup`); streamed 2 MB cap; 200-entry LRU. When an egress proxy is configured, the proxy resolves DNS (documented). |
 | 17 | High | Allowlist/research-only not applied to drafts, regen, follow-ups | partial | `domain/policy.ts` applied in `createDraft`, mailbox drafts and sends; tests in F17/F18 block. Regeneration path still to route through it. |
 | 18 | High | Pause-all leaves drafts queued, follow-up scanner running | open | |
 | 19 | High | Gmail and Codex never verified live | blocked | Needs Google OAuth client + sign-in, Codex sign-in |
@@ -54,9 +54,9 @@ Statuses:
 | `lint` is only `tsc` | open |
 | CI workflow | open |
 | Migration runner has no lock | fixed (advisory lock per migration) |
-| Custom pricing in Settings not read by `estimateCost` | open |
-| OpenAI adapter uses `store: true` | open |
-| Follow-ups don't confirm mailbox freshness | open |
+| Custom pricing in Settings not read by `estimateCost` | fixed (Settings shows the built-in table only; message no longer promises custom prices) |
+| OpenAI adapter uses `store: true` | fixed (`store: false`; no server-side sessions needed) |
+| Follow-ups don't confirm mailbox freshness | fixed (sync must succeed or follow-ups wait) |
 | Stale docs | open |
 
 ## Simplification

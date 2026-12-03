@@ -1,0 +1,307 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Sql } from "../src/db/client";
+import { freshDb } from "./helpers";
+import { createOwner } from "../src/domain/auth";
+import { createProject, updateProject } from "../src/domain/projects";
+import { connectSimulatedAccount } from "../src/email/accounts";
+import { startProject, pauseProject } from "../src/workflow/runs";
+import { handleJob } from "../src/workflow/handlers";
+import { RetryLater, type Job } from "../src/workflow/queue";
+import { MAX_CANDIDATE_ATTEMPTS, type Verifier } from "../src/workflow/goal-loop";
+import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../src/ai/types";
+import { BudgetExceededError } from "../src/ai/gate";
+import { createDraft, type Validation } from "../src/domain/drafts";
+import { clearPageCache, fetchPublicPage, pageCacheSize, safeLookup, textMentionsPerson, pageText } from "../src/research/verify";
+
+let sql: Sql;
+let ws: string;
+let user: string;
+let accountId: string;
+const ok: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+
+function cand(name: string, org = "Georgia Institute of Technology", email: string | null = `${name.split(" ").pop()!.toLowerCase()}@gatech.edu`) {
+  return {
+    full_name: name, organization: org, department: "School of Computing", role: "Professor",
+    profile_url: `https://www.cc.gatech.edu/people/${name.replace(/\W+/g, "-").toLowerCase()}`, email, email_source_url: email ? `https://www.cc.gatech.edu/people/${name.replace(/\W+/g, "-").toLowerCase()}` : null,
+    research_interests: ["robot learning"], publications: [{ title: "A Real Paper Title", url: "https://arxiv.org/abs/0000.00001", year: 2025, venue: "ICML", summary: "summary" }],
+    claims: [], relevance_score: 90, alignment_rationale: "fits", eligibility_notes: null, remote_notes: null, opportunity_type: "speculative",
+  };
+}
+
+/** A scripted AI provider: research answers come from a queue; email generation can be made to fail. */
+class Scripted implements AIProvider {
+  readonly id = "simulated" as const;
+  research: unknown[] = [];
+  emailFailures = 0;
+  calls: { schema: string; input: string }[] = [];
+  getCapabilities() { return { persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true, usageReporting: "none" as const, costReporting: "none" as const, subscriptionBased: false, unsupported: [] }; }
+  async validateConnection() { return { ok: true, detail: "scripted" }; }
+  async execute(req: ExecuteRequest): Promise<ExecuteResult> {
+    this.calls.push({ schema: req.schemaName, input: req.input });
+    let output: unknown;
+    if (req.schemaName === "research_candidates") output = this.research.shift() ?? { search_summary: "nothing", exhausted: true, sources_to_explore: [], candidates: [] };
+    else if (req.schemaName === "personalized_email") {
+      if (this.emailFailures-- > 0) throw new AIProviderError("model returned garbage", "other");
+      output = { subject: "Undergraduate research question", body: "Dear Professor, I have a question about your research area. ".repeat(6), personalization_points: [], profile_facts_used: [], rationale: "r" };
+    } else output = { reply: "ok", suggested_permanent_change: null };
+    return { output, rawText: "", sessionId: null, model: "scripted", usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 0, reasoning_tokens: 0 }, usageSource: "provider_reported", toolCalls: 0, durationMs: 1 };
+  }
+  count(schema: string) { return this.calls.filter((c) => c.schema === schema).length; }
+}
+
+const allVerified: Verifier = {
+  person: async () => ({ status: "verified", detail: "ok" }),
+  email: async () => ({ status: "verified", detail: "ok" }),
+  publication: async () => ({ status: "verified", detail: "ok" }),
+};
+
+async function newProject(extra: Record<string, unknown> = {}) {
+  return createProject(sql, ws, user, {
+    title: `P${Math.random()}`, master_prompt: "find robotics professors",
+    email_config: { account_id: accountId } as never,
+    execution_config: { provider: "simulated", max_candidates_per_step: 2, max_steps_per_run: 20, ...extra } as never,
+  });
+}
+/** Claim the oldest queued step job of one project and run it (what the worker does). */
+async function claimStep(projectId: string) {
+  const [j] = await sql<Job[]>`update workflow_jobs set status = 'running', locked_by = 'test', attempts = attempts + 1, lease_expires_at = now() + interval '1 minute'
+    where id = (select id from workflow_jobs where project_id = ${projectId} and type = 'project.step' and status = 'queued' order by created_at limit 1) returning *`;
+  return j ?? null;
+}
+async function runStep(projectId: string, provider: AIProvider, verifier: Verifier = allVerified, job?: Job | null) {
+  const j = job ?? (await claimStep(projectId));
+  if (!j) return false;
+  await handleJob(sql, j, { provider, verifier });
+  await sql`update workflow_jobs set status = 'succeeded' where id = ${j.id} and status = 'running'`;
+  return true;
+}
+const run = async (projectId: string) => (await sql`select * from ai_runs where project_id = ${projectId} order by created_at desc limit 1`)[0];
+const research = (candidates: unknown[], o: { exhausted?: boolean; sources?: unknown[] } = {}) => ({ search_summary: "s", exhausted: o.exhausted ?? false, sources_to_explore: o.sources ?? [], candidates });
+
+beforeAll(async () => {
+  sql = await freshDb();
+  ({ userId: user, workspaceId: ws } = await createOwner(sql, { email: "loop@example.com", password: "correct horse battery", name: "Loop" }));
+  accountId = await connectSimulatedAccount(sql, ws, "loop@simulated.test");
+});
+afterAll(async () => sql?.end());
+
+describe("F07 one run, one step at a time, fenced by generation", () => {
+  it("concurrent Start clicks create one run and one step job", async () => {
+    const p = await newProject();
+    await Promise.all([startProject(sql, ws, p), startProject(sql, ws, p), startProject(sql, ws, p)]);
+    expect((await sql`select 1 from ai_runs where project_id = ${p}`).length).toBe(1);
+    expect((await sql`select 1 from workflow_jobs where project_id = ${p} and type = 'project.step' and status = 'queued'`).length).toBe(1);
+  });
+
+  it("a step queued before pause → resume does nothing; the new one continues", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Ada Lovelace")]));
+    await startProject(sql, ws, p);
+    const stale = await claimStep(p);
+    await pauseProject(sql, ws, p);
+    await sql`update workflow_jobs set status = 'running' where id = ${stale!.id}`; // a worker had already claimed it
+    await startProject(sql, ws, p);
+    await runStep(p, ai, allVerified, stale);
+    expect(ai.calls).toHaveLength(0);
+    expect((await run(p)).step_count).toBe(0);
+    await runStep(p, ai);
+    expect((await run(p)).step_count).toBe(1);
+    expect(ai.count("research_candidates")).toBe(1);
+  });
+
+  it("two step jobs of the same run never execute at the same time", async () => {
+    const p = await newProject();
+    await startProject(sql, ws, p);
+    const r = await run(p);
+    await sql`update ai_runs set checkpoint = checkpoint || ${sql.json({ step_owner: "another-job", step_owner_until: Date.now() + 60_000 })} where id = ${r.id}`;
+    const j = await claimStep(p);
+    await expect(handleJob(sql, j!, { provider: new Scripted(), verifier: allVerified })).rejects.toBeInstanceOf(RetryLater);
+  });
+
+  it("a run paused by its time limit resumes with a fresh window", async () => {
+    const p = await newProject({ max_runtime_minutes: 1 });
+    const ai = new Scripted();
+    await startProject(sql, ws, p);
+    const r = await run(p);
+    await sql`update ai_runs set checkpoint = checkpoint || ${sql.json({ started_at: new Date(Date.now() - 5 * 60_000).toISOString() })}, status = 'running' where id = ${r.id}`;
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("paused");
+    ai.research.push(research([cand("Grace Hopper")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect((await run(p)).step_count).toBe(1);
+  });
+});
+
+describe("F09 persistent discovery frontier", () => {
+  it("an empty batch with sources left is not 'done'; exhaustion needs an empty frontier", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Alan Turing")], { sources: [{ kind: "institution", name: "MIT", url: null }, { kind: "lab", name: "Robot Learning Lab", url: null }] }));
+    ai.research.push(research([])); // focus MIT: nothing new
+    ai.research.push(research([])); // focus lab: nothing new
+    ai.research.push(research([], { exhausted: true }));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect((await sql`select label from discovery_frontier where project_id = ${p} order by label`).map((r) => r.label)).toEqual(["MIT", "Robot Learning Lab"]);
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("running"); // no new people, but a source remains
+    expect(ai.calls.at(-1)!.input).toMatch(/FOCUS THIS STEP ON: (MIT|Robot Learning Lab)/);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("completed");
+    expect((await sql`select status from discovery_frontier where project_id = ${p}`).every((r) => r.status === "exhausted")).toBe(true);
+  });
+
+  it("the same person is recognised across name and affiliation spellings", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Dr. Jane Doe", "Georgia Tech", null), cand("Jane Doe", "Georgia Institute of Technology", null)]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect((await sql`select 1 from project_candidates where project_id = ${p}`).length).toBe(1);
+    // and the next research prompt tells the agent who is already known
+    ai.research.push(research([]));
+    await runStep(p, ai);
+    expect(ai.calls.at(-1)!.input).toContain("ALREADY_SEEN_COUNT: 1");
+    expect(ai.calls.at(-1)!.input).toContain("Dr. Jane Doe");
+  });
+});
+
+describe("F10 failed candidates resume without rediscovery", () => {
+  it("a generation failure keeps the candidate and retries only the drafting stage", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Barbara Liskov", "Massachusetts Institute of Technology", "liskov@csail.mit.edu")]));
+    ai.emailFailures = 1;
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    let [c] = await sql`select * from project_candidates where project_id = ${p}`;
+    expect(c).toMatchObject({ stage: "failed", attempts: 1 });
+    expect(c.payload.verification.person.status).toBe("verified");
+
+    let verifyCalls = 0;
+    const counting: Verifier = { ...allVerified, person: async () => { verifyCalls++; return { status: "verified", detail: "ok" }; } };
+    await runStep(p, ai, counting);
+    expect(ai.count("research_candidates")).toBe(1); // no rediscovery
+    expect(verifyCalls).toBe(0); // verification is not repeated either
+    [c] = await sql`select * from project_candidates where project_id = ${p}`;
+    expect(c.stage).toBe("drafted");
+    expect((await sql`select 1 from email_drafts where project_id = ${p}`).length).toBe(1);
+  });
+
+  it("gives up after the retry limit instead of looping", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Edsger Dijkstra", "University of Texas", "ewd@cs.utexas.edu")]));
+    ai.emailFailures = 99;
+    await startProject(sql, ws, p);
+    for (let i = 0; i < MAX_CANDIDATE_ATTEMPTS + 1; i++) await runStep(p, ai);
+    const [c] = await sql`select stage, attempts from project_candidates where project_id = ${p}`;
+    expect(c).toMatchObject({ stage: "failed", attempts: MAX_CANDIDATE_ATTEMPTS });
+    expect(ai.count("personalized_email")).toBe(MAX_CANDIDATE_ATTEMPTS);
+  });
+});
+
+describe("F11 verification decides, not the model", () => {
+  it("partial identity is not qualified and gets no draft", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Claude Shannon", "Bell Labs", "shannon@bell-labs.com")]));
+    const partial: Verifier = { ...allVerified, person: async () => ({ status: "partially_verified", detail: "Only the last name appears on the page." }) };
+    await startProject(sql, ws, p);
+    await runStep(p, ai, partial);
+    const [c] = await sql`select stage, payload from project_candidates where project_id = ${p}`;
+    expect(c.stage).toBe("needs_review");
+    expect(c.payload.qualified).toBe(false);
+    expect(ai.count("personalized_email")).toBe(0);
+  });
+
+  it("unverified papers are never given to the writer", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("John McCarthy", "Stanford University", "jmc@stanford.edu")]));
+    const noPapers: Verifier = { ...allVerified, publication: async () => ({ status: "unverified", detail: "Title not found" }) };
+    await startProject(sql, ws, p);
+    await runStep(p, ai, noPapers);
+    const prompt = ai.calls.find((c) => c.schema === "personalized_email")!.input;
+    expect(prompt).not.toContain("A Real Paper Title");
+    expect(prompt).toContain("Do NOT name or describe any specific paper");
+    const [item] = await sql`select verification_status from research_items where project_id = ${p} and kind = 'publication'`;
+    expect(item.verification_status).toBe("unverified");
+  });
+
+  it("full-name matching rejects a last name alone", () => {
+    const text = pageText("<h1>Prof. Jane   Doe</h1><p>School of Computing</p>");
+    expect(textMentionsPerson(text, "Jane Doe").full).toBe(true);
+    expect(textMentionsPerson(text, "Doe, Jane").full).toBe(true);
+    expect(textMentionsPerson(pageText("<p>John Doe and Mary Smith</p>"), "Jane Doe")).toEqual({ full: false, lastOnly: true });
+  });
+});
+
+describe("F14 one AI gate for every path", () => {
+  it("regeneration on the paid API without a budget is refused before any call", async () => {
+    const p = await newProject();
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: p, contactId: null, kind: "initial", to: "gate@example.edu", subject: "s", body: "b".repeat(200), attachments: [], validation: ok, generatedBy: "user" });
+    await updateProject(sql, ws, p, { execution_config: { provider: "openai_api", budget_usd: 0 } as never });
+    const ai = new Scripted();
+    const job = { id: "j", workspace_id: ws, project_id: p, type: "draft.regenerate", payload: { draftId }, attempts: 1 } as unknown as Job;
+    await expect(handleJob(sql, job, { provider: ai })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(ai.calls).toHaveLength(0);
+  });
+
+  it("chat usage is recorded like research usage", async () => {
+    const p = await newProject();
+    const [m] = await sql`insert into agent_messages (workspace_id, project_id, role, content) values (${ws}, ${p}, 'user', 'hi') returning id`;
+    const job = { id: "j2", workspace_id: ws, project_id: p, type: "agent.chat", payload: { messageId: m.id }, attempts: 1 } as unknown as Job;
+    await handleJob(sql, job, { provider: new Scripted() });
+    const [u] = await sql`select input_tokens, output_tokens from usage_records where project_id = ${p}`;
+    expect(u).toMatchObject({ input_tokens: "100", output_tokens: "50" });
+  });
+
+  it("the project token limit stops a run before the next call", async () => {
+    const p = await newProject({ token_budget: 100 });
+    const ai = new Scripted();
+    ai.research.push(research([cand("Frances Allen", "IBM Research", null)]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai); // uses 150 tokens
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("paused");
+    expect((await run(p)).stop_reason).toMatch(/Token limit/);
+    expect(ai.count("research_candidates")).toBe(1);
+  });
+});
+
+describe("F16 safe page fetching", () => {
+  it("blocks private and local addresses, including at connect time", async () => {
+    for (const u of ["http://127.0.0.1/", "http://localhost:3000/", "http://[::1]/", "http://169.254.169.254/latest/meta-data", "http://10.0.0.5/", "file:///etc/passwd", "http://user:pw@example.com/"]) {
+      const r = await fetchPublicPage(u);
+      expect(r.text, u).toBeNull();
+    }
+    const err = await new Promise<NodeJS.ErrnoException | null>((res) => safeLookup("localhost", {}, (e) => res(e)));
+    expect(err?.code).toBe("EPRIVATE");
+  });
+
+  it("reads at most 2 MB and keeps a bounded cache", async () => {
+    const realFetch = globalThis.fetch;
+    const proxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://proxy.invalid:1";
+    let pulled = 0;
+    globalThis.fetch = (async () => new Response(new ReadableStream({
+      pull(c) { pulled += 65536; if (pulled > 20_000_000) c.close(); else c.enqueue(new Uint8Array(65536).fill(97)); },
+    }), { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch;
+    try {
+      clearPageCache();
+      const r = await fetchPublicPage("https://big.example.org/page");
+      expect(r.text!.length).toBeLessThanOrEqual(2_000_000);
+      expect(pulled).toBeLessThan(3_000_000); // stopped downloading, didn't buffer 20 MB
+      for (let i = 0; i < 250; i++) await fetchPublicPage(`https://example.org/p${i}`);
+      expect(pageCacheSize()).toBeLessThanOrEqual(200);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (proxy === undefined) delete process.env.HTTPS_PROXY; else process.env.HTTPS_PROXY = proxy;
+      clearPageCache();
+    }
+  });
+});

@@ -1,6 +1,11 @@
 import type { Db } from "../db/client";
 import { redact } from "../security/crypto";
 
+/** Throw from a handler to put the job back without consuming an attempt. */
+export class RetryLater extends Error {
+  constructor(message: string, public delaySeconds: number) { super(message); }
+}
+
 /** Durable PostgreSQL job queue with leases (FOR UPDATE SKIP LOCKED) and retry backoff. */
 
 export type JobType = "project.step" | "outbox.process" | "mail.sync" | "mail.backfill" | "draft.regenerate" | "draft.retire" | "followups.scan" | "agent.chat" | "provider.check";

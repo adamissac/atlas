@@ -193,6 +193,7 @@ export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: st
     if (!d) throw new Error("Draft not found");
     if (!["pending_approval", "approved", "rejected", "failed"].includes(d.status)) throw new Error(`Cannot edit a draft that is ${d.status}.`);
     const [cur] = await tx`select * from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
+    await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id });
     const atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
     const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256) });
     const next = d.current_version + 1;

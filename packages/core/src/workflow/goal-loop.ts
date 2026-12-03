@@ -1,32 +1,36 @@
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
-import { estimateCost } from "../ai/openai";
-import { CandidateZ, EmailSchemaJson, EmailZ, ResearchSchemaJson, ResearchZ, type Candidate } from "../ai/schemas";
+import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
+import { CandidateZ, EmailSchemaJson, EmailZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { linkProjectContact, upsertContact } from "../domain/contacts";
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
 import { emitEvent } from "../domain/events";
-import { normalizeEmail } from "../domain/normalize";
+import { normalizeEmail, normalizeName, normalizeOrg } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
+import { isWorkspacePaused, PolicyError } from "../domain/policy";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
 import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
-import { verifyEmailOnPage, verifyNameOnPage, type VerificationResult } from "../research/verify";
-import { enqueue, type Job } from "./queue";
+import { verifyEmailOnPage, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
+import { enqueue, RetryLater, type Job } from "./queue";
 import { stopRun } from "./runs";
 
+/**
+ * Independent verification of what the research agent reports. The web verifier fetches the cited pages itself;
+ * the model's own statements never count as verification.
+ */
 export interface Verifier {
-  email(email: string, url: string | null): Promise<VerificationResult>;
-  name(name: string, url: string): Promise<VerificationResult>;
+  person(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult>;
+  email(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult>;
+  publication(p: { title: string; url: string }, authorName: string): Promise<VerificationResult>;
 }
-export const webVerifier: Verifier = { email: verifyEmailOnPage, name: verifyNameOnPage };
+export const webVerifier: Verifier = { person: verifyPerson, email: verifyEmailOnPage, publication: verifyPublication };
 /** Used only with the simulated provider, whose example.edu pages do not exist. Clearly labelled. */
-export const simulatedVerifier: Verifier = {
-  email: async () => ({ status: "verified", detail: "Simulated verification (test data)" }),
-  name: async () => ({ status: "verified", detail: "Simulated verification (test data)" }),
-};
+const sim: VerificationResult = { status: "verified", detail: "Simulated verification (test data)" };
+export const simulatedVerifier: Verifier = { person: async () => sim, email: async () => sim, publication: async () => sim };
 
 export interface StepDeps {
   verifier?: Verifier;
@@ -35,42 +39,33 @@ export interface StepDeps {
   shouldAbort?: () => Promise<boolean>;
 }
 
-interface Checkpoint { step: number; seen: string[]; qualified: number; exhausted: boolean; last_summary?: string; started_at?: string }
-
-async function recordUsage(sql: Sql, run: Record<string, any>, r: ExecuteResult) {
-  const cost = run.provider === "openai_api" ? estimateCost(r.model, r.usage, r.toolCalls) : null;
-  await sql`insert into usage_records (workspace_id, project_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, reasoning_tokens, tool_calls, estimated_cost_usd, usage_source, duration_ms)
-    values (${run.workspace_id}, ${run.project_id}, ${run.id}, ${run.provider}, ${r.model}, ${r.usage?.input_tokens ?? null}, ${r.usage?.output_tokens ?? null},
-      ${r.usage?.cached_tokens ?? null}, ${r.usage?.reasoning_tokens ?? null}, ${r.toolCalls}, ${cost}, ${r.usageSource}, ${r.durationMs})`;
+/** Small summary kept on the run. The real progress lives in project_candidates and discovery_frontier. */
+interface Checkpoint {
+  step: number; qualified: number; exhausted: boolean; last_summary?: string; started_at?: string;
+  no_new_streak?: number; outcome?: "new" | "no_new" | "resumed" | "exhausted";
 }
 
-async function budgetStatus(sql: Sql, run: Record<string, any>, cfg: { budget_usd: number; token_budget: number }) {
-  const [u] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost, coalesce(sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)),0)::bigint as tokens,
-      bool_or(estimated_cost_usd is null and usage_source <> 'unavailable') as unpriced
-    from usage_records where project_id = ${run.project_id}`;
-  const [ws] = await sql`select settings from workspaces where id = ${run.workspace_id}`;
-  const [day] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${run.workspace_id} and created_at > now() - interval '24 hours'`;
-  const [month] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${run.workspace_id} and created_at > date_trunc('month', now())`;
-  const s = (ws?.settings ?? {}) as { daily_budget_usd?: number; monthly_budget_usd?: number };
-  if (run.provider === "openai_api") {
-    if (!(cfg.budget_usd > 0)) return "No spending budget set for this project. Set a budget in project settings before using the paid OpenAI API.";
-    if (u.unpriced) return "Model pricing is unknown, so spending cannot be enforced. Add the model's price in Settings.";
-    if (u.cost >= cfg.budget_usd) return `Project budget reached ($${u.cost.toFixed(2)} of $${cfg.budget_usd.toFixed(2)}).`;
-    if (s.daily_budget_usd && day.cost >= s.daily_budget_usd) return `Daily spending cap reached ($${day.cost.toFixed(2)}).`;
-    if (s.monthly_budget_usd && month.cost >= s.monthly_budget_usd) return `Monthly spending cap reached ($${month.cost.toFixed(2)}).`;
-  }
-  if (cfg.token_budget > 0 && Number(u.tokens) >= cfg.token_budget) return `Token budget reached (${u.tokens} tokens).`;
-  return null;
+type Run = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Log = (t: string, m: string, md?: Record<string, unknown>, s?: "info" | "warning" | "error" | "debug") => Promise<unknown>;
+
+/** Stable identity of a person within a project: normalized name + normalized organization. */
+export function candidateKey(c: { full_name: string; organization: string }) {
+  return `${normalizeName(c.full_name)}|${normalizeOrg(c.organization)}`;
 }
 
-async function execWithEvents(sql: Sql, provider: AIProvider, run: Record<string, any>, req: Omit<ExecuteRequest, "onEvent" | "signal">, deps: StepDeps) {
+/** Failed candidates are retried this many times (at the failed stage, never by rediscovering them). */
+export const MAX_CANDIDATE_ATTEMPTS = 3;
+/** Consecutive discovery steps without a new person before the project is considered exhausted. */
+const MAX_NO_NEW_STREAK = 3;
+
+async function execWithEvents(sql: Sql, provider: AIProvider, run: Run, scope: AIScope, req: Omit<ExecuteRequest, "onEvent" | "signal">, deps: StepDeps) {
   const ac = new AbortController();
   let lastEmit = 0;
   const poll = setInterval(async () => {
     try { if (await deps.shouldAbort?.()) ac.abort(); } catch { /* ignore */ }
   }, 3000);
   try {
-    const r = await provider.execute({
+    return await runAI(sql, provider, scope, {
       ...req,
       signal: ac.signal,
       onEvent: async (e) => {
@@ -80,37 +75,69 @@ async function execWithEvents(sql: Sql, provider: AIProvider, run: Record<string
         await emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type: e.type, message: e.message, metadata: e.metadata, severity: e.type === "agent.error" ? "warning" : "debug" });
       },
     });
-    await recordUsage(sql, run, r);
-    return r;
   } finally {
     clearInterval(poll);
   }
 }
 
+async function countQualified(sql: Sql, projectId: string) {
+  const [r] = await sql`select count(*)::int as n from project_candidates where project_id = ${projectId} and (payload->>'qualified')::boolean`;
+  return r.n as number;
+}
+
+async function pendingCandidates(sql: Sql, projectId: string, limit: number) {
+  return sql`select * from project_candidates where project_id = ${projectId}
+    and (stage in ('discovered','ready') or (stage = 'failed' and attempts < ${MAX_CANDIDATE_ATTEMPTS}))
+    order by created_at limit ${limit}`;
+}
+
 /**
- * One recoverable unit of the goal loop: RECONCILE → PLAN → RESEARCH → PERSONALIZE → QUEUE → CHECKPOINT → CONTINUE.
- * Safe to re-run after a crash: every write is idempotent or protected by a unique constraint.
+ * One recoverable unit of the goal loop: RESUME unfinished candidates, otherwise DISCOVER new ones from the
+ * persistent frontier, then VERIFY → PERSONALIZE → QUEUE each candidate, then CHECKPOINT and CONTINUE.
+ * Safe to re-run after a crash: every candidate's stage is stored, so work resumes exactly where it stopped.
  */
 export async function runProjectStep(sql: Sql, job: Job, deps: StepDeps = {}): Promise<void> {
   const runId = job.payload.runId as string;
-  const [run] = await sql`select * from ai_runs where id = ${runId}`;
-  if (!run || !["queued", "running"].includes(run.status)) return; // paused/cancelled/finished: nothing to do
+  const [run0] = await sql`select * from ai_runs where id = ${runId}`;
+  if (!run0 || !["queued", "running"].includes(run0.status)) return; // paused/cancelled/finished: nothing to do
+  const generation = job.payload.generation as number | undefined;
+  if (generation !== undefined && generation !== run0.generation) return; // queued before a pause/resume: stale
+
+  // Only one step of a run executes at a time, even if two step jobs exist (e.g. a rate-limit retry and a resume).
+  const until = Date.now() + 20 * 60_000;
+  const [run] = await sql`update ai_runs set checkpoint = checkpoint || ${sql.json({ step_owner: job.id, step_owner_until: until })}
+    where id = ${runId} and generation = ${run0.generation} and status in ('queued','running')
+      and (checkpoint->>'step_owner' is null or checkpoint->>'step_owner' = ${job.id} or (checkpoint->>'step_owner_until')::bigint < ${Date.now()})
+    returning *`;
+  if (!run) throw new RetryLater("Another step of this run is in progress", 30);
+  try {
+    await step(sql, run, job, deps);
+  } finally {
+    await sql`update ai_runs set checkpoint = checkpoint - 'step_owner' - 'step_owner_until' where id = ${runId} and checkpoint->>'step_owner' = ${job.id}`;
+  }
+}
+
+async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
   const ctx0 = await assembleContext(sql, run.workspace_id, run.project_id);
   const project = ctx0.project;
   const cfg = project.execution_config;
-  const cp: Checkpoint = { step: 0, seen: [], qualified: 0, exhausted: false, ...(run.checkpoint ?? {}) };
+  const cp: Checkpoint = { step: 0, qualified: 0, exhausted: false, ...(run.checkpoint ?? {}) };
   if (project.status !== "active") return stopRun(sql, run, "paused", "Project is not active", "project.paused");
+  if (await isWorkspacePaused(sql, run.workspace_id)) return stopRun(sql, run, "paused", "All outreach is paused. Resume it in Settings.", "project.paused");
 
   if (run.status === "queued") {
     await sql`update ai_runs set status = 'running', started_at = coalesce(started_at, now()) where id = ${run.id}`;
+    run.status = "running";
     cp.started_at ??= new Date().toISOString();
   }
+  const scope = projectScope(project, run.id);
 
   // ── STOP CONDITIONS ──
+  cp.qualified = await countQualified(sql, run.project_id);
   if (run.step_count >= cfg.max_steps_per_run) return stopRun(sql, run, "completed", `Step limit reached (${cfg.max_steps_per_run} steps).`, "run.completed");
-  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} qualified candidates.`, "run.completed");
-  if (cp.started_at && Date.now() - Date.parse(cp.started_at) > cfg.max_runtime_minutes * 60_000) return stopRun(sql, run, "paused", `Execution window ended (${cfg.max_runtime_minutes} min). Resume to continue.`, "run.window_ended");
-  const budget = await budgetStatus(sql, run, cfg);
+  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} qualified people.`, "run.completed");
+  if (cp.started_at && Date.now() - Date.parse(cp.started_at) > cfg.max_runtime_minutes * 60_000) return stopRun(sql, run, "paused", `Time limit for this run reached (${cfg.max_runtime_minutes} min). Resume to continue.`, "run.window_ended");
+  const budget = await budgetStatus(sql, scope);
   if (budget) return stopRun(sql, run, "paused", budget, "budget.reached", "warning");
 
   let provider: AIProvider;
@@ -120,8 +147,8 @@ export async function runProjectStep(sql: Sql, job: Job, deps: StepDeps = {}): P
     return stopRun(sql, run, "paused", (e as Error).message, "provider.disconnected", "error");
   }
   const verifier = deps.verifier ?? (provider.id === "simulated" ? simulatedVerifier : webVerifier);
-  const step = run.step_count + 1;
-  const log = (type: string, message: string, metadata: Record<string, unknown> = {}, severity: "info" | "warning" | "error" | "debug" = "info") =>
+  const stepNo = run.step_count + 1;
+  const log: Log = (type, message, metadata = {}, severity = "info") =>
     emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type, message, metadata, severity });
 
   // ── RECONCILE ── keep mailbox state fresh before deciding anything about outreach
@@ -130,162 +157,210 @@ export async function runProjectStep(sql: Sql, job: Job, deps: StepDeps = {}): P
     await enqueue(sql, { workspaceId: run.workspace_id, type: "mail.sync", payload: { accountId: a.id }, idempotencyKey: `sync:${a.id}:${Math.floor(Date.now() / 600_000)}`, priority: 50 });
   }
 
-  // ── PLAN + RESEARCH ──
-  const temp = await sql`select id, content from agent_messages where project_id = ${run.project_id} and kind = 'temporary_instruction' and status in ('new','consumed') and created_at > ${run.created_at} order by created_at`;
-  const ctx = temp.length ? await assembleContext(sql, run.workspace_id, run.project_id, { temporaryInstructions: temp.map((t) => t.content) }) : ctx0;
-  await sql`update projects set current_step = ${`Step ${step}: researching`} where id = ${run.project_id}`;
-  await log("research.started", `Step ${step}: searching for up to ${cfg.max_candidates_per_step} new candidates`);
-  const input = `${ctx.text}
+  // ── RESUME ── unfinished candidates come first, so a failure never causes rediscovery
+  let batch = await pendingCandidates(sql, run.project_id, cfg.max_candidates_per_step);
+  let outcome: NonNullable<Checkpoint["outcome"]> = "resumed";
+  let ctx = ctx0;
+
+  if (!batch.length) {
+    // ── DISCOVER ── from the persistent frontier (institutions/labs still to explore)
+    const temp = await sql`select id, content from agent_messages where project_id = ${run.project_id} and kind = 'temporary_instruction' and status in ('new','consumed') and created_at > ${run.created_at} order by created_at`;
+    if (temp.length) ctx = await assembleContext(sql, run.workspace_id, run.project_id, { temporaryInstructions: temp.map((t) => t.content) });
+    const [focus] = await sql`select * from discovery_frontier where project_id = ${run.project_id} and status = 'pending' order by visits, created_at limit 1`;
+    const [{ known }] = await sql`select count(*)::int as known from project_candidates where project_id = ${run.project_id}`;
+    const recent = await sql`select full_name, organization from project_candidates where project_id = ${run.project_id} order by created_at desc limit 80`;
+    const contacted = await sql`select distinct c.full_name from sent_messages s join contacts c on c.id = s.contact_id
+      where s.workspace_id = ${run.workspace_id} and (s.project_id is null or s.project_id <> ${run.project_id}) order by 1 limit 40`;
+    const explored = await sql`select label, status from discovery_frontier where project_id = ${run.project_id} order by updated_at desc limit 30`;
+    await sql`update projects set current_step = ${`Step ${stepNo}: researching${focus ? ` ${focus.label}` : ""}`} where id = ${run.project_id}`;
+    await log("research.started", `Step ${stepNo}: looking for up to ${cfg.max_candidates_per_step} new people${focus ? ` at ${focus.label}` : ""}`);
+    const input = `${ctx.text}
 
 ## TASK
-Find up to MAX_CANDIDATES: ${cfg.max_candidates_per_step} NEW candidates that satisfy the target criteria and the master prompt.
-Do not return anyone in this already-researched list (ALREADY_SEEN_COUNT: ${cp.seen.length}):
-${cp.seen.slice(-200).map((s) => `- ${s}`).join("\n") || "(none)"}
-For every candidate include source URLs for each claim. Set "exhausted": true only if you believe no further qualified candidates exist.`;
+Find up to MAX_CANDIDATES: ${cfg.max_candidates_per_step} NEW people who satisfy the target criteria and the master prompt.
+${focus ? `FOCUS THIS STEP ON: ${focus.label}${focus.url ? ` (${focus.url})` : ""} (${focus.kind}).` : "Pick a promising institution or lab that is not in the explored list below."}
+Atlas already has ALREADY_SEEN_COUNT: ${known} people for this project. Do not return any of these (most recent shown):
+${recent.map((r) => `- ${r.full_name} (${r.organization ?? ""})`).join("\n") || "(none)"}
+Already contacted in other projects (do not return):
+${contacted.map((r) => `- ${r.full_name}`).join("\n") || "(none)"}
+Institutions/labs already explored or queued:
+${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
+For every person include source URLs for each claim, and only an email address that is published on an official page.
+In sources_to_explore, list other institutions or labs worth exploring later. Set "exhausted": true only if no further qualified people exist anywhere.`;
 
-  let research: ExecuteResult;
-  try {
-    research = await execWithEvents(sql, provider, run, { sessionId: run.provider_session_id, instructions: `${SECURITY_POLICY}\n\nYou are the research agent for this project.`, input, schema: ResearchSchemaJson, schemaName: "research_candidates", model: cfg.model || undefined, reasoningEffort: cfg.reasoning_effort, webSearch: true }, deps);
-  } catch (e) {
-    return handleProviderError(sql, run, job, e);
-  }
-  if (research.sessionId && research.sessionId !== run.provider_session_id) {
-    await sql`update ai_runs set provider_session_id = ${research.sessionId} where id = ${run.id}`;
-  }
-  const parsed = ResearchZ.safeParse(research.output);
-  if (!parsed.success) {
-    await log("research.invalid_output", "Agent returned output that failed validation; retrying", {}, "warning");
-    throw new Error("Invalid research output");
-  }
-  if (temp.length) await sql`update agent_messages set status = 'consumed' where id in ${sql(temp.map((t) => t.id))} and status = 'new'`;
+    let research: ExecuteResult;
+    try {
+      research = await execWithEvents(sql, provider, run, scope, { sessionId: null, instructions: `${SECURITY_POLICY}\n\nYou are the research agent for this project.`, input, schema: ResearchSchemaJson, schemaName: "research_candidates", model: cfg.model || undefined, reasoningEffort: cfg.reasoning_effort, webSearch: true }, deps);
+    } catch (e) {
+      return handleProviderError(sql, run, job, e);
+    }
+    const parsed = ResearchZ.safeParse(research.output);
+    if (!parsed.success) {
+      await log("research.invalid_output", "Agent returned output that failed validation; retrying", {}, "warning");
+      throw new Error("Invalid research output");
+    }
+    if (temp.length) await sql`update agent_messages set status = 'consumed' where id in ${sql(temp.map((t) => t.id))} and status = 'new'`;
 
-  const minRelevance = Number(project.targets?.min_relevance || 60);
-  const required = await getRequiredAttachments(sql, run.project_id);
-  let qualifiedThisStep = 0;
-
-  try {
-    for (const raw of parsed.data.candidates.slice(0, cfg.max_candidates_per_step)) {
-      if (await deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
-      if (cp.qualified + qualifiedThisStep >= cfg.max_qualified_total) break;
-      const remainingBudget = await budgetStatus(sql, run, cfg);
-      if (remainingBudget) {
-        cp.qualified += qualifiedThisStep;
-        await sql`update ai_runs set checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
-        return stopRun(sql, run, "paused", remainingBudget, "budget.reached", "warning");
-      }
+    for (const raw of parsed.data.sources_to_explore.slice(0, 10)) {
+      const s = SourceZ.safeParse(raw);
+      if (!s.success) continue;
+      await sql`insert into discovery_frontier (workspace_id, project_id, kind, key, label, url)
+        values (${run.workspace_id}, ${run.project_id}, ${s.data.kind}, ${normalizeOrg(s.data.name)}, ${s.data.name}, ${s.data.url ?? null})
+        on conflict (project_id, kind, key) do nothing`;
+    }
+    let added = 0;
+    for (const raw of parsed.data.candidates.slice(0, cfg.max_candidates_per_step * 2)) {
       const c = CandidateZ.safeParse(raw);
       if (!c.success) { await log("research.candidate_rejected", "Discarded a candidate with malformed or unsourced data", { issues: c.error.issues.slice(0, 3).map((i) => i.path.join(".") + ": " + i.message) }, "warning"); continue; }
-      const cand = c.data;
-      if (cp.seen.includes(cand.full_name)) continue;
-      if (await processCandidate(sql, run, project, ctx, provider, cand, { minRelevance, required, verifier, accounts, log, deps })) qualifiedThisStep++;
-      cp.seen.push(cand.full_name); // only after the candidate is fully processed, so a crash re-processes it idempotently
+      const sameEmail = c.data.email
+        ? await sql`select 1 from project_candidates where project_id = ${run.project_id} and lower(payload->'candidate'->>'email') = ${normalizeEmail(c.data.email)} limit 1`
+        : [];
+      if (sameEmail.length) continue;
+      const [ins] = await sql`insert into project_candidates (workspace_id, project_id, frontier_id, identity_key, full_name, organization, payload)
+        values (${run.workspace_id}, ${run.project_id}, ${focus?.id ?? null}, ${candidateKey(c.data)}, ${c.data.full_name}, ${c.data.organization}, ${sql.json({ candidate: c.data } as never)})
+        on conflict (project_id, identity_key) do nothing returning id`;
+      if (ins) added++;
     }
-  } catch (e) {
-    // Save partial progress before pausing/deferring so nothing completed is repeated.
-    cp.qualified += qualifiedThisStep;
-    await sql`update ai_runs set checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
-    return handleProviderError(sql, run, job, e);
+    if (focus) {
+      await sql`update discovery_frontier set visits = visits + 1, new_candidates = new_candidates + ${added},
+        status = case when ${added} = 0 then 'exhausted' else status end, updated_at = now() where id = ${focus.id}`;
+    }
+    const [{ left }] = await sql`select count(*)::int as left from discovery_frontier where project_id = ${run.project_id} and status = 'pending'`;
+    cp.last_summary = parsed.data.search_summary.slice(0, 1000);
+    if (added > 0) { outcome = "new"; cp.no_new_streak = 0; }
+    else {
+      cp.no_new_streak = (cp.no_new_streak ?? 0) + 1;
+      outcome = (parsed.data.exhausted && left === 0) || (cp.no_new_streak >= MAX_NO_NEW_STREAK && left === 0) ? "exhausted" : "no_new";
+    }
+    await log("research.result", outcome === "new" ? `Found ${added} new ${added === 1 ? "person" : "people"}` : outcome === "exhausted" ? "No new people found and nothing left to explore" : `No new people this step; ${left} source(s) left to explore`, { added, left });
+    batch = await pendingCandidates(sql, run.project_id, cfg.max_candidates_per_step);
   }
 
-  // ── CHECKPOINT ──
-  cp.step = step;
-  cp.qualified += qualifiedThisStep;
-  cp.exhausted = parsed.data.exhausted || parsed.data.candidates.length === 0;
-  cp.last_summary = parsed.data.search_summary.slice(0, 1000);
-  await sql`update ai_runs set step_count = ${step}, checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
-  await sql`update projects set current_step = ${`Step ${step} complete — ${cp.qualified} qualified so far`} where id = ${run.project_id}`;
-  await log("checkpoint.saved", `Checkpoint saved after step ${step} (${cp.seen.length} researched, ${cp.qualified} qualified)`, { step });
+  // ── VERIFY → PERSONALIZE → QUEUE ──
+  const required = await getRequiredAttachments(sql, run.project_id);
+  const minRelevance = Number(project.targets?.min_relevance || 60);
+  for (const row of batch) {
+    if (await deps.shouldAbort?.()) return; // pause/cancel: candidate stages already saved
+    if ((await countQualified(sql, run.project_id)) >= cfg.max_qualified_total) break;
+    const stillBudget = await budgetStatus(sql, scope);
+    if (stillBudget) return stopRun(sql, run, "paused", stillBudget, "budget.reached", "warning");
+    try {
+      await processCandidate(sql, run, project, ctx, provider, scope, row, { minRelevance, required, verifier, accounts, log, deps });
+    } catch (e) {
+      if (e instanceof AIProviderError && ["rate_limit", "usage_limit", "auth", "aborted", "unavailable"].includes(e.kind)) {
+        return handleProviderError(sql, run, job, e); // candidate keeps its stage; resumes there later
+      }
+      const msg = (e as Error).message.slice(0, 500);
+      await sql`update project_candidates set stage = 'failed', attempts = attempts + 1, last_error = ${msg}, updated_at = now() where id = ${row.id}`;
+      await log("candidate.failed", `${row.full_name}: ${msg}${row.attempts + 1 < MAX_CANDIDATE_ATTEMPTS ? " (will retry)" : " (gave up)"}`, { candidateId: row.id }, "warning");
+    }
+  }
+
+  // ── CHECKPOINT ── fenced: writes nothing if the run was paused/resumed while this step ran
+  cp.step = stepNo;
+  cp.qualified = await countQualified(sql, run.project_id);
+  cp.outcome = outcome;
+  const [{ remaining }] = await sql`select count(*)::int as remaining from project_candidates where project_id = ${run.project_id}
+    and (stage in ('discovered','ready') or (stage = 'failed' and attempts < ${MAX_CANDIDATE_ATTEMPTS}))`;
+  cp.exhausted = outcome === "exhausted" && remaining === 0;
+  const saved = await sql`update ai_runs set step_count = ${stepNo}, checkpoint = checkpoint || ${sql.json(cp as never)}
+    where id = ${run.id} and generation = ${run.generation} and status = 'running' returning id`;
+  if (!saved.length) return;
+  await sql`update projects set current_step = ${`Step ${stepNo} done: ${cp.qualified} qualified so far`} where id = ${run.project_id}`;
+  await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${cp.qualified} qualified)`, { step: stepNo });
 
   // ── CONTINUE / STOP ──
-  const [fresh] = await sql`select status from ai_runs where id = ${run.id}`;
-  if (fresh.status !== "running") return;
-  if (cp.exhausted) return stopRun(sql, run, "completed", "No further qualified opportunities found for these criteria.", "run.completed");
-  await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id }, idempotencyKey: `step:${run.id}:${step + 1}` });
+  if (cp.exhausted) return stopRun(sql, run, "completed", "No further qualified people found for these criteria.", "run.completed");
+  await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 
 async function processCandidate(
-  sql: Sql, run: Record<string, any>, project: Awaited<ReturnType<typeof assembleContext>>["project"], ctx: Awaited<ReturnType<typeof assembleContext>>,
-  provider: AIProvider, cand: Candidate,
-  o: { minRelevance: number; required: Awaited<ReturnType<typeof getRequiredAttachments>>; verifier: Verifier; accounts: { id: string; provider: string; email: string; status: string }[]; log: (t: string, m: string, md?: Record<string, unknown>, s?: "info" | "warning" | "error" | "debug") => Promise<unknown>; deps: StepDeps },
-): Promise<boolean> {
+  sql: Sql, run: Run, project: Awaited<ReturnType<typeof assembleContext>>["project"], ctx: Awaited<ReturnType<typeof assembleContext>>,
+  provider: AIProvider, scope: AIScope, row: Run,
+  o: { minRelevance: number; required: Awaited<ReturnType<typeof getRequiredAttachments>>; verifier: Verifier; accounts: { id: string; provider: string; email: string; status: string }[]; log: Log; deps: StepDeps },
+) {
   const { log } = o;
-  // ── VERIFY (independently of the model) ──
-  const identity = await o.verifier.name(cand.full_name, cand.profile_url);
-  const emailCheck = cand.email ? await o.verifier.email(cand.email, cand.email_source_url) : { status: "unverified" as const, detail: "No published address found by the agent." };
-  const qualified = cand.relevance_score >= o.minRelevance && identity.status !== "unverified";
+  const cand = row.payload.candidate as Candidate;
+  const setStage = (stage: string, extra: Record<string, unknown> = {}, err: string | null = null) =>
+    sql`update project_candidates set stage = ${stage}, payload = payload || ${sql.json(extra as never)}, last_error = ${err}, updated_at = now() where id = ${row.id}`;
 
-  const { contactId, existed, organizationId } = await upsertContact(sql, run.workspace_id, {
-    fullName: cand.full_name, organization: cand.organization, department: cand.department, role: cand.role, profileUrl: cand.profile_url,
-    email: cand.email, emailSourceUrl: cand.email_source_url, emailVerified: emailCheck.status === "verified", researchInterests: cand.research_interests,
-  });
-  await log(existed ? "contact.duplicate_detected" : "contact.discovered", `${existed ? "Known contact" : "Discovered"}: ${cand.full_name} (${cand.organization}) — relevance ${Math.round(cand.relevance_score)}`, { contactId, identity: identity.status, email: emailCheck.status });
+  let contactId: string = row.contact_id;
+  let organizationId: string | null = null;
+  type Verification = { person: VerificationResult; email: VerificationResult; publications: (VerificationResult & { title: string; url: string; summary: string })[] };
+  let v = row.payload.verification as Verification | undefined;
 
-  // research record (idempotent per project/contact/url)
-  const [existingItem] = await sql`select id from research_items where project_id = ${run.project_id} and contact_id = ${contactId} and kind = 'person' limit 1`;
-  const itemId = existingItem?.id ?? (await sql`insert into research_items (workspace_id, project_id, contact_id, kind, title, url, summary, data, confidence, verification_status, run_id)
-    values (${run.workspace_id}, ${run.project_id}, ${contactId}, 'person', ${cand.full_name + " — " + cand.organization}, ${cand.profile_url}, ${cand.alignment_rationale},
-      ${sql.json({ interests: cand.research_interests, eligibility: cand.eligibility_notes, remote: cand.remote_notes, identity_check: identity, email_check: emailCheck } as never)},
-      ${cand.relevance_score / 100}, ${identity.status}, ${run.id}) returning id`)[0].id;
-  if (!existingItem) {
-    for (const p of cand.publications) {
-      await sql`insert into research_items (workspace_id, project_id, contact_id, kind, title, url, summary, data, verification_status, run_id)
-        values (${run.workspace_id}, ${run.project_id}, ${contactId}, 'publication', ${p.title}, ${p.url}, ${p.summary}, ${sql.json({ year: p.year, venue: p.venue })}, 'unverified', ${run.id})`;
-    }
-    for (const cl of cand.claims) {
-      await sql`insert into research_claims (workspace_id, project_id, research_item_id, contact_id, claim, source_url, source_title, evidence, confidence, verification_status)
-        values (${run.workspace_id}, ${run.project_id}, ${itemId}, ${contactId}, ${cl.claim}, ${cl.source_url}, ${cl.source_title}, ${cl.evidence}, ${cl.confidence},
-          ${cl.source_url === cand.profile_url ? identity.status : "unverified"})`;
-    }
-    if (cand.email) {
-      await sql`insert into research_claims (workspace_id, project_id, research_item_id, contact_id, claim, source_url, source_title, evidence, confidence, verification_status)
-        values (${run.workspace_id}, ${run.project_id}, ${itemId}, ${contactId}, ${"Professional email: " + cand.email}, ${cand.email_source_url ?? cand.profile_url}, 'Email source',
-          ${emailCheck.detail}, ${emailCheck.status === "verified" ? 1 : 0.3}, ${emailCheck.status})`;
-    }
+  // ── VERIFY (once; stored, so a retry skips straight to drafting) ──
+  if (!v || !contactId) {
+    const person = await o.verifier.person({ fullName: cand.full_name, organization: cand.organization, profileUrl: cand.profile_url, email: cand.email });
+    const email = cand.email ? await o.verifier.email(cand.email, cand.email_source_url, cand.profile_url) : { status: "unverified" as const, detail: "No published address found." };
+    const publications: Verification["publications"] = [];
+    for (const p of cand.publications.slice(0, 3)) publications.push({ ...(await o.verifier.publication(p, cand.full_name)), title: p.title, url: p.url, summary: p.summary });
+    v = { person, email, publications };
+    const u = await upsertContact(sql, run.workspace_id, {
+      fullName: cand.full_name, organization: cand.organization, department: cand.department, role: cand.role, profileUrl: cand.profile_url,
+      email: cand.email, emailSourceUrl: cand.email_source_url, emailVerified: email.status === "verified", researchInterests: cand.research_interests,
+    });
+    contactId = u.contactId;
+    organizationId = u.organizationId;
+    await saveResearch(sql, run, contactId, cand, v);
+    const relevant = cand.relevance_score >= o.minRelevance;
+    const qualified = relevant && person.status === "verified";
+    await linkProjectContact(sql, run.project_id, contactId, {
+      status: qualified ? "qualified" : "discovered", relevance: cand.relevance_score, alignment: cand.alignment_rationale, eligibility: cand.eligibility_notes,
+      remote: cand.remote_notes, opportunityType: cand.opportunity_type,
+      nextAction: !relevant ? "Below the relevance threshold" : person.status !== "verified" ? `Confirm identity: ${person.detail}` : email.status !== "verified" ? `Find a verified email: ${email.detail}` : null,
+    });
+    await sql`update project_candidates set contact_id = ${contactId} where id = ${row.id}`;
+    await log(u.existed ? "contact.duplicate_detected" : "contact.discovered", `${u.existed ? "Known contact" : "Found"}: ${cand.full_name} (${cand.organization}), relevance ${Math.round(cand.relevance_score)}; identity ${person.status}, email ${email.status}`, { contactId });
+    if (!relevant) return setStage("rejected", { verification: v, qualified: false });
+    if (person.status !== "verified") return setStage("needs_review", { verification: v, qualified: false }, person.detail);
+    await setStage("ready", { verification: v, qualified: true });
+  } else {
+    const [c] = await sql`select organization_id from contacts where id = ${contactId}`;
+    organizationId = c?.organization_id ?? null;
   }
-  await linkProjectContact(sql, run.project_id, contactId, {
-    status: qualified ? "qualified" : "discovered", relevance: cand.relevance_score, alignment: cand.alignment_rationale, eligibility: cand.eligibility_notes,
-    remote: cand.remote_notes, opportunityType: cand.opportunity_type,
-    nextAction: !qualified ? `Below threshold or identity unverified (${identity.detail})` : emailCheck.status !== "verified" ? `Email not verified: ${emailCheck.detail}` : null,
-  });
-  if (qualified) await log("contact.verified", `${cand.full_name}: identity ${identity.status}; email ${emailCheck.status}`, { contactId });
-  if (!qualified) return false;
 
   // ── PERSONALIZE ──
-  if (project.execution_config.mode === "research_only" || !cand.email || emailCheck.status !== "verified") return true;
+  if (project.execution_config.mode === "research_only") return setStage("skipped", {}, "Research-only project");
+  if (!cand.email || v.email.status !== "verified") return setStage("skipped", {}, `No verified email (${v.email.detail})`);
   const mailboxProviders = await Promise.all(o.accounts.map(async (a) => ({ label: a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`, provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
   const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers: mailboxProviders, orgId: organizationId });
   if (!dup.allowed) {
     await sql`update project_contacts set status = 'existing_relationship', next_action = ${"Existing relationship: " + dup.blockers[0]} where project_id = ${run.project_id} and contact_id = ${contactId}`;
-    await log("contact.duplicate_detected", `Skipped drafting for ${cand.full_name}: ${dup.blockers[0]}`, { contactId }, "warning");
-    return true;
+    await log("contact.duplicate_detected", `Not drafting for ${cand.full_name}: ${dup.blockers[0]}`, { contactId }, "warning");
+    return setStage("skipped", {}, dup.blockers[0]);
   }
 
+  // Only research Atlas verified itself is presented to the writer as verified.
+  const verifiedPubs = v.publications.filter((p) => p.status === "verified");
+  const research = [
+    `RECIPIENT_NAME: ${cand.full_name}`,
+    `Role: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")} (identity verified on ${new URL(cand.profile_url).hostname})`,
+    `Research interests (from their profile): ${cand.research_interests.join(", ")}`,
+    verifiedPubs.length
+      ? `VERIFIED PAPERS (Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  Summary: ${p.summary}`).join("\n")}`
+      : "No paper could be verified. Do NOT name or describe any specific paper; refer to their research area instead.",
+    `Why they fit: ${cand.alignment_rationale}`,
+    `Opportunity: ${cand.opportunity_type}; eligibility: ${cand.eligibility_notes ?? "unknown"}; remote: ${cand.remote_notes ?? "unknown"}`,
+  ].join("\n");
   const profile = await getAgentProfileContext(sql, run.workspace_id);
-  const pub = cand.publications[0];
-  let email: ExecuteResult;
-  try {
-    email = await execWithEvents(sql, provider, run, {
-      sessionId: null,
-      instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only verified research below and facts from the USER PROFILE.`,
-      input: `${ctx.text}\n\n## RECIPIENT (verified research)\nRECIPIENT_NAME: ${cand.full_name}\nRole: ${cand.role ?? ""}, ${cand.department ?? ""}, ${cand.organization}\nInterests: ${cand.research_interests.join(", ")}\nPAPER_TITLE: ${pub?.title ?? "(none)"}\nPaper summary: ${pub?.summary ?? ""}\nAlignment: ${cand.alignment_rationale}\nOpportunity: ${cand.opportunity_type}; eligibility: ${cand.eligibility_notes ?? "unknown"}; remote: ${cand.remote_notes ?? "unknown"}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Required attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
-      schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
-    }, o.deps);
-  } catch (e) {
-    if (e instanceof AIProviderError && ["rate_limit", "usage_limit", "auth", "aborted"].includes(e.kind)) throw e;
-    await log("draft.generation_failed", `Could not generate email for ${cand.full_name}: ${(e as Error).message}`, {}, "warning");
-    return true;
-  }
+  const email = await execWithEvents(sql, provider, run, scope, {
+    sessionId: null,
+    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.`,
+    input: `${ctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
+    schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
+  }, o.deps);
   const g = EmailZ.safeParse(email.output);
-  if (!g.success) { await log("draft.generation_failed", `Generated email for ${cand.full_name} failed schema validation`, {}, "warning"); return true; }
+  if (!g.success) throw new Error("Generated email failed schema validation");
   if (await o.deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
   const signature = (project.email_config.signature || profile.signature || "").trim();
   const body = signature ? `${g.data.body.trim()}\n\n${signature}` : g.data.body.trim();
   const attachmentProblems = await verifyAttachments(sql, o.required);
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
-    attachmentProblems, referenceTitles: cand.publications.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial",
+    attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial",
   });
-  const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId}`;
+  const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`;
   try {
     const { draftId } = await createDraft(sql, {
       workspaceId: run.workspace_id, projectId: run.project_id, contactId, kind: "initial", to: cand.email, subject: g.data.subject, body,
@@ -294,27 +369,55 @@ async function processCandidate(
       supportingClaimIds: claims.map((x) => x.id), promptVersion: ctx.promptVersion, generatedBy: "ai",
     });
     await sql`update project_contacts set status = 'drafted', next_action = 'Review draft' where project_id = ${run.project_id} and contact_id = ${contactId}`;
+    await setStage("drafted", { draftId });
     const target = project.email_config.account_id && o.accounts.find((a) => a.id === project.email_config.account_id);
-    if (validation.passed && target) {
-      await requestProviderDraft(sql, run.workspace_id, draftId, target.id);
-    }
+    if (validation.passed && target) await requestProviderDraft(sql, run.workspace_id, draftId, target.id);
     await log("approval.requested", `Draft for ${cand.full_name} is waiting for your approval${validation.passed ? "" : " (validation issues)"}`, { draftId }, validation.passed ? "info" : "warning");
   } catch (e) {
-    if (e instanceof DuplicateDraftError) await log("contact.duplicate_detected", `Another live draft to ${normalizeEmail(cand.email)} already exists; not creating a second.`, {}, "warning");
-    else throw e;
+    if (e instanceof DuplicateDraftError) {
+      await log("contact.duplicate_detected", `Another live draft to ${normalizeEmail(cand.email)} already exists; not creating a second.`, {}, "warning");
+      return setStage("skipped", {}, "A live draft to this address already exists");
+    }
+    if (e instanceof PolicyError) return setStage("skipped", {}, e.message);
+    throw e;
   }
-  return true;
 }
 
-async function handleProviderError(sql: Sql, run: Record<string, any>, job: Job, e: unknown) {
+/** Research records for a person, with each claim's verification status set from Atlas's own checks. */
+async function saveResearch(sql: Sql, run: Run, contactId: string, cand: Candidate, v: { person: VerificationResult; email: VerificationResult; publications: (VerificationResult & { title: string; url: string })[] }) {
+  const [existing] = await sql`select id from research_items where project_id = ${run.project_id} and contact_id = ${contactId} and kind = 'person' limit 1`;
+  if (existing) return;
+  const [item] = await sql`insert into research_items (workspace_id, project_id, contact_id, kind, title, url, summary, data, confidence, verification_status, run_id)
+    values (${run.workspace_id}, ${run.project_id}, ${contactId}, 'person', ${cand.full_name + " — " + cand.organization}, ${cand.profile_url}, ${cand.alignment_rationale},
+      ${sql.json({ interests: cand.research_interests, eligibility: cand.eligibility_notes, remote: cand.remote_notes, identity_check: v.person, email_check: v.email } as never)},
+      ${cand.relevance_score / 100}, ${v.person.status}, ${run.id}) returning id`;
+  const pubStatus = new Map(v.publications.map((p) => [p.url, p.status]));
+  for (const p of cand.publications) {
+    await sql`insert into research_items (workspace_id, project_id, contact_id, kind, title, url, summary, data, verification_status, run_id)
+      values (${run.workspace_id}, ${run.project_id}, ${contactId}, 'publication', ${p.title}, ${p.url}, ${p.summary}, ${sql.json({ year: p.year, venue: p.venue })}, ${pubStatus.get(p.url) ?? "unverified"}, ${run.id})`;
+  }
+  for (const cl of cand.claims) {
+    const status = cl.source_url === cand.profile_url ? v.person.status : pubStatus.get(cl.source_url) ?? "unverified";
+    await sql`insert into research_claims (workspace_id, project_id, research_item_id, contact_id, claim, source_url, source_title, evidence, confidence, verification_status)
+      values (${run.workspace_id}, ${run.project_id}, ${item.id}, ${contactId}, ${cl.claim}, ${cl.source_url}, ${cl.source_title}, ${cl.evidence}, ${cl.confidence}, ${status})`;
+  }
+  if (cand.email) {
+    await sql`insert into research_claims (workspace_id, project_id, research_item_id, contact_id, claim, source_url, source_title, evidence, confidence, verification_status)
+      values (${run.workspace_id}, ${run.project_id}, ${item.id}, ${contactId}, ${"Professional email: " + cand.email}, ${cand.email_source_url ?? cand.profile_url}, 'Email source',
+        ${v.email.detail}, ${v.email.status === "verified" ? 1 : 0.3}, ${v.email.status})`;
+  }
+}
+
+async function handleProviderError(sql: Sql, run: Run, job: Job, e: unknown) {
   if (e instanceof AIProviderError) {
     if (e.kind === "aborted") return; // pause/cancel already recorded by the user action
     if (e.kind === "rate_limit") {
-      await emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type: "provider.rate_limited", severity: "warning", message: `${e.message}. Checkpoint kept; retrying in ${e.retryAfterSeconds ?? 300}s.` });
-      await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id }, runAt: new Date(Date.now() + (e.retryAfterSeconds ?? 300) * 1000), idempotencyKey: `step:${run.id}:rl:${job.id}:${job.attempts}` });
+      await emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type: "provider.rate_limited", severity: "warning", message: `${e.message}. Progress kept; retrying in ${e.retryAfterSeconds ?? 300}s.` });
+      await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, runAt: new Date(Date.now() + (e.retryAfterSeconds ?? 300) * 1000), idempotencyKey: `step:${run.id}:rl:${job.id}:${job.attempts}` });
       return;
     }
-    if (e.kind === "usage_limit") return stopRun(sql, run, "paused", `${e.message} Progress is checkpointed; resume when your usage resets.`, "provider.rate_limited", "warning");
+    if (e.name === "BudgetExceededError") return stopRun(sql, run, "paused", e.message, "budget.reached", "warning");
+    if (e.kind === "usage_limit") return stopRun(sql, run, "paused", `${e.message} Progress is saved; resume when your usage resets.`, "provider.rate_limited", "warning");
     if (e.kind === "auth" || e.kind === "unavailable") return stopRun(sql, run, "paused", e.message, "provider.disconnected", "error");
   }
   throw e;

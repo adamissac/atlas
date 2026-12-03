@@ -1,5 +1,6 @@
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
+import { projectScope, runAI } from "../ai/gate";
 import { ChatSchemaJson, ChatZ, EmailSchemaJson, EmailZ } from "../ai/schemas";
 import { AIProviderError } from "../ai/types";
 import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
@@ -8,13 +9,12 @@ import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { getProject } from "../domain/projects";
+import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain/policy";
 import { syncAccount } from "../email/sync";
-import { enqueue, type Job } from "./queue";
+import { enqueue, RetryLater, type Job } from "./queue";
 import { runProjectStep, type StepDeps } from "./goal-loop";
 
-export class RetryLater extends Error {
-  constructor(message: string, public delaySeconds: number) { super(message); }
-}
+export { RetryLater };
 
 /** Dispatch a claimed job. Throwing → retry with backoff (up to max_attempts). */
 export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
@@ -55,7 +55,7 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
 async function generateEmail(sql: Sql, workspaceId: string, projectId: string, task: string, deps: StepDeps) {
   const ctx = await assembleContext(sql, workspaceId, projectId);
   const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
-  const r = await provider.execute({
+  const r = await runAI(sql, provider, projectScope(ctx.project), {
     instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.`, input: `${ctx.text}\n\n## TASK\n${task}`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: ctx.project.execution_config.model || undefined, webSearch: false,
   });
@@ -66,6 +66,7 @@ async function generateEmail(sql: Sql, workspaceId: string, projectId: string, t
 
 async function regenerateDraft(sql: Sql, workspaceId: string, draftId: string, instructions: string, deps: StepDeps) {
   const { draft, current, attachments, claims } = await getDraft(sql, workspaceId, draftId);
+  await assertOutreachAllowed(sql, { workspaceId, projectId: draft.project_id, email: current.to_email, contactId: draft.contact_id });
   const task = `Rewrite this email draft. ${instructions ? `User feedback: ${instructions}` : "Improve specificity and concision."}
 Keep only facts that are supported by the sources below and the user profile.
 Current subject: ${current.subject}
@@ -91,7 +92,7 @@ async function answerChat(sql: Sql, workspaceId: string, projectId: string, mess
     left join organizations o on o.id = c.organization_id where pc.project_id = ${projectId} order by pc.updated_at desc limit 30`;
   const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
   try {
-    const r = await provider.execute({
+    const r = await runAI(sql, provider, projectScope(ctx.project), {
       instructions: `${SECURITY_POLICY}\n\nYou are the project's agent answering the user in a chat. You cannot change settings yourself; if the user asks for a permanent configuration change, describe it in suggested_permanent_change so Atlas can ask them to confirm.`,
       input: `${ctx.text}\n\n## CURRENT RESEARCH STATE\n${research.map((x) => `- ${x.full_name} (${x.org ?? ""}): ${x.status}, relevance ${x.relevance_score ?? "?"} — ${x.alignment ?? ""}`).join("\n") || "(none yet)"}\n\n## CONVERSATION (oldest first)\n${[...history].reverse().map((h) => `${h.role.toUpperCase()}: ${h.content}`).join("\n")}`,
       schema: ChatSchemaJson, schemaName: "agent_chat", model: ctx.project.execution_config.model || undefined, webSearch: true,
@@ -111,13 +112,19 @@ async function answerChat(sql: Sql, workspaceId: string, projectId: string, mess
 
 /** Follow-ups: re-checks the conversation before preparing anything. Never sends. */
 export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDeps) {
+  if (await isWorkspacePaused(sql, workspaceId)) return; // durable stop: nothing is drafted while paused
+  // A follow-up is only prepared from a fresh view of the mailbox; if any account can't sync, wait.
+  const accounts = await sql`select id, email from email_accounts where workspace_id = ${workspaceId} and status = 'connected'`;
+  for (const a of accounts) {
+    try { await syncAccount(sql, workspaceId, a.id); } catch (e) {
+      throw new RetryLater(`Mailbox ${a.email} could not be synced (${(e as Error).message.slice(0, 120)}); follow-ups wait for a fresh sync`, 900);
+    }
+  }
   const due = await sql`select f.*, d.recipient_email_normalized, s.provider_thread_id, s.subject, t.id as thread_id
     from follow_up_tasks f join email_drafts d on d.id = f.original_draft_id
     left join sent_messages s on s.draft_id = d.id left join email_threads t on t.provider_thread_id = s.provider_thread_id
     where f.workspace_id = ${workspaceId} and f.status = 'pending' and f.due_at <= now() limit 10`;
   for (const f of due) {
-    const accounts = await sql`select id from email_accounts where workspace_id = ${workspaceId} and status = 'connected'`;
-    for (const a of accounts) await syncAccount(sql, workspaceId, a.id).catch(() => {});
     const [reply] = f.thread_id ? await sql`select classification from email_messages where thread_id = ${f.thread_id} and direction = 'inbound' limit 1` : [];
     const [supp] = await sql`select 1 from contact_suppressions where workspace_id = ${workspaceId} and email_normalized = ${f.recipient_email_normalized}`;
     const [prior] = await sql`select count(*)::int as n from email_drafts where workspace_id = ${workspaceId} and kind = 'follow_up' and recipient_email_normalized = ${f.recipient_email_normalized}`;
@@ -127,6 +134,13 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
       continue;
     }
     const p = await getProject(sql, workspaceId, f.project_id);
+    try {
+      await assertOutreachAllowed(sql, { workspaceId, projectId: f.project_id, email: f.recipient_email_normalized, contactId: f.contact_id });
+    } catch (e) {
+      if (!(e instanceof PolicyError)) throw e;
+      await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = ${e.message} where id = ${f.id}`;
+      continue;
+    }
     const thread = await sql`select direction, body_text, sent_at from email_messages where thread_id = ${f.thread_id} order by sent_at`;
     const { email } = await generateEmail(sql, workspaceId, f.project_id, `Write a brief, polite follow-up (60-110 words) to an unanswered email sent on ${new Date(thread[0]?.sent_at ?? f.created_at).toDateString()}. Do not repeat the original verbatim; add one new, genuinely relevant point if available, otherwise keep it short. Original email:\n${thread[0]?.body_text ?? ""}`, deps);
     const original = await getDraft(sql, workspaceId, f.original_draft_id);

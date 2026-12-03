@@ -14,6 +14,11 @@ const obj = (properties: Record<string, unknown>) => ({ type: "object", addition
 export const ResearchSchemaJson = obj({
   search_summary: str,
   exhausted: { type: "boolean", description: "true if no further qualified candidates can be found for these criteria" },
+  sources_to_explore: {
+    type: "array",
+    description: "institutions or labs worth exploring in later steps (not yet covered)",
+    items: obj({ kind: { type: "string", enum: ["institution", "lab"] }, name: str, url: nstr }),
+  },
   candidates: {
     type: "array",
     items: obj({
@@ -58,7 +63,13 @@ export const CandidateZ = z.object({
   opportunity_type: z.enum(["confirmed", "speculative"]),
 });
 export type Candidate = z.infer<typeof CandidateZ>;
-export const ResearchZ = z.object({ search_summary: z.string(), exhausted: z.boolean(), candidates: z.array(z.unknown()) });
+export const SourceZ = z.object({ kind: z.enum(["institution", "lab"]), name: z.string().min(2).max(200), url: z.string().url().nullable().optional() });
+export const ResearchZ = z.object({
+  search_summary: z.string(),
+  exhausted: z.boolean(),
+  sources_to_explore: z.array(z.unknown()).optional().default([]),
+  candidates: z.array(z.unknown()),
+});
 
 export const EmailSchemaJson = obj({
   subject: str,
