@@ -4,6 +4,7 @@ import * as core from "@atlas/core";
 import { assignThreadAction, createReplyDraftAction, emailAccountAction, markThreadReadAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { OpenAsk } from "@/components/open-ask";
+import { Shown } from "@/components/selection";
 import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, SectionTabs, Segments, Select, Split, Textarea } from "@/components/ui";
 import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
@@ -83,7 +84,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
             )}
           </Card>
         }
-        detail={selected ? <Thread ws={s.workspaceId} id={selected} projects={projects.map((p) => ({ id: p.id, title: p.title }))} /> : <Card><Empty title="No conversation picked" /></Card>}
+        detail={selected ? <><Shown threadId={selected} /><Thread ws={s.workspaceId} id={selected} projects={projects.map((p) => ({ id: p.id, title: p.title }))} /></> : <Card><Empty title="No conversation picked" /></Card>}
       />
     </>
   );

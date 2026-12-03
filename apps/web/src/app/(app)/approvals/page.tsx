@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
+import { Shown } from "@/components/selection";
 import { Badge, Card, cn, Empty, PageHeader, SectionTabs, Segments, Split } from "@/components/ui";
 import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
@@ -59,7 +60,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               </ul>
             </Card>
           }
-          detail={selected && <DraftReview workspaceId={s.workspaceId} draftId={selected} />}
+          detail={selected && <><Shown draftId={selected} /><DraftReview workspaceId={s.workspaceId} draftId={selected} /></>}
         />
       )}
       {followups.length > 0 && (

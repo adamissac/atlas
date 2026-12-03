@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, Check, History, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
@@ -35,14 +36,22 @@ function rich(text: string): ReactNode[] {
 function useContext(projects: Project[]) {
   const path = usePathname();
   const q = useSearchParams();
+  // What the page shows without saying so in the address (the first email or conversation of a list).
+  const [shown, setShown] = useState<ShownSelection>({});
+  useEffect(() => {
+    const read = () => setShown((window as unknown as { __atlasShown?: ShownSelection }).__atlasShown ?? {});
+    read();
+    window.addEventListener("atlas:shown", read);
+    return () => window.removeEventListener("atlas:shown", read);
+  }, []);
   const pick = (k: string) => { const v = q.get(k) ?? ""; return UUID.test(v) ? v : undefined; };
   const inProject = path.match(/^\/projects\/([0-9a-f-]{36})/)?.[1];
   const ctx = {
     path: path + (q.toString() ? `?${q}` : ""),
     projectId: inProject,
     contactId: inProject ? pick("item") : path === "/contacts" ? pick("contact") : undefined,
-    draftId: pick("draft"),
-    threadId: path === "/inbox" ? pick("thread") : undefined,
+    draftId: pick("draft") ?? shown.draftId,
+    threadId: path === "/inbox" ? pick("thread") ?? shown.threadId : undefined,
     documentId: path === "/files" ? pick("doc") : undefined,
   };
   const project = projects.find((p) => p.id === inProject);
