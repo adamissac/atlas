@@ -34,6 +34,11 @@ simulated mailbox that cannot send.
 
 ## Done tonight (newest first)
 
+- Self-review of the code no agent reviewed (after the usage limit):
+  - `d237ac0` Bug: after you answered Atlas's question, the second reading could not replace Atlas's own earlier "who to find".
+    Fixed, with a test that also proves a title you changed in between is kept.
+  - `36c66b2` Never-mention false passes: "anything about my health", "my 2.9 GPA", "being fired from Acme" now match. Tests added.
+
 - (latest) `scripts/e2e.mjs`, run with `pnpm e2e`: starts the web app and worker on a throwaway local database `atlas_e2e` with the
   simulated AI and mailbox, drives the installed Chrome (`playwright-core`, no browser download), and checks: owner setup, five-place
   navigation, test mailbox, Memory add, one rough sentence → draft project → AI reading shown → not started by itself, Start →
@@ -101,7 +106,7 @@ simulated mailbox that cannot send.
 
 ## Test evidence
 
-- `pnpm test`: 165 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed.
+- `pnpm test`: 166 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 12 stages passed (re-run after the last fixes).
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.
