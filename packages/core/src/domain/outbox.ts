@@ -5,7 +5,7 @@ import { getValidApproval } from "./drafts";
 import { audit, emitEvent, notify } from "./events";
 import { normalizeEmail } from "./normalize";
 import { enqueue } from "../workflow/queue";
-import { getEmailAccount, markAccountError, providerFor } from "../email/accounts";
+import { getEmailAccount, listEmailAccounts, markAccountError, providerFor } from "../email/accounts";
 import { newRfcMessageId } from "../email/mime";
 import { type EmailProvider, ProviderError } from "../email/types";
 
@@ -16,7 +16,7 @@ import { type EmailProvider, ProviderError } from "../email/types";
 export async function requestSend(sql: Sql, workspaceId: string, userId: string, draftId: string, accountId: string) {
   return sql.begin(async (tx) => {
     const [d] = await tx`select d.*, p.email_config from email_drafts d join projects p on p.id = d.project_id
-      where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d`;
+      where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d, p`;
     if (!d) throw new Error("Draft not found");
     if (d.status !== "approved") throw new Error(`Only approved drafts can be sent (current status: ${d.status}).`);
     const approval = await getValidApproval(tx, draftId);
@@ -170,10 +170,16 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
   const approval = await getValidApproval(sql, o.draft_id);
   if (!approval || approval.draft_version_id !== o.draft_version_id) return fail("Approval no longer matches this version.");
   if (v.kind === "initial") {
-    const dup = await checkDuplicateOutreach(sql, o.workspace_id, v.to_email, { excludeDraftId: o.draft_id });
+    const accounts = (await listEmailAccounts(sql, o.workspace_id)).filter((a) => a.status === 'connected');
+    const providers = await Promise.all(accounts.map(async (a) => ({ label: `${a.provider} ${a.email}`, provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));
+    const dup = await checkDuplicateOutreach(sql, o.workspace_id, v.to_email, { excludeDraftId: o.draft_id, providers });
     if (!dup.allowed) return fail(`Duplicate check failed at send time: ${dup.blockers.join(" ")}`);
   }
 
+  const [suppressed] = await sql`select 1 from contact_suppressions s where s.workspace_id = ${o.workspace_id} and (s.email_normalized = ${normalizeEmail(v.to_email)} or s.email_normalized in (select email_normalized from contact_email_addresses where contact_id = ${v.contact_id})) limit 1`;
+  if (suppressed) return fail("Recipient has requested no further contact.");
+  const [currentAccount] = await sql`select status from email_accounts where id = ${account.id} and workspace_id = ${o.workspace_id}`;
+  if (currentAccount?.status !== "connected") return fail("Sending account is not connected.");
   await sql`update email_drafts set status = 'sending', updated_at = now() where id = ${o.draft_id}`;
   try {
     const res = await provider.send(msg);
