@@ -308,7 +308,7 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
       neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
       duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
     });
-    const v = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
+    await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
     return done(validation.passed ? "Saved. It needs your OK again" : "Saved, but something in it needs fixing before it can be approved (see the checks)");
   });
 }
