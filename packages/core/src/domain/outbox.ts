@@ -158,7 +158,7 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
   if (o.prev_status === "uncertain" || o.attempts > 1) {
     let found: { messageId: string; threadId: string } | null;
     try {
-      found = await provider.findByRfcMessageId(o.rfc_message_id);
+      found = await provider.findOwnSent(o.rfc_message_id, v.to_email);
     } catch (e) {
       await sql`update outbox_jobs set status = 'uncertain', last_error = ${"Reconciliation failed: " + (e as Error).message.slice(0, 300)}, updated_at = now() where id = ${o.id}`;
       return "uncertain";
@@ -262,7 +262,7 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
   }
   if (o.prev_status === "uncertain" || o.attempts > 1) {
     try {
-      const existing = await provider.findDraftByRfcMessageId(o.rfc_message_id);
+      const existing = await provider.findOwnDraft(o.rfc_message_id, v.to_email);
       if (existing) return done(existing, "reconciled");
     } catch (e) {
       await sql`update outbox_jobs set status = 'uncertain', last_error = ${"Draft reconciliation failed: " + (e as Error).message.slice(0, 300)}, updated_at = now() where id = ${o.id}`;
@@ -323,7 +323,8 @@ export async function resolveUncertainSend(sql: Sql, workspaceId: string, userId
   const account = await getEmailAccount(sql, workspaceId, o0.email_account_id);
   // One last automatic look, outside the transaction, so a confirmed send gets real ids when possible.
   let found: { messageId: string; threadId: string } | null = null;
-  try { found = await (provider ?? providerFor(sql, account)).findByRfcMessageId(o0.rfc_message_id); } catch { /* resolution still allowed */ }
+  const [{ to_email }] = await sql`select to_email from draft_versions where id = ${o0.draft_version_id}`;
+  try { found = await (provider ?? providerFor(sql, account)).findOwnSent(o0.rfc_message_id, to_email); } catch { /* resolution still allowed */ }
   if (found && resolution === "confirmed_not_sent") throw new Error("Gmail shows this email in Sent. It was sent; nothing was changed.");
   await sql.begin(async (tx) => {
     const [o] = await tx`select * from outbox_jobs where id = ${outboxId} and status = 'uncertain' for update`;

@@ -12,7 +12,9 @@ export interface OutgoingMessage {
   to: string;
   subject: string;
   bodyText: string;
-  rfcMessageId: string; // we always set our own Message-ID so ambiguous sends can be reconciled
+  /** Atlas's id for this message, sent as Message-ID and as X-Atlas-Id. Gmail replaces Message-ID on drafts (found live), so
+   *  ambiguous creates and sends are reconciled by X-Atlas-Id, which Gmail keeps. */
+  rfcMessageId: string;
   inReplyTo?: string;
   references?: string;
   threadId?: string;
@@ -23,6 +25,8 @@ export interface ProviderMessage {
   id: string;
   threadId: string;
   rfcMessageId?: string;
+  /** X-Atlas-Id header, present on messages Atlas created */
+  atlasId?: string;
   inReplyTo?: string;
   references?: string;
   from: string;
@@ -79,11 +83,11 @@ export interface EmailProvider {
   getDraft(draftId: string): Promise<MailboxDraft | null>;
   /** Delete a mailbox draft. Only ever called for unmodified drafts Atlas created itself. */
   deleteDraft(draftId: string): Promise<void>;
-  /** Locate a draft we previously created, by the Message-ID header we set (reconciles ambiguous creates). */
-  findDraftByRfcMessageId(rfcMessageId: string): Promise<MailboxDraft | null>;
+  /** Find a draft Atlas created (by its X-Atlas-Id) among the drafts to `to`. Reconciles ambiguous creates. */
+  findOwnDraft(rfcMessageId: string, to: string): Promise<MailboxDraft | null>;
   createDraft(msg: OutgoingMessage): Promise<{ draftId: string; messageId: string; threadId: string }>;
   send(msg: OutgoingMessage): Promise<SendResult>;
-  /** Locate a message we previously submitted, by the Message-ID header we set. */
-  findByRfcMessageId(rfcMessageId: string): Promise<SendResult | null>;
+  /** Find a message Atlas sent (by its X-Atlas-Id) among sent mail to `to`. Reconciles ambiguous sends. */
+  findOwnSent(rfcMessageId: string, to: string): Promise<SendResult | null>;
   history(startHistoryId: string): Promise<HistoryResult>;
 }

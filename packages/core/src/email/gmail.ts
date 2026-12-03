@@ -1,6 +1,6 @@
 import { config } from "../config";
 import { redact } from "../security/crypto";
-import { buildMime, toBase64Url } from "./mime";
+import { atlasIdOf, buildMime, toBase64Url } from "./mime";
 import type { EmailProvider, HistoryResult, OutgoingMessage, ProviderMessage, SendResult } from "./types";
 import { ProviderError } from "./types";
 
@@ -125,6 +125,7 @@ export function parseGmailMessage(m: { id: string; threadId: string; labelIds?: 
     id: m.id,
     threadId: m.threadId,
     rfcMessageId: headers.get("message-id"),
+    atlasId: headers.get("x-atlas-id"),
     inReplyTo: headers.get("in-reply-to"),
     references: headers.get("references"),
     from: from.email,
@@ -224,11 +225,21 @@ export class GmailProvider implements EmailProvider {
     }
   }
 
-  async findDraftByRfcMessageId(rfc: string) {
-    const q = new URLSearchParams({ q: `rfc822msgid:${rfc.replace(/[<>]/g, "")}`, maxResults: "5" });
-    const r = await this.call<{ drafts?: { id: string; message: { id: string; threadId: string } }[] }>(`/drafts?${q}`);
-    const d = r?.drafts?.[0];
-    return d ? { draftId: d.id, messageId: d.message.id, threadId: d.message.threadId } : null;
+  /** Just the headers Atlas needs to recognise its own message. */
+  private async ownership(id: string) {
+    const m = await this.call<{ threadId: string; labelIds?: string[]; payload: { headers?: Header[] } }>(
+      `/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=X-Atlas-Id&metadataHeaders=Message-ID`);
+    const h = new Map((m.payload.headers ?? []).map((x) => [x.name.toLowerCase(), x.value.trim()]));
+    return { threadId: m.threadId, labels: m.labelIds ?? [], atlasId: h.get("x-atlas-id"), messageId: h.get("message-id") };
+  }
+
+  async findOwnDraft(rfc: string, to: string) {
+    const r = await this.call<{ drafts?: { id: string; message: { id: string } }[] }>(`/drafts?${new URLSearchParams({ q: `to:${to}`, maxResults: "25" })}`);
+    for (const d of r?.drafts ?? []) {
+      const o = await this.ownership(d.message.id);
+      if (o.atlasId === atlasIdOf(rfc) || o.messageId === rfc) return { draftId: d.id, messageId: d.message.id, threadId: o.threadId };
+    }
+    return null;
   }
 
   async createDraft(msg: OutgoingMessage) {
@@ -247,14 +258,14 @@ export class GmailProvider implements EmailProvider {
     return { messageId: r.id, threadId: r.threadId };
   }
 
-  async findByRfcMessageId(rfc: string) {
-    const ids = await this.search(`rfc822msgid:${rfc.replace(/[<>]/g, "")} in:anywhere`, 5);
-    for (const id of ids) {
-      const m = await this.getMessage(id);
-      if (!m.isDraft && m.labels.includes("SENT")) return { messageId: m.id, threadId: m.threadId };
+  async findOwnSent(rfc: string, to: string) {
+    for (const id of await this.search(`in:sent to:${to}`, 25)) {
+      const o = await this.ownership(id);
+      if ((o.atlasId === atlasIdOf(rfc) || o.messageId === rfc) && o.labels.includes("SENT") && !o.labels.includes("DRAFT")) return { messageId: id, threadId: o.threadId };
     }
     return null;
   }
+
 
   async history(startHistoryId: string): Promise<HistoryResult> {
     const ids = new Set<string>();

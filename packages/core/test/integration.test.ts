@@ -221,6 +221,7 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     const mb = simulatedMailbox(MAILBOX);
     await syncAccount(sql, ws, accountId); // initial reconciliation
     const [sent] = await sql`select * from sent_messages where source = 'atlas' order by sent_at limit 1`;
+    expect(sent.rfc_message_id).toMatch(/@mail\.simulated\.test>$/); // the mailbox's real Message-ID, learned from sync
     mb.receive({ from: sent.to_email_normalized, fromName: "Simulated Researcher", subject: "Re: inquiry", body: "Happy to chat — can we schedule a call next week?", threadId: sent.provider_thread_id, inReplyTo: sent.rfc_message_id });
     mb.receive({ from: "unrelated@shop.example", subject: "Sale!", body: "50% off" });
     await syncAccount(sql, ws, accountId);

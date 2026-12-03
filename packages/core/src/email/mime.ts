@@ -18,6 +18,9 @@ function sanitizeAddress(a: string) {
 }
 
 /** Build an RFC 5322 message with real attachment bytes (base64) as multipart/mixed. */
+/** The X-Atlas-Id value for a message: Atlas's Message-ID without brackets or line breaks. */
+export const atlasIdOf = (rfcMessageId: string) => rfcMessageId.replace(/[<>\s]/g, "");
+
 export function buildMime(m: OutgoingMessage): string {
   const boundary = `atlas_${randomBytes(12).toString("hex")}`;
   const from = m.fromName ? `${encodeHeader(m.fromName)} <${sanitizeAddress(m.from)}>` : sanitizeAddress(m.from);
@@ -26,6 +29,7 @@ export function buildMime(m: OutgoingMessage): string {
     `To: ${sanitizeAddress(m.to)}`,
     `Subject: ${encodeHeader(m.subject)}`,
     `Message-ID: ${m.rfcMessageId}`,
+    `X-Atlas-Id: ${atlasIdOf(m.rfcMessageId)}`,
     `Date: ${new Date().toUTCString()}`,
     "MIME-Version: 1.0",
   ];

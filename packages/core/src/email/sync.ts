@@ -134,6 +134,8 @@ export async function storeMessage(sql: Sql, workspaceId: string, accountId: str
       on conflict (account_id, provider_message_id) do nothing`;
 
     if (outbound) {
+      // Gmail may replace the Message-ID Atlas set; replies quote the real one, so record it.
+      if (m.rfcMessageId) await tx`update sent_messages set rfc_message_id = ${m.rfcMessageId} where email_account_id = ${accountId} and provider_message_id = ${m.id}`;
       const fromAtlasDraft = await reconcileSentFromMailbox(tx, workspaceId, accountId, thread.id, m);
       if (!fromAtlasDraft) {
         for (const to of m.to) {

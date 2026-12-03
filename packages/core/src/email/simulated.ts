@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EmailProvider, OutgoingMessage, ProviderMessage } from "./types";
+import { atlasIdOf } from "./mime";
 import { ProviderError } from "./types";
 
 /**
@@ -33,7 +34,8 @@ export class SimulatedMailbox implements EmailProvider {
 
   private materialize(msg: OutgoingMessage, labels: string[]): ProviderMessage {
     return {
-      id: randomUUID(), threadId: msg.threadId ?? randomUUID(), rfcMessageId: msg.rfcMessageId, inReplyTo: msg.inReplyTo,
+      // Like Gmail: the stored Message-ID is the mailbox's own, not the one Atlas set; X-Atlas-Id is kept.
+      id: randomUUID(), threadId: msg.threadId ?? randomUUID(), rfcMessageId: `<${randomUUID()}@mail.simulated.test>`, atlasId: atlasIdOf(msg.rfcMessageId), inReplyTo: msg.inReplyTo,
       references: msg.references, from: this.address, to: [msg.to], cc: [], subject: msg.subject, snippet: msg.bodyText.slice(0, 120),
       bodyText: msg.bodyText, date: new Date(), labels, isDraft: labels.includes("DRAFT"), isUnread: false,
       attachments: msg.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, size: a.data.length })),
@@ -100,10 +102,10 @@ export class SimulatedMailbox implements EmailProvider {
     this.drafts.delete(draftId);
   }
 
-  async findDraftByRfcMessageId(rfc: string) {
+  async findOwnDraft(rfc: string, to: string) {
     for (const [draftId, messageId] of this.drafts) {
       const m = this.messages.get(messageId);
-      if (m?.rfcMessageId === rfc) return { draftId, messageId, threadId: m.threadId };
+      if (m?.atlasId === atlasIdOf(rfc) && m.to.includes(to)) return { draftId, messageId, threadId: m.threadId };
     }
     return null;
   }
@@ -157,8 +159,8 @@ export class SimulatedMailbox implements EmailProvider {
     return { messageId: m.id, threadId: m.threadId };
   }
 
-  async findByRfcMessageId(rfc: string) {
-    const m = [...this.messages.values()].find((x) => x.rfcMessageId === rfc && x.labels.includes("SENT"));
+  async findOwnSent(rfc: string, to: string) {
+    const m = [...this.messages.values()].find((x) => x.atlasId === atlasIdOf(rfc) && x.to.includes(to) && x.labels.includes("SENT"));
     return m ? { messageId: m.id, threadId: m.threadId } : null;
   }
 
