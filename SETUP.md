@@ -54,7 +54,7 @@ Google does not let tools create Gmail OAuth clients automatically, so this is a
 
 Notes:
 - In **Testing** mode Google shows an "unverified app" warning (expected for your own app) and **expires refresh tokens after 7 days**. Atlas marks the account "reconnect required" when that happens; click Connect Gmail again. Publishing the app to Production with restricted Gmail scopes requires Google's security verification, which isn't practical for a personal tool.
-- Scopes: `gmail.readonly` lets Atlas find relevant mail (replies, prior contact with a recipient). `gmail.compose` lets it create drafts and send the emails you approve. Atlas never deletes, archives or relabels your messages.
+- Scopes: `gmail.readonly` lets Atlas find relevant mail (replies, prior contact with a recipient). `gmail.compose` lets it create drafts and send the emails you approve. Atlas never deletes, archives or relabels your messages. The only thing it deletes is an older Gmail draft it created itself, and only if you haven't edited it.
 
 ## 3. Codex (default AI provider, uses your ChatGPT plan)
 

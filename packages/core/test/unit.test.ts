@@ -194,3 +194,12 @@ describe("F15 Codex runs with a minimal environment and no local tools", () => {
     expect(CODEX_LOCKDOWN.mcp_servers).toEqual({});
   });
 });
+
+describe("Google token client auth", () => {
+  it("uses RFC 6749 Basic auth with form-encoded id and secret", async () => {
+    const { basicClientAuth } = await import("../src/email/gmail");
+    const h = basicClientAuth("id 1.apps.googleusercontent.com", "s/e:c+r");
+    const decoded = Buffer.from(h.replace(/^Basic /, ""), "base64").toString();
+    expect(decoded).toBe("id+1.apps.googleusercontent.com:s%2Fe%3Ac%2Br");
+  });
+});

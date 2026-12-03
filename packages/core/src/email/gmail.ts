@@ -40,11 +40,18 @@ export function googleAuthUrl(state: string, codeChallenge: string, redirectUri:
   return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
 }
 
+/** RFC 6749 §2.3.1: id and secret are form-urlencoded, then base64 of "id:secret". */
+export function basicClientAuth(id: string, secret: string) {
+  const enc = (s: string) => encodeURIComponent(s).replace(/%20/g, "+");
+  return `Basic ${Buffer.from(`${enc(id)}:${enc(secret)}`).toString("base64")}`;
+}
+
 async function tokenRequest(body: Record<string, string>): Promise<GoogleTokens & { id_token?: string }> {
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: config.googleClientId, client_secret: config.googleClientSecret, ...body }),
+    // Client authentication via HTTP Basic (RFC 6749 §2.3.1, supported by Google), so the secret never sits in the body.
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: basicClientAuth(config.googleClientId, config.googleClientSecret) },
+    body: new URLSearchParams(body),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
