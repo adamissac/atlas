@@ -41,7 +41,7 @@ The user edited an email you drafted, then approved their version. Compare the t
     const [m] = await tx`insert into agent_messages (workspace_id, project_id, role, content, context)
       values (${workspaceId}, ${project.id}, 'agent', ${`You changed my draft to ${d.draft.contact_name ?? d.current.to_email} before approving it. Should I write that way from now on?`}, ${tx.json({ draftId })}) returning id`;
     await tx`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary)
-      values (${workspaceId}, ${project.id}, ${m.id}, 'remember_preference', ${tx.json({ type: "remember_preference", target_id: null, text: rule, scope: "everywhere", explicit: false })}, ${`Remember: ${rule.slice(0, 140)} (for everything)`})`;
+      values (${workspaceId}, ${project.id}, ${m.id}, 'remember_preference', ${tx.json({ type: "remember_preference", target_id: null, text: rule, scope: "everywhere", explicit: false })}, ${`Remember: ${rule} (for everything)`})`; // the whole rule is shown: what is confirmed is what is saved
   });
 }
 

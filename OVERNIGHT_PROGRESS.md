@@ -10,7 +10,7 @@ simulated mailbox that cannot send.
 - Branch `overnight/assistant-first`, draft PR https://github.com/adamissac/atlas/pull/4, CI green on its last commit.
 - Not merged, not pushed to `remediation`. At 21:14Z production had 8 migrations and 0 emails sent; see "Restart at 21:26Z" for
   what changed after that.
-- `pnpm test` 172 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 19 stages passed.
+- `pnpm test` 173 passed; `pnpm lint`, `pnpm typecheck` clean; `pnpm e2e` 19 stages passed.
 - Not built: streaming answers, bulk actions on people, a screenshot as a request. Each needs more than a safe hour, or new plumbing
   (the AI provider interface takes text only).
 - No independent review after commit `09de838`: review agents are blocked by an API usage limit until 2027-01-01.
@@ -61,6 +61,15 @@ To put the Mac back on the deployed code: `git checkout remediation && ./atlas r
 - [ ] 13. Remaining "Part" and "No" rows in CHECKLIST.md, by value
 
 ## Done tonight (newest first)
+
+- My own line-by-line review of the code no agent reviewed (in place of the blocked third review):
+  - `9a98fe8` Bug: if you pressed Start while Atlas was still reading a new request, the reading could rename the project or change
+    its kind mid-run. It now re-checks after the AI call. Test added.
+  - A proposed habit from an edited draft showed only its first 140 characters on the yes/no card while saving all of it. The card
+    now shows the whole rule.
+  - Read and found sound: `learnFromEdit` (one proposal per version, none if already known, written in one transaction),
+    `giveContactEmail`, `markResults`, the new job types in the cloud filter (jobs without a project stay on the Mac).
+  - Not re-read line by line: `ask-atlas.tsx`, `chatgpt-import.tsx` (covered by the end-to-end script only).
 
 - After the 8-hour mark (the goal hook asked to continue while safe work remained):
   `2b6d44b` Tick several findings or opportunities and mark them together. Core test proves another workspace's result is not
