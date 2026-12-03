@@ -9,7 +9,7 @@ const sql = createSql(process.env.DATABASE_URL!, 3);
 setDb(sql);
 const [{ ws }] = await sql`select id as ws from workspaces limit 1`;
 const [{ id: project }] = await sql`select id from projects where title like 'Undergraduate%' limit 1`;
-const [row] = await sql`select d.id as draft, d.contact_id as contact from email_drafts d where d.project_id = ${project} and d.status = 'pending_approval' order by d.created_at limit 1`;
+const [row] = await sql`select d.id as draft, d.contact_id as contact from email_drafts d where d.project_id = ${project} and d.status not in ('superseded', 'rejected') order by d.created_at limit 1`;
 
 const ask = async (text: string, context: AssistantContext) => {
   const id = await postAssistantMessage(sql, ws, text, context);
