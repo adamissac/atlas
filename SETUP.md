@@ -3,15 +3,13 @@
 ## 1. Local installation (MacBook)
 
 ```bash
-brew install node pnpm postgresql@16      # or use Postgres.app
+brew install node@22 pnpm postgresql@16   # or use Postgres.app
 brew services start postgresql@16
-createdb atlas
-git clone <your private repo> atlas && cd atlas
-pnpm install
-pnpm bootstrap                             # writes .env (0600) and migrates
+git clone https://github.com/adamissac/atlas && cd atlas
+./atlas start                             # first run: installs, writes .env (0600), creates the "atlas" database, migrates, builds
 ```
 
-`pnpm bootstrap` never overwrites existing values. Back up `ATLAS_ENCRYPTION_KEY`; without it, stored OAuth tokens and API keys cannot be decrypted (you would just reconnect them).
+Setup never overwrites existing `.env` values. Back up `ATLAS_ENCRYPTION_KEY`; without it, stored OAuth tokens and API keys cannot be decrypted (you would just reconnect them).
 
 Run:
 

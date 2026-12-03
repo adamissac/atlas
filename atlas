@@ -19,9 +19,12 @@ need() { command -v "$1" >/dev/null || { echo "✗ $1 is not installed. $2"; exi
 
 start() {
   need node "Install Node 22 (see .nvmrc)."
-  need pnpm "Run: corepack enable"
+  need pnpm "Run: brew install pnpm (or: corepack enable)"
   [[ -d node_modules ]] || pnpm install --frozen-lockfile
   [[ -f .env ]] || node scripts/setup.mjs
+  # Create the local database on first run (no-op if it exists or Postgres isn't local).
+  db_url="$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- || true)"
+  if [[ "$db_url" == *"@localhost"* ]] && command -v createdb >/dev/null; then createdb "${db_url##*/}" 2>/dev/null || true; fi
   pnpm -s db:migrate >/dev/null || { echo "✗ Can't reach the database. Is Postgres running? Check DATABASE_URL in .env."; exit 1; }
   # Rebuild when the source is newer than the last build.
   if [[ ! -f apps/web/.next/BUILD_ID ]] || [[ -n "$(find apps/web/src packages/core/src -newer apps/web/.next/BUILD_ID -type f -print -quit)" ]]; then

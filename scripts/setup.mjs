@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { userInfo } from "node:os";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = resolve(root, ".env");
@@ -18,8 +19,14 @@ const has = (k) => new RegExp(`^${k}=.+`, "m").test(current);
 const additions = [];
 const add = (k, v, comment) => { if (!has(k)) additions.push(`${comment ? `# ${comment}\n` : ""}${k}=${v}`); };
 
+// Homebrew/Postgres.app on a Mac create a superuser named after your Mac account, not "postgres".
+function defaultDb() {
+  const user = process.platform === "darwin" ? userInfo().username : "postgres";
+  return `postgres://${user}@localhost:5432/atlas`;
+}
+
 add("ATLAS_PRODUCT_NAME", "Atlas", "Display name of the app (configurable)");
-add("DATABASE_URL", arg("--database-url") ?? process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/atlas", "Postgres connection string (local Postgres or Supabase)");
+add("DATABASE_URL", arg("--database-url") ?? process.env.DATABASE_URL ?? defaultDb(), "Postgres connection string (local Postgres or Supabase)");
 add("ATLAS_APP_URL", arg("--app-url") ?? "http://localhost:3000", "Public URL of the web app (used for OAuth redirects)");
 add("ATLAS_ENCRYPTION_KEY", randomBytes(32).toString("base64"), "32-byte key for encrypting OAuth tokens and API keys. Back it up; losing it means reconnecting integrations.");
 add("ATLAS_STORAGE_DRIVER", "local", "local | supabase");
@@ -32,6 +39,10 @@ if (additions.length) {
   console.log(`✓ ${current ? "Updated" : "Created"} .env (${additions.length} new setting(s); existing values untouched)`);
 } else console.log("✓ .env already complete");
 
+// First run on a local Postgres: create the database if it's missing (ignored if it exists).
+const dbUrl = (readFileSync(envPath, "utf8").match(/^DATABASE_URL=(.+)$/m) ?? [])[1] ?? "";
+if (/@localhost[:/]/.test(dbUrl)) { try { execSync(`createdb ${dbUrl.split("/").pop()}`, { stdio: "ignore" }); } catch { /* exists, or no createdb */ } }
+
 try {
   execSync("pnpm --filter @atlas/core migrate", { cwd: root, stdio: "inherit" });
   console.log("✓ Database migrated");
@@ -39,4 +50,4 @@ try {
   console.error("✗ Migration failed. Check DATABASE_URL in .env and that Postgres is running.");
   process.exit(1);
 }
-console.log("\nNext: `pnpm dev` (web app) and `pnpm worker:dev` (worker), then open the app URL to create your owner account.");
+
