@@ -4,10 +4,14 @@ Guidance for AI coding agents working in this repository.
 
 ## Current direction (read first; updated 2026-12-03)
 
-- Atlas is a **personal, single-user app that runs on the owner's Mac** (`./atlas start`), using their ChatGPT plan
-  through Sign in with ChatGPT / Codex. It is **not** a hosted multi-tenant SaaS. Hosted work is paused (see `HOSTED.md`).
+- Atlas is a **personal, single-user app** (one owner, local /setup + password login). Not a multi-tenant SaaS.
+- **Website on Vercel** (branch `remediation` → https://atlas-git-remediation-adams-projects-6cf40771.vercel.app,
+  behind Vercel Authentication + the Atlas password), **data in Supabase** (project `ppzzydsceaimsivnzwyq`, Postgres +
+  private bucket `atlas-documents`), **worker runs on the owner's Mac** (`./atlas start`, autostart) because ChatGPT-plan
+  sign-in only works for apps on the user's own computer. Gmail/ChatGPT connect happens from the Mac's localhost site.
+- `./atlas cloud` is the one-time move of the Mac's data to Supabase + secrets to Vercel. Secrets never go in chat or git.
 - Branch `remediation`. Never push to `main`. More than one Claude session works here: commit small, `git pull --rebase`
-  before every push, never force-push, and note what you're doing in `STATUS.md`.
+  before every push, never force-push, and add a line to `STATUS.md` for each finished piece or change of direction.
 
 ## Layout
 

@@ -8,6 +8,7 @@
 #   ./atlas autostart on|off   start Atlas when you log in to this Mac (a launch agent for this folder only)
 #   ./atlas app         create Atlas.app in ~/Applications (double-click to start and open Atlas)
 #   ./atlas uninstall [--delete-data]   remove autostart and Atlas.app; keeps your data unless asked
+#   ./atlas cloud       one time: move your data to Supabase and put the website on Vercel (open it from your phone)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DATA="$ROOT/.atlas"
@@ -256,6 +257,107 @@ uninstall() {
   rm -rf "$DATA" .env && echo "✓ Files and settings deleted. You can now delete this folder."
 }
 
+# ───────────── cloud: website on Vercel, data on Supabase, worker stays on this Mac ─────────────
+VERCEL_PROJECT="atlas"
+VERCEL_SCOPE="adams-projects-6cf40771"
+VERCEL_BRANCH="remediation"
+SITE_URL="https://atlas-git-remediation-adams-projects-6cf40771.vercel.app"
+SUPABASE_REF="ppzzydsceaimsivnzwyq"
+SUPABASE_URL_VALUE="https://$SUPABASE_REF.supabase.co"
+
+setenv() { # setenv KEY VALUE: replace or add a line in .env
+  local tmp; tmp="$(mktemp)"
+  grep -v -E "^$1=" .env >"$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >>"$tmp"
+  mv "$tmp" .env; chmod 600 .env
+}
+ask_secret() { local v; read -r -s -p "$1 " v; echo >&2; printf '%s' "$v"; }
+vercel() { npx -y vercel@latest "$@"; }
+vercel_env() { # vercel_env KEY VALUE: set a Preview variable for the Atlas branch only
+  vercel env rm "$1" preview "$VERCEL_BRANCH" --yes --scope "$VERCEL_SCOPE" >/dev/null 2>&1 || true
+  printf '%s' "$2" | vercel env add "$1" preview "$VERCEL_BRANCH" --scope "$VERCEL_SCOPE" >/dev/null || die "Couldn't save $1 on Vercel."
+}
+
+cloud() {
+  [[ -f .env ]] || die "Run ./atlas start once first."
+  command -v psql >/dev/null 2>&1 && command -v pg_dump >/dev/null 2>&1 || die "psql/pg_dump not found (brew install postgresql@16)"
+  local local_url cloud_url tx_url key
+  local_url="$(db_url)"
+  db_is_local || die "Your data is already off this Mac (DATABASE_URL in .env isn't local). Nothing to move."
+
+  echo "This moves Atlas's data to your Supabase project and puts the website on Vercel."
+  echo "Your Mac keeps doing the AI research (your ChatGPT plan), so leave Atlas running here."
+  echo
+  echo "1) Supabase database connection"
+  echo "   Open https://supabase.com/dashboard/project/$SUPABASE_REF/database/settings → Reset database password (save it somewhere safe)."
+  echo "   Then click Connect (top of the dashboard) → \"Session pooler\" → copy the URI and put your password in it."
+  cloud_url="$(ask_secret "   Paste the Session pooler URI (hidden):")"
+  [[ "$cloud_url" =~ ^postgres(ql)?://.+pooler\.supabase\.com:5432/ ]] || die "That isn't a Session pooler URI (it should contain pooler.supabase.com:5432)."
+  [[ "$cloud_url" != *"[YOUR-PASSWORD]"* ]] || die "Replace [YOUR-PASSWORD] with your database password."
+  psql "$cloud_url" -Atqc 'select 1' >/dev/null 2>&1 || die "Couldn't connect with that URI. Check the password."
+  tx_url="${cloud_url/:5432\//:6543/}" # transaction pooler, for the website
+
+  echo "2) Supabase secret key (for your private file storage)"
+  echo "   Open https://supabase.com/dashboard/project/$SUPABASE_REF/settings/api-keys → Secret keys → copy (or create) one."
+  key="$(ask_secret "   Paste the secret key (hidden):")"
+  [[ "$key" == sb_secret_* || "$key" == eyJ* ]] || die "That doesn't look like a Supabase secret key."
+  curl -fs "$SUPABASE_URL_VALUE/storage/v1/bucket/atlas-documents" -H "apikey: $key" -H "Authorization: Bearer $key" >/dev/null || die "That key didn't work for file storage."
+
+  # Only copy into an empty database, or one holding this same account (a re-run after an interrupted move).
+  local theirs mine
+  theirs="$(psql "$cloud_url" -Atqc "select coalesce(string_agg(id::text, ',' order by id), '') from users" 2>/dev/null || true)"
+  mine="$(psql "$local_url" -Atqc "select coalesce(string_agg(id::text, ',' order by id), '') from users")"
+  [[ -z "$theirs" || "$theirs" == "$mine" ]] || die "The Supabase database already holds a different Atlas account, so nothing was copied (your Mac data is unchanged)."
+
+  echo "3) Copying your data"
+  trap 'echo "  Atlas on this Mac is stopped; ./atlas start brings it back exactly as before." >&2' EXIT
+  stop >/dev/null
+  backup
+  (cd packages/core && node --import tsx src/db/migrate-cli.ts) >"$LOGS/migrate.log" 2>&1 || die "Couldn't update this Mac's database first; see .atlas/logs/migrate.log"
+  (cd packages/core && DATABASE_URL="$cloud_url" node --import tsx src/db/migrate-cli.ts) >>"$LOGS/migrate.log" 2>&1 || die "Couldn't set up the Supabase database; see .atlas/logs/migrate.log"
+  (cd packages/core && SUPABASE_URL="$SUPABASE_URL_VALUE" SUPABASE_SECRET_KEY="$key" node --import tsx src/storage/copy-cli.ts) || die "Copying files failed (see above). Nothing was switched; you can run ./atlas cloud again."
+  echo "   ✓ Files copied"
+  local a b
+  a="$(psql "$local_url" -Atqc "select string_agg(name, ',' order by name) from atlas_migrations")"
+  b="$(psql "$cloud_url" -Atqc "select string_agg(name, ',' order by name) from atlas_migrations")"
+  [[ "$a" == "$b" ]] || die "Database versions differ (Mac: $a / Supabase: $b). Nothing was copied."
+  {
+    echo "set session_replication_role = replica;"
+    echo "do \$\$ declare t record; begin for t in select tablename from pg_tables where schemaname = 'public' and tablename <> 'atlas_migrations' loop execute format('truncate table public.%I cascade', t.tablename); end loop; end \$\$;"
+    pg_dump --data-only --no-owner --no-privileges --schema=public --exclude-table=atlas_migrations "$local_url" 2>>"$LOGS/cloud-copy.log"
+  } | psql "$cloud_url" -q -1 -v ON_ERROR_STOP=1 >"$LOGS/cloud-copy.log" 2>&1 || die "Copying failed and was rolled back; your Mac data is unchanged. Details: .atlas/logs/cloud-copy.log"
+  local t l c
+  for t in users workspaces projects documents email_accounts email_drafts contacts; do
+    l="$(psql "$local_url" -Atqc "select count(*) from $t")"; c="$(psql "$cloud_url" -Atqc "select count(*) from $t")"
+    [[ "$l" == "$c" ]] || die "Row counts differ for $t (Mac $l, Supabase $c). Your Mac data is unchanged; .env was not switched."
+  done
+  echo "   ✓ Database copied (checked row counts)"
+
+  echo "4) Saving settings on Vercel (a browser window may open to sign in to Vercel)"
+  vercel whoami >/dev/null 2>&1 || vercel login || die "Vercel sign-in didn't finish."
+  vercel link --yes --project "$VERCEL_PROJECT" --scope "$VERCEL_SCOPE" >/dev/null 2>&1 || die "Couldn't find the Vercel project '$VERCEL_PROJECT'."
+  vercel_env DATABASE_URL "$tx_url"
+  vercel_env ATLAS_ENCRYPTION_KEY "$(envval ATLAS_ENCRYPTION_KEY)"
+  vercel_env SUPABASE_SECRET_KEY "$key"
+  local g; for g in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do [[ -n "$(envval $g)" ]] && vercel_env "$g" "$(envval $g)"; done
+  echo "   ✓ Vercel settings saved"
+
+  echo "5) Switching this Mac to the cloud database"
+  setenv ATLAS_LOCAL_DATABASE_URL_BEFORE_CLOUD "$local_url"
+  setenv DATABASE_URL "$cloud_url"
+  setenv ATLAS_STORAGE_DRIVER supabase
+  setenv SUPABASE_URL "$SUPABASE_URL_VALUE"
+  setenv SUPABASE_SECRET_KEY "$key"
+  trap - EXIT
+  start --no-open
+  [[ "$(uname)" == "Darwin" ]] && autostart on
+  echo
+  echo "✓ Done. Open Atlas from anywhere: $SITE_URL"
+  echo "  (Vercel asks you to sign in to Vercel once per device, then Atlas asks for your Atlas password.)"
+  echo "  Research and sending run on this Mac while it's awake. Your old local database is kept as a backup."
+  echo "  Tell Claude it's done so it can redeploy the website with the new settings."
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   setup) setup "$@" ;;
@@ -270,5 +372,6 @@ case "$cmd" in
   autostart) autostart "$@" ;;
   app) make_app ;;
   uninstall) uninstall "$@" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  cloud) cloud "$@" ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

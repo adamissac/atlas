@@ -10,7 +10,7 @@ export interface StorageDriver {
   remove(key: string): Promise<void>;
 }
 
-class LocalStorage implements StorageDriver {
+export class LocalStorage implements StorageDriver {
   name = "local";
   constructor(private root: string) {}
   private path(key: string) {
@@ -31,16 +31,17 @@ class LocalStorage implements StorageDriver {
   }
 }
 
-class SupabaseStorage implements StorageDriver {
+export class SupabaseStorage implements StorageDriver {
   name = "supabase";
-  constructor(private url: string, private key: string, private bucket: string) {}
+  /** upsert: overwrite an existing object (only the one-time copy from the Mac uses it). */
+  constructor(private url: string, private key: string, private bucket: string, private upsert = false) {}
   private headers(extra: Record<string, string> = {}) {
     return { Authorization: `Bearer ${this.key}`, apikey: this.key, ...extra };
   }
   async put(key: string, data: Buffer, contentType: string) {
     const r = await fetch(`${this.url}/storage/v1/object/${this.bucket}/${encodeURI(key)}`, {
       method: "POST",
-      headers: this.headers({ "Content-Type": contentType, "x-upsert": "false" }),
+      headers: this.headers({ "Content-Type": contentType, "x-upsert": String(this.upsert) }),
       body: new Uint8Array(data),
     });
     if (!r.ok) throw new Error(`Supabase Storage upload failed: ${r.status} ${await r.text()}`);

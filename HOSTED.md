@@ -1,8 +1,8 @@
 # Hosted multi-tenant Atlas: migration plan and shared checklist
 
-> **Paused (owner decision).** Atlas runs on the owner's Mac for one person, using their ChatGPT plan.
-> Don't do hosted/multi-tenant work on this branch. The Supabase Auth commit was reverted; it stays in history
-> (cf0959b) if hosting is picked up again. Supabase project `atlas` was created and migrated but is unused.
+> **Superseded (owner decision).** No multi-tenant SaaS. Atlas is single-user: website on Vercel, data on Supabase,
+> worker on the owner's Mac (see CLAUDE.md "Current direction"). The multi-user Supabase Auth commit was reverted
+> (cf0959b stays in history). The checklist below is historical.
 
 Atlas is a hosted SaaS: **Vercel** (Next.js web + API), **Supabase** (Auth, Postgres, private Storage),
 **Railway** (always-on worker). No end user installs anything.

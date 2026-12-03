@@ -57,8 +57,8 @@ export const config = {
   get storageDir() { return env("ATLAS_STORAGE_DIR") || resolve(this.dataDir, "storage"); },
   get googleClientId() { return env("GOOGLE_CLIENT_ID"); },
   get googleClientSecret() { return env("GOOGLE_CLIENT_SECRET"); },
-  get supabaseUrl() { return env("SUPABASE_URL"); },
-  get supabaseServiceKey() { return env("SUPABASE_SERVICE_ROLE_KEY"); },
+  get supabaseUrl() { return env("SUPABASE_URL").replace(/\/$/, ""); },
+  get supabaseServiceKey() { return env("SUPABASE_SECRET_KEY") || env("SUPABASE_SERVICE_ROLE_KEY"); },
   get storageBucket() { return env("ATLAS_STORAGE_BUCKET") || "atlas-documents"; },
   /** Simulated AI/email providers exist for automated tests and local demos only. */
   get simulatedProviders() { return env("ATLAS_ENABLE_SIMULATED_PROVIDERS") === "1"; },
