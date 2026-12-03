@@ -455,11 +455,12 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
 }
 
 /** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
-export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60) {
+export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60, past?: string) {
   const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
-    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is null
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat'
+      and ${past ? sql`g.archived_at::text = ${past}` : sql`g.archived_at is null`}
     order by g.created_at desc, g.id desc limit ${limit}`;
   return [...rows].reverse();
 }
@@ -469,4 +470,18 @@ export async function startFreshConversation(sql: Sql, workspaceId: string, proj
   await sql`update agent_messages set archived_at = now() where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and kind = 'chat' and archived_at is null`;
   await sql`update assistant_actions set status = 'declined', resolved_at = now() where workspace_id = ${workspaceId} and status = 'proposed'
     and message_id in (select id from agent_messages where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and archived_at is not null)`;
+}
+
+/** Earlier chats of one conversation (each "New chat" closed one), newest first: when it ended, and how it began. */
+export async function pastConversations(sql: Sql, workspaceId: string, projectId: string | null) {
+  return sql<{ at: string; ended: Date; messages: number; first: string | null }[]>`
+    select g.archived_at::text as at, g.archived_at as ended, count(*)::int as messages,
+      (array_agg(g.content order by g.created_at) filter (where g.role = 'user'))[1] as first
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat' and g.archived_at is not null
+    group by g.archived_at order by g.archived_at desc limit 40`;
+}
+
+/** Deletes one earlier chat for good (its messages and the record of what Atlas did in it; not the things it did). */
+export async function deletePastConversation(sql: Sql, workspaceId: string, projectId: string | null, at: string) {
+  await sql`delete from agent_messages where workspace_id = ${workspaceId} and project_id is not distinct from ${projectId} and kind = 'chat' and archived_at::text = ${at}`;
 }

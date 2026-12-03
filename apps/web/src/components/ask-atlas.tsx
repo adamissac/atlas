@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUp, Check, RotateCcw, X } from "lucide-react";
+import { ArrowUp, Check, History, RotateCcw, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { askAtlasAction, newChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, deleteChatAction, newChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
 type Project = { id: string; title: string };
+type Earlier = { at: string; ended: string; messages: number; first: string | null };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -57,6 +58,9 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
   const [threadProject, setThreadProject] = useState<string | null>(ctx.projectId ?? null);
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [earlier, setEarlier] = useState<Earlier[]>([]);
+  // "list" shows the earlier chats; a string shows that one, read-only.
+  const [past, setPast] = useState<null | "list" | string>(null);
   const [macOnline, setMacOnline] = useState(true);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,17 +70,20 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const r = await fetch(`/api/assistant${where ? `?${where}` : ""}`, { cache: "no-store", signal });
+      const query = new URLSearchParams(where);
+      if (past && past !== "list") query.set("past", past);
+      const r = await fetch(`/api/assistant?${query}`, { cache: "no-store", signal });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
       setMessages(j.messages);
+      setEarlier(j.earlier ?? []);
       setThreadProject(j.projectId);
       setMacOnline(j.macOnline);
       setError("");
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
     }
-  }, [where]);
+  }, [where, past]);
 
   // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
   const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
@@ -134,14 +141,31 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
         </div>
-        {!!messages?.length && !waiting && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
+        {earlier.length > 0 && !past && <button type="button" onClick={() => setPast("list")} aria-label="Earlier chats" title="Earlier chats" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><History size={16} /></button>}
+        {past && <button type="button" onClick={() => setPast(null)} className="h-9 rounded-md px-2 text-xs text-accent hover:bg-panel-2">Back to this chat</button>}
+        {!!messages?.length && !waiting && !past && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
         <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
       </div>
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
-        {messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}
-        {messages?.length === 0 && (
+        {past === "list" && (
+          <ul className="space-y-2">
+            {earlier.map((c) => (
+              <li key={c.at} className="flex items-start gap-2 rounded-md border border-line p-3 text-[13px]">
+                <button type="button" onClick={() => setPast(c.at)} className="min-w-0 flex-1 text-left hover:text-accent">
+                  <span className="line-clamp-2">{c.first ?? "(no question)"}</span>
+                  <span className="mt-1 block text-xs text-muted">{new Date(c.ended).toLocaleDateString([], { month: "short", day: "numeric" })} · {c.messages} messages</span>
+                </button>
+                <button type="button" aria-label="Delete this chat" title="Delete this chat" className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-err"
+                  onClick={async () => { if (window.confirm("Delete this chat for good? What Atlas did in it stays done.")) { await deleteChatAction(threadProject, c.at); await load(); } }}><Trash2 size={14} /></button>
+              </li>
+            ))}
+            {!earlier.length && <li className="text-[13px] text-muted">No earlier chats</li>}
+          </ul>
+        )}
+        {past !== "list" && messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}
+        {past !== "list" && !past && messages?.length === 0 && (
           <div className="space-y-3 text-[13px] text-muted">
             <p>Ask or tell me anything, the way you&apos;d text it. I can see what you&apos;re looking at.</p>
             <div className="flex flex-col items-start gap-2">
@@ -149,7 +173,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             </div>
           </div>
         )}
-        {messages?.map((m) => (
+        {past !== "list" && messages?.map((m) => (
           <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
             {m.role === "user" && (m.status === "failed" || stuck(m)) && (
@@ -158,7 +182,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             {m.actions.map((a) => (
               <div key={a.id} className="mt-2 rounded-md border border-line p-3">
                 <div className="font-medium">{a.summary}</div>
-                {a.status === "proposed" ? (
+                {a.status === "proposed" && !past ? (
                   <div className="mt-2 flex gap-2">
                     <Button variant="primary" onClick={() => answer(a, true)}>Yes, do it</Button>
                     <Button variant="ghost" onClick={() => answer(a, false)}>No</Button>
@@ -179,7 +203,8 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div ref={bottom} />
       </div>
 
-      <div className="shrink-0 border-t border-line p-3">
+      {past && <p className="shrink-0 border-t border-line p-3 text-xs text-muted">An earlier chat, kept for reference. Atlas no longer reads it.</p>}
+      <div className={cn("shrink-0 border-t border-line p-3", past && "hidden")}>
         <div className="flex items-end gap-2 rounded-lg border border-line bg-panel p-2 focus-within:border-accent">
           <textarea
             ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"

@@ -203,6 +203,12 @@ export async function newChatAction(projectId: string | null): Promise<{ error?:
   return {};
 }
 
+export async function deleteChatAction(projectId: string | null, at: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.deletePastConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null, at);
+  return {};
+}
+
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();

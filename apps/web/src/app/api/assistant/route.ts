@@ -1,4 +1,4 @@
-import { assistantThread, db, resolveContext, workerStatus } from "@atlas/core";
+import { assistantThread, db, pastConversations, resolveContext, workerStatus } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,7 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const sql = db();
   const c = await resolveContext(sql, s.workspaceId, { projectId: q.get("project") ?? undefined, draftId: q.get("draft") ?? undefined, threadId: q.get("thread") ?? undefined });
-  const [messages, worker] = await Promise.all([assistantThread(sql, s.workspaceId, c.projectId ?? null), workerStatus(sql)]);
-  return Response.json({ messages, projectId: c.projectId ?? null, macOnline: worker.macOnline }, { headers });
+  const past = q.get("past") ?? undefined; // one earlier chat, by the moment it was closed
+  const [messages, worker, earlier] = await Promise.all([assistantThread(sql, s.workspaceId, c.projectId ?? null, 60, past), workerStatus(sql), pastConversations(sql, s.workspaceId, c.projectId ?? null)]);
+  return Response.json({ messages, earlier, projectId: c.projectId ?? null, macOnline: worker.macOnline }, { headers });
 }

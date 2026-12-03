@@ -415,6 +415,20 @@ describe("Ask Atlas", () => {
     await ask("pause", { projectId: project });
     expect((await lastActions())[0].status).toBe("done");
   });
+  it("keeps earlier chats out of the current one, lists them, and deletes one for good", async () => {
+    const { startFreshConversation, pastConversations, deletePastConversation } = await import("../src/workflow/assistant");
+    await ask("note: keep this chat", { projectId: project });
+    const before = (await assistantThread(sql, ws, project)).length;
+    expect(before).toBeGreaterThan(0);
+    await startFreshConversation(sql, ws, project);
+    expect((await assistantThread(sql, ws, project)).length).toBe(0);
+    const [latest] = await pastConversations(sql, ws, project);
+    expect(latest.first).toBeTruthy();
+    expect((await assistantThread(sql, ws, project, 60, latest.at)).length).toBe(latest.messages);
+    expect((await pastConversations(sql, ws, null)).every((c) => c.at !== latest.at)).toBe(true); // another conversation's chats are not listed here
+    await deletePastConversation(sql, ws, project, latest.at);
+    expect((await pastConversations(sql, ws, project)).some((c) => c.at === latest.at)).toBe(false);
+  });
   it("offers 'Ask again' only for a question nobody is answering", async () => {
     const id = await postAssistantMessage(sql, ws, "who replied", { projectId: project });
     const stale = async () => (await assistantThread(sql, ws, project)).find((m) => m.id === id)?.stale;
