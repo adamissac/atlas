@@ -116,6 +116,8 @@ export class SimulatedProvider implements AIProvider {
         tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
         assumptions: ["Simulated assumption"], question: null,
       };
+    } else if (req.schemaName === "memory_extract") {
+      output = { items: /sophomore/i.test(req.input) ? [{ kind: "fact", text: "Sophomore studying computer science" }, { kind: "preference", text: "Prefers short emails" }] : [] };
     } else if (req.schemaName === "edit_lesson") {
       output = /SPECIFIC/.test(req.input) ? { preference: null, why: "specific" } : { preference: "Keep emails under 120 words", why: "simulated" };
     } else if (req.schemaName === "assistant_turn") {

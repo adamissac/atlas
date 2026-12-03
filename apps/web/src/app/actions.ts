@@ -234,6 +234,13 @@ export async function memoryAction(_: ActionState, fd: FormData) {
       await core.remember(db(), ctx.workspaceId, { kind, text: s(fd, "text"), projectId, label: s(fd, "label") || undefined });
       return done("Saved to memory");
     }
+    if (op === "extract") {
+      const text = String(fd.get("text") ?? "").trim();
+      if (text.length < 40) throw new Error("Paste a bit more: a chat, your saved memories, or notes.");
+      if (text.length > 60_000) throw new Error("That is too much at once. Paste up to about 60,000 characters (one long chat), then the next.");
+      await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "memory.extract", payload: { text }, priority: 30, maxAttempts: 2 });
+      return done("Atlas is reading it on your Mac. What it finds appears here under “to check” in a minute");
+    }
     if (op === "bulk") {
       const lines = s(fd, "text").split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l.length >= 3).slice(0, 60);
       if (!lines.length) throw new Error("Write at least one line.");

@@ -195,6 +195,18 @@ describe("memory", () => {
     expect((await assembleContext(sql, ws, project, { focus: "robot grasping" })).text).not.toContain("EMAILS THE USER APPROVED BEFORE");
   });
 
+  it("pulls lasting facts and preferences out of pasted text, for checking only", async () => {
+    const { extractMemory } = await import("../src/workflow/learn");
+    expect(await extractMemory(sql, ws, "user: im a sophomore in cs. assistant: great! user: keep emails short pls")).toBe(2);
+    const found = (await listMemory(sql, ws)).filter((m) => m.provenance === "pasted");
+    expect(found.map((m) => [m.kind, m.status]).sort()).toEqual([["fact", "pending_review"], ["preference", "pending_review"]]);
+    expect((await assembleContext(sql, ws, project)).text).not.toContain("Prefers short emails"); // not used until the user confirms it
+    await sql`update profile_facts set status = 'confirmed' where provenance = 'pasted'`;
+    expect((await assembleContext(sql, ws, project)).text).toContain("Prefers short emails");
+    await sql`delete from profile_facts where provenance = 'pasted'`;
+    expect(await extractMemory(sql, ws, "nothing about anyone here, just weather talk for a while")).toBe(0);
+  });
+
   it("keeps a project rule inside its project and lets the user switch a memory off", async () => {
     const other = await createProject(sql, ws, user, { title: "Other", master_prompt: "x" });
     const rule = await remember(sql, ws, { kind: "exclusion", text: "my GPA", projectId: project });

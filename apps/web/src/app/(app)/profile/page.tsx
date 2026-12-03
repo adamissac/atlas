@@ -17,9 +17,9 @@ export default async function Memory() {
   const p = profile as { full_name?: string; headline?: string; signature?: string; writing_preferences?: string };
   const resume = docs.find((d) => d.is_default_resume);
   const facts = items.filter((m) => m.kind === "fact");
-  const pending = facts.filter((f) => f.status === "pending_review");
+  const pending = items.filter((f) => f.status === "pending_review");
   const confirmed = facts.filter((f) => f.status === "confirmed");
-  const rules = items.filter((m) => m.kind === "preference" || m.kind === "instruction");
+  const rules = items.filter((m) => (m.kind === "preference" || m.kind === "instruction") && m.status === "confirmed");
   const never = items.filter((m) => m.kind === "exclusion");
   const examples = items.filter((m) => m.kind === "example");
   const link = (name: string) => confirmed.find((f) => f.section === "links" && f.label === name)?.value ?? "";
@@ -49,6 +49,18 @@ export default async function Memory() {
             <ul className="divide-y divide-line">{pending.map((f) => <Row key={f.id} m={f} />)}</ul>
           </Card>
         )}
+
+        <Card>
+          <CardHeader title="Bring it in from ChatGPT" sub="Connecting ChatGPT lets Atlas use your plan. OpenAI does not let any app read your chats or saved memories, so paste them here" />
+          <ActionForm action={memoryAction} hidden={{ op: "extract" }} resetOnSuccess className="space-y-3 p-4">
+            <ol className="list-decimal space-y-1 pl-4 text-xs text-muted">
+              <li>Your saved memories: in ChatGPT open Settings, Personalization, Memory, Manage. Copy the list and paste it below.</li>
+              <li>A chat that knows you well: open it, select all, copy, paste. Or ask ChatGPT “list everything you know about me” and paste the answer.</li>
+            </ol>
+            <Textarea name="text" rows={5} required placeholder="Paste here. Atlas pulls out the lasting facts and preferences about you. You check each one before it is used" />
+            <Submit variant="secondary">Find what to remember</Submit>
+          </ActionForm>
+        </Card>
 
         <Card>
           <CardHeader title="How you like things" sub="Preferences and standing instructions. Atlas follows them every time; a project's own rule wins inside that project" />

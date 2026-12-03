@@ -12,7 +12,7 @@ import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain
 import { syncAccount } from "../email/sync";
 import { enqueue, RetryLater, type Job } from "./queue";
 import { answerAssistant } from "./assistant";
-import { learnFromEdit } from "./learn";
+import { extractMemory, learnFromEdit } from "./learn";
 import { interpretProject } from "../domain/interpret";
 import { runProjectStep, type StepDeps } from "./goal-loop";
 
@@ -44,6 +44,8 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return scanFollowUps(sql, job.workspace_id, deps);
     case "draft.regenerate":
       return regenerateDraft(sql, job.workspace_id, job.payload.draftId as string, String(job.payload.instructions ?? ""), deps);
+    case "memory.extract":
+      return void (await extractMemory(sql, job.workspace_id, String(job.payload.text ?? ""), deps));
     case "draft.learn":
       return learnFromEdit(sql, job.workspace_id, job.payload.draftId as string, deps);
     case "provider.check": {
