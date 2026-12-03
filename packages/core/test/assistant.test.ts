@@ -139,6 +139,18 @@ describe("memory", () => {
     await sql`delete from profile_facts where label like 'Skill %' or id = ${kept}`;
   });
 
+  it("gives the writer the user's approved emails as a voice sample, closest first, and says not to copy them", async () => {
+    const a = await remember(sql, ws, { kind: "example", label: "Cold email to a robotics professor", text: "Hi Professor Lee, your grasping paper caught my eye because I built a small arm last year. Could I ask two questions about your lab?" });
+    const b = await remember(sql, ws, { kind: "example", label: "Thank-you note to a recruiter", text: "Thanks for the call today. I will send the portfolio by Friday." });
+    const ctx = await assembleContext(sql, ws, project, { focus: "Professor working on robot grasping and manipulation" });
+    const block = ctx.text.slice(ctx.text.indexOf("## EMAILS THE USER APPROVED BEFORE"));
+    expect(block).toContain("never reuse their sentences");
+    expect(block.indexOf("Cold email to a robotics professor")).toBeGreaterThan(-1);
+    expect(block.indexOf("Cold email to a robotics professor")).toBeLessThan(block.indexOf("Thank-you note to a recruiter"));
+    await sql`delete from profile_facts where id in ${sql([a, b])}`;
+    expect((await assembleContext(sql, ws, project, { focus: "robot grasping" })).text).not.toContain("EMAILS THE USER APPROVED BEFORE");
+  });
+
   it("keeps a project rule inside its project and lets the user switch a memory off", async () => {
     const other = await createProject(sql, ws, user, { title: "Other", master_prompt: "x" });
     const rule = await remember(sql, ws, { kind: "exclusion", text: "my GPA", projectId: project });

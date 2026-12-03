@@ -131,7 +131,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
           <Card>
             <CardHeader title={p.brief ? "What Atlas understood" : "Goal"} action={<Link href={`/projects/${p.id}?tab=instructions`} className="text-xs text-muted hover:text-fg">Edit</Link>} />
             <div className="space-y-3 p-4 text-[13px]">
-              {p.brief && <p className="border-l-2 border-line pl-3 text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
+              {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
               <p>{(u?.by === "ai" ? u.summary : p.objective) || <span className="text-muted">No goal yet. Say what you want in Instructions, or ask Atlas.</span>}</p>
               {reading && <p className="text-xs text-muted">Atlas is reading your request…</p>}
               {u?.note && <p className="text-xs text-warn">{u.note}</p>}
