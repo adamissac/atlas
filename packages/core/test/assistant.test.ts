@@ -130,6 +130,13 @@ describe("draft checks from the user's own rules", () => {
     expect(bad?.status).toBe("warn");
     expect(bad?.detail).toContain("robotics championship");
   });
+  it("points out a draft much longer than the emails the user saved as examples", () => {
+    const short = "Hi Professor Lee, your grasping paper caught my eye because I built a small arm last year. Could I ask two questions about your lab? Thanks, Test";
+    const v = validateDraftContent({ ...base, body: base.body.repeat(2), userExamples: [short, short] });
+    expect(check(v, "Like your examples")?.status).toBe("warn");
+    expect(check(validateDraftContent({ ...base, body: short, userExamples: [short, short] }), "Like your examples")?.status).toBe("pass");
+    expect(check(validateDraftContent({ ...base, userExamples: [short] }), "Like your examples")).toBeUndefined(); // one example is not a habit
+  });
   it("warns about a near copy and lets a two-line follow-up through", () => {
     expect(check(validateDraftContent({ ...base, otherDrafts: [{ to: "roe@mit.edu", body: base.body.replace("Doe", "Roe") }] }), "Not a copy")?.status).toBe("warn");
     const short = validateDraftContent({ ...base, kind: "follow_up", body: "Hi Professor Doe, just checking whether you saw my note from last week. Thanks again." });

@@ -40,7 +40,7 @@ export interface AssembledContext {
   sections: { title: string; body: string }[];
   text: string;
   /** What about the user went into this context, for checking a draft against it afterwards. */
-  used: { facts: string[]; rules: string[]; never: string[]; documents: string[] };
+  used: { facts: string[]; rules: string[]; never: string[]; documents: string[]; examples: string[] };
 }
 
 export async function assembleContext(sql: Db, workspaceId: string, projectId: string, extra: { focus?: string } = {}): Promise<AssembledContext> {
@@ -101,6 +101,6 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   const text = sections.map((s) => `## ${s.title}\n${s.body}`).join("\n\n");
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean), examples: memory.examples.map((e) => e.value) },
   };
 }
