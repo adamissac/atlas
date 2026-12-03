@@ -89,4 +89,33 @@ No Supabase, Vercel, Railway or Google Cloud resources were created, changed or 
 
 ## Live verification (Phase 6)
 
-See the "E2E" section at the end of this file. Each step is filled in only after it was done against real Gmail and Codex.
+Done on 2026-12-03 against your real Gmail (`adamissac08@gmail.com`) and your ChatGPT sign-in for Codex. **No email was sent.** Project: "Undergrad AI research (live test)", Georgia Tech, robot learning.
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Start Atlas with `./atlas start`, create the owner account | Pass |
+| 2 | Upload résumé (PDF) | Pass. Stored privately, attached to the project |
+| 3 | Sign in to Codex with ChatGPT | Pass. Official device login; no API key; no invented usage numbers shown |
+| 4 | Connect Gmail (OAuth consent in your browser) | Pass |
+| 5 | First mail sync | Pass. 0 messages stored: nothing matched the project, so nothing private was kept |
+| 6 | Create the project on the single form, start research | Pass |
+| 7 | Codex researches with web search | Pass. Found Harish Ravichandar, Danfei Xu, Sonia Chernova (plus two discarded, see bug B2) |
+| 8 | Atlas verifies identity, email and paper on the real pages | Pass. Name + affiliation + email on `ic.gatech.edu`; papers on arXiv |
+| 9 | Personalized email passes all checks | Pass after fixing bug B1 |
+| 10 | Gmail draft with the résumé attached | Pass. Checked in Gmail: label DRAFT only, right recipient, `Adam_IssacResume.pdf` (112,898 bytes). 2 drafts total |
+| 11 | Pause mid-research | Pass. Nothing written after the pause |
+| 12 | Resume | Pass. Continued from the saved candidate; no new search, no second draft for Harish |
+| 13 | Worker killed mid-step (`kill -9`) and restarted | Pass. Step reclaimed when its lease ran out (2 min), finished; no duplicates. The orphaned Codex process exited on its own within ~15 s |
+| 14 | Historical correspondence | Pass. Sonia Chernova was skipped because your Gmail already has a message you sent her |
+| 15 | Duplicate across projects | Pass. A new project is blocked for Harish by the Atlas draft and by the Gmail draft |
+| 16 | Gmail access revoked (invalid refresh token) | Pass. Google said `invalid_grant`; Atlas marked Gmail "Reconnect needed", posted an alert, and blocked outreach because the mailbox couldn't be checked. Real token restored afterwards |
+| 17 | Codex usage runs out | Not triggered live (would need to use up your plan). Test: run pauses, progress kept, no switch to the paid API, no made-up reset time |
+| 18 | Ambiguous Gmail response | Not triggered live. Tests: ambiguous draft create and ambiguous send are reconciled, never blindly retried (F04, F06) |
+| 19 | Reply lands in Inbox under the right project | Not verified live: it needs a real reply, which needs a real send. Covered by tests (F13) |
+| 20 | Export Excel / CSV | Pass. Both download; signed-out request gets 401 |
+
+Bugs found live and fixed (each with a test):
+- **B1** The draft check wanted the paper's full title in the email; the email used its short name ("OmniTacTune"). Short names now count.
+- **B2** One claim with a bad link discarded the whole person. Bad claims and paper links are now dropped individually.
+- **B3** A profile page blocked by the network parked the person in "needs review" for good. A page that doesn't load is now retried (up to 3 times).
+- **B4** Google rejected the token request until the client secret was sent with HTTP Basic auth.
