@@ -136,7 +136,8 @@ simulated mailbox that cannot send.
 
 - Final real-AI run on the finished code: the follow-up question answered from the records (it also knew one person was marked
   "do not follow up"); the remember request behaved as described under "Known and left".
-- `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 16 stages passed on the final code.
+- `pnpm test`: 171 passed. `pnpm lint`, `pnpm typecheck` clean. `pnpm e2e`: all 17 stages passed on the final code (the new stage pastes a chat into Memory, waits for the two things to check,
+  confirms them and sees the preference listed).
 - `knip` (unused code): only the two eval scripts and two test helpers.
 - Real AI on the preview database (fictional data), after stopping the stale workers:
   - "add a note for him: met at the career fair" → note saved on the selected person.

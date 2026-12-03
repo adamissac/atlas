@@ -63,6 +63,15 @@ async function main() {
   await main.getByRole("button", { name: "Add", exact: true }).first().click();
   await main.getByText("keep emails under 150 words").first().waitFor();
 
+  say("memory: pasted chat text becomes things to check, used only after Confirm");
+  await main.locator('textarea[name="text"]').first().fill("You: im a sophomore in cs and i like my emails short. ChatGPT: noted! You: thanks, what is the weather");
+  await main.getByRole("button", { name: "Find what to remember" }).click();
+  for (let i = 0; i < 30 && !(await main.getByText("Sophomore studying computer science").count()); i++) { await page.waitForTimeout(1500); await page.reload(); }
+  await main.getByText(/2 things to check/).first().waitFor();
+  await main.getByRole("button", { name: "Confirm all" }).click();
+  await main.getByText(/things to check/).first().waitFor({ state: "detached" });
+  await main.getByText("Prefers short emails").first().waitFor(); // now listed under "How you like things"
+
   say("Home: one rough sentence becomes a draft project");
   await page.goto(URL_);
   await main.getByRole("heading", { name: "What do you want to do?" }).waitFor();
