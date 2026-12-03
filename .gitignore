@@ -17,3 +17,4 @@ private/
 *.bundle
 .vercel
 .env*
+apps/web/AGENTS.md
