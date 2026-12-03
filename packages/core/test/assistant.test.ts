@@ -527,6 +527,18 @@ describe("Ask Atlas", () => {
     expect((await sql`select 1 from usage_records where workspace_id = ${ws} and provider = 'openai_api'`).length).toBe(0);
     await sql`delete from ai_connections where workspace_id = ${ws} and provider = 'openai_api'`;
   });
+  it("offers a rejection reason as a project rule, and applies it only on yes", async () => {
+    const { proposeFromRejection } = await import("../src/workflow/learn");
+    const [{ id: d }] = await sql`select id from email_drafts where project_id = ${project} order by created_at desc limit 1`;
+    expect(await proposeFromRejection(sql, ws, d, "no")).toBe(false); // not a reason
+    expect(await proposeFromRejection(sql, ws, d, "too long and it brags about my grades")).toBe(true);
+    const [a] = await sql`select * from assistant_actions where type = 'update_instructions' and status = 'proposed' order by created_at desc limit 1`;
+    const rules = async () => (await assembleContext(sql, ws, project)).text.includes("too long and it brags about my grades");
+    expect(await rules()).toBe(false);
+    expect((await resolveAssistantAction(sql, ws, user, a.id, true))?.status).toBe("done");
+    expect(await rules()).toBe(true);
+    expect(await proposeFromRejection(sql, ws, d, "Too long and it brags about my grades")).toBe(false); // already a rule
+  });
   it("cannot touch another workspace's records, and says so instead of claiming success", async () => {
     const [o] = await sql`insert into workspaces (name) values ('other') returning id`;
     const theirs = await createProject(sql, o.id, null, { title: "Secret", master_prompt: "x" });

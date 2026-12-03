@@ -290,6 +290,9 @@ export async function approveDraftAction(_: ActionState, fd: FormData) {
 export async function rejectDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.rejectDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "reason"));
+    // A reason is worth keeping: offer it (never apply it) as a rule for the rest of the project.
+    const asked = await core.proposeFromRejection(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "reason"));
+    if (asked) return done("Rejected. Atlas asks in Ask Atlas whether to follow your reason from now on");
     return done("Rejected");
   });
 }

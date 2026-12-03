@@ -39,3 +39,23 @@ The user edited an email you drafted, then approved their version. Compare the t
       values (${workspaceId}, ${project.id}, ${m.id}, 'remember_preference', ${tx.json({ type: "remember_preference", target_id: null, text: rule, scope: "everywhere", explicit: false })}, ${`Remember: ${rule.slice(0, 140)} (for everything)`})`;
   });
 }
+
+/**
+ * The owner rejected a draft and said why. Their reason, in their own words, is offered as a rule for the rest of that
+ * project. A proposal in the project's Ask Atlas conversation: nothing changes until they say yes.
+ */
+export async function proposeFromRejection(sql: Sql, workspaceId: string, draftId: string, reason: string) {
+  const why = reason.trim();
+  if (why.length < 8 || why.length > 600) return false; // "no" or "bad" is not a rule; an essay is not one either
+  const d = await getDraft(sql, workspaceId, draftId);
+  const project = await getProject(sql, workspaceId, d.draft.project_id);
+  const [known] = await sql`select 1 from profile_facts where workspace_id = ${workspaceId} and project_id = ${project.id} and kind = 'instruction' and lower(value) = lower(${why})`;
+  if (known) return false;
+  await sql.begin(async (tx) => {
+    const [m] = await tx`insert into agent_messages (workspace_id, project_id, role, content, context)
+      values (${workspaceId}, ${project.id}, 'agent', ${`You rejected the email to ${d.draft.contact_name ?? d.current.to_email}. Should I follow your reason for the other emails in this project?`}, ${tx.json({ draftId })}) returning id`;
+    await tx`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary)
+      values (${workspaceId}, ${project.id}, ${m.id}, 'update_instructions', ${tx.json({ type: "update_instructions", target_id: null, text: why, scope: "project", explicit: false })}, ${`New instruction: ${why} (for “${project.title}” only)`})`;
+  });
+  return true;
+}
