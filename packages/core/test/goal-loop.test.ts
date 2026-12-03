@@ -251,7 +251,7 @@ describe("Codex usage runs out", () => {
     expect(err.kind).toBe("usage_limit");
     const p = await newProject();
     const ai = new Scripted();
-    ai.research.push(research([cand("Barbara Liskov", "MIT", "liskov@mit.edu")], { sources: [{ kind: "lab", name: "CSAIL", url: null }] }));
+    ai.research.push(research([cand("Zelda Quillfeather", "Northfield Institute of Technology", "quillfeather@northfield.example")], { sources: [{ kind: "lab", name: "CSAIL", url: null }] }));
     await startProject(sql, ws, p);
     await runStep(p, ai);
     const drafts = (await sql`select 1 from email_drafts where project_id = ${p}`).length;
@@ -301,7 +301,7 @@ describe("F11 verification decides, not the model", () => {
   it("a paper summary or an interest that is not on the page is never given to the writer as fact", async () => {
     const p = await newProject();
     const ai = new Scripted();
-    ai.research.push(research([cand("Barbara Liskov", "MIT", "liskov@mit.edu")]));
+    ai.research.push(research([cand("Edsger Dijkstra", "University of Texas at Austin", "ewd@utexas.edu")]));
     const picky: Verifier = {
       ...allVerified,
       person: async () => ({ status: "verified", detail: "ok", interestsOnPage: [] }), // none of the claimed interests were on the page
