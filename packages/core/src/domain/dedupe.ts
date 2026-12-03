@@ -62,22 +62,26 @@ export async function checkDuplicateOutreach(
   }
 
   // Mailbox drafts Atlas itself saved for the draft being re-checked are not "someone else's" draft.
-  const ownMailboxDrafts = opts.excludeDraftId
-    ? (await sql`select count(*)::int as n from outbox_jobs where draft_id = ${opts.excludeDraftId} and action = 'provider_draft' and status = 'succeeded'`)[0].n as number
-    : 0;
+  const ownMailboxDraftIds = new Set<string>(opts.excludeDraftId
+    ? (await sql`select provider_message_id from outbox_jobs where draft_id = ${opts.excludeDraftId} and action = 'provider_draft' and status = 'succeeded'`).map((row) => String(row.provider_message_id))
+    : []);
   for (const { label, provider } of opts.providers ?? []) {
     try {
       for (const a of addresses) {
         const sentIds = await provider.search(`in:sent to:${a}`, 3);
         if (sentIds.length) { r.blockers.push(`${label}: found ${sentIds.length} previously sent message(s) to ${a}.`); r.existingRelationship = true; }
         const draftIds = await provider.search(`in:drafts to:${a}`, 3);
-        if (draftIds.length > ownMailboxDrafts) r.warnings.push(`${label}: an existing mailbox draft to ${a} exists.`);
+        if (draftIds.some((id) => !ownMailboxDraftIds.has(id))) {
+          const detail = `${label}: an existing mailbox draft to ${a} exists.`;
+          r.warnings.push(detail);
+          r.blockers.push(detail);
+        }
         const inbound = await provider.search(`from:${a}`, 3);
         if (inbound.length) { r.blockers.push(`${label}: you have received ${inbound.length} message(s) from ${a}.`); r.existingRelationship = true; }
       }
       r.coverage.push(label);
     } catch (err) {
-      r.warnings.push(`${label} could not be checked: ${(err as Error).message.slice(0, 120)}`);
+      r.blockers.push(`${label} could not be checked: ${(err as Error).message.slice(0, 120)}. Retry before outreach.`);
     }
   }
   if (!(opts.providers ?? []).length) r.warnings.push("No mailbox connected: duplicate check covers Atlas records only.");
