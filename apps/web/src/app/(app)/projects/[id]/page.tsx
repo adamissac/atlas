@@ -213,6 +213,7 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <Segments items={SHOW.filter(([k]) => !RARE.has(k) || k === show || all.some((r) => standing(r).key === k)).map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
         <div className="flex gap-3 pt-2 text-xs">
+          <a href={`/api/projects/${id}/export?format=md`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Report</a>
           <a href={`/api/projects/${id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
           <a href={`/api/projects/${id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
         </div>
@@ -334,6 +335,7 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
           <Select name="status" defaultValue="dismissed" className="w-32" aria-label="Mark ticked results as">{USER_STATUS.filter(([v]) => opp || v !== "applied").map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
           <Submit variant="secondary">Mark ticked</Submit>
         </ActionForm>
+        <a href={`/api/projects/${p.id}/export?format=md`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Report</a>
         <a href={`/api/projects/${p.id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
         <a href={`/api/projects/${p.id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
       </div>

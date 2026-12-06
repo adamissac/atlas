@@ -110,3 +110,56 @@ export async function toXlsx(rows: Record<string, unknown>[], sheetName = "Track
   for (const r of rows) ws.addRow(Object.fromEntries(columns.map(([k]) => [k, r[k] instanceof Date ? r[k] : r[k] === null ? "" : String(r[k] ?? "")])));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
+
+/**
+ * A finished, readable report of a project as Markdown: what was asked, what was found, a comparison table, and each
+ * result's quoted source text kept apart from Atlas's own summary. Built from the records only (no model call), so it
+ * says nothing the records don't. Dismissed results are left out; results whose quote wasn't found on the page are
+ * listed separately as unconfirmed. Outreach projects get the people and where each one stands.
+ */
+export async function projectReport(sql: Db, workspaceId: string, projectId: string, now = new Date()): Promise<string> {
+  const [p] = await sql`select title, workflow, objective, brief from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
+  if (!p) throw new Error("Project not found");
+  const md = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const cellMd = (s: unknown) => md(s).replace(/\|/g, "\\|") || "—";
+  const link = (title: unknown, url: unknown) => (url ? `[${md(title).replace(/[[\]]/g, "") || "source"}](${md(url).replace(/[()\s]/g, encodeURIComponent)})` : md(title));
+  const day = now.toISOString().slice(0, 10);
+  const out: string[] = [`# ${md(p.title)}`, "", `_Report from Atlas, ${day}. Built from the project's records; each quote is the source's own text._`, ""];
+  const asked = md(p.brief) || md(p.objective);
+  if (asked) out.push("## What you asked", "", `> ${asked}`, "");
+  if (p.workflow === "outreach") {
+    const rows = await trackerRows(sql, workspaceId, projectId);
+    out.push("## People", "", `${rows.length} ${rows.length === 1 ? "person" : "people"}.`, "");
+    if (rows.length) {
+      out.push("| Name | Where | Status | Reply | Next |", "| --- | --- | --- | --- | --- |");
+      for (const r of rows) out.push(`| ${cellMd(r.contact_name)} | ${cellMd(r.institution)} | ${cellMd(r.outreach_status.replace(/_/g, " "))} | ${cellMd(r.response_status)} | ${cellMd(r.next_action)} |`);
+      out.push("");
+    }
+    return out.join("\n");
+  }
+  const all = (await resultRows(sql, workspaceId, projectId)) as Record<string, unknown>[];
+  const kept = all.filter((r) => r.user_status !== "dismissed");
+  const sure = kept.filter((r) => r.verification_status === "verified" || r.verification_status === "partially_verified");
+  const unsure = kept.filter((r) => !sure.includes(r));
+  const hasCol = (k: string) => sure.some((r) => md(r[k]));
+  const cols = (["organization", "deadline", "location", "eligibility"] as const).filter(hasCol);
+  const names: Record<string, string> = { organization: "Organization", deadline: "Deadline", location: "Location", eligibility: "Eligibility" };
+  out.push("## Summary", "", `${sure.length} confirmed ${sure.length === 1 ? "result" : "results"}${unsure.length ? `, ${unsure.length} not confirmed` : ""}${all.length - kept.length ? `, ${all.length - kept.length} you dismissed (left out)` : ""}.`, "");
+  if (sure.length) {
+    out.push("## Comparison", "", `| Result | ${cols.map((c) => names[c]).join(" | ")}${cols.length ? " | " : ""}Source |`, `| --- | ${cols.map(() => "---").join(" | ")}${cols.length ? " | " : ""}--- |`);
+    for (const r of sure) out.push(`| ${cellMd(r.title)} | ${cols.map((c) => cellMd(r[c])).join(" | ")}${cols.length ? " | " : ""}${r.url ? link("link", r.url) : "—"} |`);
+    out.push("", "## Details", "");
+    for (const r of sure) {
+      out.push(`### ${md(r.title)}`, "");
+      if (md(r.evidence)) out.push(`**The source says:** “${md(r.evidence)}” (${link(md(r.url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0], r.url)})`, "");
+      if (md(r.summary)) out.push(`**Atlas's summary:** ${md(r.summary)}`, "");
+      if (r.user_status && r.user_status !== "new") out.push(`**Your status:** ${md(r.user_status)}`, "");
+    }
+  }
+  if (unsure.length) {
+    out.push("## Not confirmed", "", "Atlas couldn't find the quoted text on these pages. Check them yourself before relying on them.", "");
+    for (const r of unsure) out.push(`- ${link(r.title, r.url)}${md(r.check) ? ` — ${md(r.check)}` : ""}`);
+    out.push("");
+  }
+  return out.join("\n");
+}

@@ -266,3 +266,27 @@ describe("P1 scheduled re-checks of a research project", () => {
     expect(wantsMonitor("find 20 battery papers")).toBeNull();
   });
 });
+
+describe("P1 a finished report, not only rows", () => {
+  it("Markdown report: comparison of confirmed results, quotes kept apart from Atlas's summary, unconfirmed and dismissed set aside", async () => {
+    const { projectReport } = await import("../src/domain/tracker");
+    const p = await newProject("opportunities", { target_count: 3 });
+    const ai = new Scripted();
+    ai.answers.push(answer([
+      finding(951, { title: "Grant A | spring", organization: "Org A", deadline: "2027-03-01" }),
+      finding(952, { title: "Grant B", organization: "Org B" }),
+      finding(953, { title: "Grant C", url: "https://www.example.org/r/bad" }),
+    ], { exhausted: true }));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    await sql`update research_items set user_status = 'dismissed' where project_id = ${p} and title = 'Grant B'`;
+    const md = await projectReport(sql, ws, p, new Date("2026-12-06T12:00:00Z"));
+    expect(md).toMatch(/^# /);
+    expect(md).toContain("1 confirmed result, 1 not confirmed, 1 you dismissed (left out).");
+    expect(md).toContain("| Grant A \\| spring | Org A | 2027-03-01 | [link](https://www.example.org/r/951) |");
+    expect(md).toContain("**The source says:** “quoted text for result 951 here”");
+    expect(md).toContain("**Atlas's summary:** s");
+    expect(md).not.toContain("Grant B");
+    expect(md).toMatch(/## Not confirmed[\s\S]*Grant C/);
+  });
+});
