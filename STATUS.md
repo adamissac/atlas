@@ -2,6 +2,10 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-05 (Mac session): Overnight pass is on branch `overnight/assistant-first`, draft PR #4, not merged. **Read
+  `HANDOFF.md` first**: it lists what is done, what still needs doing in order, and how to test without touching live data.
+  173 tests, `pnpm e2e` (19 browser stages) and CI pass. Live database already has migrations 0009 and 0010.
+
 - 2026-12-03 (Mac session): Assistant-first pass per PRODUCT_CONTRACT.md (branch `assistant-first-impl`, merged to remediation).
   PR #3's changes are folded in (permissive briefs, start guard, pending-change fix); its side panel is replaced by Ask Atlas.
   Migration 0008 (additive): `projects.brief/understanding`, memory columns on `profile_facts`, global `agent_messages`,

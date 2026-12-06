@@ -1,5 +1,7 @@
 # Overnight progress
 
+**For what to do next, read `HANDOFF.md`.** This file is the record of what was done and how it was checked.
+
 Started 2026-12-03T13:27Z. Deadline 8 hours later. Branch `overnight/assistant-first` (from `remediation` at 75fa94b).
 Nothing here is deployed: `remediation` and the production database are not touched tonight. Tests run on the local
 `atlas_test` database; browser and real-AI checks on the local `atlas_ui` preview database with fictional owner data and a
