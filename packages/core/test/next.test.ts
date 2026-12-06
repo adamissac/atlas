@@ -461,3 +461,21 @@ describe("P1 reminders about anything, not only a person", () => {
     await expect(addReminder(sql, ws, { text: "x", dueOn: "next friday" })).rejects.toThrow(/date/);
   });
 });
+
+describe("P1 Home says what happened while you were away", () => {
+  it("first visit: nothing to compare; a later visit counts what came in since; a refresh doesn't empty it", async () => {
+    const { homeDigest } = await import("../src/domain/stats");
+    const t0 = new Date(Date.now() - 3 * 3_600_000);
+    await sql`update workspaces set home_seen_at = null, digest_from = null where id = ${ws}`;
+    expect((await homeDigest(sql, ws, t0)).since).toBeNull();
+    const p = await createProjectFromBrief(sql, ws, user, "find battery recycling research");
+    await clearJobs();
+    await sql`insert into research_items (workspace_id, project_id, kind, title, data) values (${ws}, ${p}, 'opportunity', 'New thing', '{}'::jsonb)`;
+    const d = await homeDigest(sql, ws);
+    expect(d.since?.getTime()).toBe(t0.getTime());
+    expect(d.results).toBeGreaterThanOrEqual(1);
+    const again = await homeDigest(sql, ws); // a refresh a moment later
+    expect(again.since?.getTime()).toBe(t0.getTime());
+    expect(again.results).toBe(d.results);
+  });
+});

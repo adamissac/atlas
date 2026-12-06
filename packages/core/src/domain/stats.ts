@@ -79,3 +79,38 @@ export async function replyInsight(sql: Db, workspaceId: string): Promise<ReplyI
   const caveat = total < 40 ? `Only ${total} emails, and they went to different people, so this may be chance.` : "They went to different people, so this shows what went together, not what caused it.";
   return { key: best.key, title: best.title, rule: best.rule, a: best.a, b: best.b, caveat };
 }
+
+export type HomeDigest = {
+  /** The visit before this one; null on the first visit (nothing to compare with). */
+  since: Date | null;
+  results: number; sent: number; replies: number; finished: { id: string; title: string }[];
+  working: { id: string; title: string; step: string | null }[];
+};
+
+/**
+ * "Since you were last here": what Atlas did while the owner was away, and what it is doing now. Counts come straight
+ * from the records (results kept, emails that left, real replies, runs that ended); auto-replies and bounces aren't
+ * replies. Marks this visit: a visit starts after 30 minutes away, so a refresh doesn't empty it.
+ */
+export async function homeDigest(sql: Db, workspaceId: string, now = new Date()): Promise<HomeDigest> {
+  const [w] = await sql`update workspaces set
+      digest_from = case when home_seen_at is null or home_seen_at < ${now}::timestamptz - interval '30 minutes' then home_seen_at else digest_from end,
+      home_seen_at = case when home_seen_at is null or home_seen_at < ${now}::timestamptz - interval '30 minutes' then ${now} else home_seen_at end
+    where id = ${workspaceId} returning digest_from`;
+  const since: Date | null = w?.digest_from ?? null;
+  const working = (await sql`select p.id, p.title, p.current_step as step from projects p
+    where p.workspace_id = ${workspaceId} and exists (select 1 from ai_runs r where r.project_id = p.id and r.status in ('queued', 'running'))
+    order by p.updated_at desc limit 3`) as unknown as HomeDigest["working"];
+  if (!since) return { since, results: 0, sent: 0, replies: 0, finished: [], working };
+  const [c] = await sql`select
+    (select count(*)::int from research_items r where r.workspace_id = ${workspaceId} and r.kind in ('finding', 'opportunity') and r.created_at > ${since})
+      + (select count(*)::int from project_contacts pc join projects p on p.id = pc.project_id where p.workspace_id = ${workspaceId}
+          and pc.status not in ('discovered', 'skipped') and pc.created_at > ${since}) as results,
+    (select count(*)::int from sent_messages where workspace_id = ${workspaceId} and source = 'atlas' and sent_at > ${since}) as sent,
+    (select count(*)::int from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound' and m.sent_at > ${since}
+      and m.classification not in ('automatic_response', 'delivery_failure') and exists (select 1 from thread_project_links l where l.thread_id = m.thread_id)) as replies`;
+  const finished = (await sql`select distinct on (p.id) p.id, p.title from ai_runs r join projects p on p.id = r.project_id
+    where p.workspace_id = ${workspaceId} and r.status = 'completed' and r.ended_at > ${since} and not (r.checkpoint ? 'monitor')
+    order by p.id, r.ended_at desc limit 3`) as unknown as HomeDigest["finished"];
+  return { since, results: c.results, sent: c.sent, replies: c.replies, finished, working };
+}

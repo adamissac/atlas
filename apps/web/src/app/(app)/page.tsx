@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, dueReminders, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
+import { chatGPTStatus, db, dueReminders, homeDigest, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
 import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
@@ -18,7 +18,7 @@ const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "emai
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
@@ -37,7 +37,11 @@ export default async function HomePage() {
         and (select m.classification from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql([...SAID_YES, ...SAID_NO])} order by m.sent_at desc limit 1) in ${sql(SAID_YES)}
       order by b.created_at desc limit 3`,
     dueReminders(sql, s.workspaceId),
+    homeDigest(sql, s.workspaceId),
   ]);
+  // "Since you were last here", in plain counts; nothing shows when nothing happened.
+  const away = [digest.results && plural(digest.results, "new result", "new results"), digest.sent && plural(digest.sent, "email sent", "emails sent"),
+    digest.replies && plural(digest.replies, "reply", "replies"), ...digest.finished.map((f) => `“${f.title}” finished`)].filter(Boolean) as string[];
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
   // Everything that waits on the owner, most urgent first. Setup gaps come last and only while they still block something.
@@ -69,6 +73,15 @@ export default async function HomePage() {
     <div className="mx-auto max-w-3xl">
       <h1 className="mb-4 text-xl font-semibold tracking-tight">What do you want to do?</h1>
       <Composer />
+
+      {(away.length > 0 || digest.working.length > 0) && (
+        <Card className="mt-4 space-y-1 px-4 py-3 text-[13px]" data-testid="digest">
+          {away.length > 0 && digest.since && <p><span className="text-muted">Since you were here {ago(digest.since)}:</span> {away.join(" · ")}</p>}
+          {digest.working.map((w) => (
+            <p key={w.id} className="truncate"><Link href={`/projects/${w.id}`} className="hover:underline"><span className="text-muted">Working on</span> {w.title}{w.step && <span className="text-muted"> · {w.step}</span>}</Link></p>
+          ))}
+        </Card>
+      )}
 
       {due.length > 0 && (
         <>
