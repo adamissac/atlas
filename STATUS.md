@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-06 (cloud session): Owner asked for Atlas to be mostly automatic. Added a per-project "Send without asking" switch
+  (off by default; Instructions tab). On: emails Atlas writes that pass every check with no warning are approved for that exact
+  version and sent right away through the outbox (limits, do-not-contact, pause unchanged); flagged ones and all replies wait.
+  CLAUDE.md invariant 1 updated. Tests 190/190, e2e, lint, typecheck, next build pass.
+
 - 2026-12-06 (cloud session): **Correction to HANDOFF.md.** The Supabase project `ppzzydsceaimsivnzwyq` is empty (0
   workspaces, migrations only up to 0006) and the Vercel site has no `DATABASE_URL` (every request fails with "DATABASE_URL is
   not set" since 2026-12-03). The owner's real data is on the Mac's local Postgres, which the worker migrates on start. So

@@ -7,6 +7,7 @@ import { linkProjectContact, upsertContact, warmPaths } from "../domain/contacts
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
+import { autoSendIfOn } from "./autosend";
 import { emitEvent } from "../domain/events";
 import { normalizeEmail, normalizeName, normalizeOrg, normalizeUrl } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
@@ -416,6 +417,10 @@ async function processCandidate(
     await sql`update project_contacts set status = 'drafted', next_action = 'Review draft' where project_id = ${run.project_id} and contact_id = ${contactId}`;
     await setStage("drafted", { draftId });
     const target = project.email_config.account_id && o.accounts.find((a) => a.id === project.email_config.account_id && a.status === "connected");
+    if ((await autoSendIfOn(sql, run.workspace_id, draftId)) === "sent") {
+      await sql`update project_contacts set next_action = 'Sending' where project_id = ${run.project_id} and contact_id = ${contactId}`;
+      return;
+    }
     if (validation.passed && target) await requestProviderDraft(sql, run.workspace_id, draftId, target.id);
     await log("approval.requested", `Draft for ${cand.full_name} is waiting for your approval${validation.passed ? "" : " (validation issues)"}`, { draftId }, validation.passed ? "info" : "warning");
   } catch (e) {

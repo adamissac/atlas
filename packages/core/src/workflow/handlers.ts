@@ -3,6 +3,7 @@ import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
 import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
+import { autoSendIfOn } from "./autosend";
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
@@ -153,8 +154,9 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
     const original = await getDraft(sql, workspaceId, f.original_draft_id);
     const body = p.email_config.signature ? `${email.body.trim()}\n\n${p.email_config.signature}` : email.body.trim();
     const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never });
-    await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
+    const { draftId } = await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
     await sql`update follow_up_tasks set status = 'drafted' where id = ${f.id}`;
+    if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") continue;
     await emitEvent(sql, { workspaceId, projectId: f.project_id, type: "followup.drafted", message: `Follow-up drafted for ${original.current.to_email}` });
     await notify(sql, { workspaceId, kind: "followup", title: "Follow-up ready for review", body: original.current.to_email, link: "/approvals" });
   }
