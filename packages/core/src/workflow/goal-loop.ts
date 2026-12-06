@@ -9,6 +9,7 @@ import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
 import { autoSendIfOn } from "./autosend";
 import { emitEvent } from "../domain/events";
+import { finishMonitor } from "./monitor";
 import { normalizeEmail, normalizeName, normalizeOrg, normalizeUrl } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { isWorkspacePaused, PolicyError } from "../domain/policy";
@@ -46,6 +47,8 @@ export interface StepDeps {
 interface Checkpoint {
   step: number; qualified: number; exhausted: boolean; last_summary?: string; started_at?: string;
   no_new_streak?: number; outcome?: "new" | "no_new" | "resumed" | "exhausted";
+  /** A scheduled re-check (monitor.ts): look for up to `want` results beyond the `base` already held, then stop quietly. */
+  monitor?: { base: number; want: number; was?: string };
 }
 
 type Run = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -176,7 +179,9 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
   const goal = (n: number) => `${n} ${n === 1 ? goalNoun.replace(/^emails/, "email").replace(/^qualified people/, "qualified person").replace(/results$/, "result") : goalNoun}`;
   cp.qualified = outreach ? await countQualified(sql, run.project_id) : await countResults(sql, run.project_id);
   const delivered = outreach ? await countDelivered(sql, run.project_id, drafting) : cp.qualified;
-  if (delivered >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${goal(delivered)}.`, "run.completed");
+  if (cp.monitor && !outreach && delivered >= cp.monitor.base + cp.monitor.want) return finishMonitor(sql, run, delivered - cp.monitor.base);
+  if (cp.monitor && !outreach && run.step_count >= cfg.max_steps_per_run) return finishMonitor(sql, run, delivered - cp.monitor.base);
+  if (delivered >= cfg.max_qualified_total && !cp.monitor) return stopRun(sql, run, "completed", `Goal reached: ${goal(delivered)}.`, "run.completed");
   if (run.step_count >= cfg.max_steps_per_run) {
     const why = outreach ? await shortfall(sql, run.project_id) : "";
     return stopRun(sql, run, "completed", `Stopped at the step limit with ${delivered} of ${cfg.max_qualified_total} ${goalNoun}.${why ? ` Of the others found: ${why}.` : ""} Start again to continue.`, "run.limit", "warning", false);
@@ -530,7 +535,7 @@ Never invent results, deadlines or URLs. In sources_to_explore, list other sourc
   let added = 0;
   for (const raw of parsed.data.results.slice(0, cfg.max_candidates_per_step * 2)) {
     if (await o.deps.shouldAbort?.()) break; // pause/cancel: what's stored stays
-    if ((await countResults(sql, run.project_id)) >= cfg.max_qualified_total) break;
+    if ((await countResults(sql, run.project_id)) >= (cp.monitor ? cp.monitor.base + cp.monitor.want : cfg.max_qualified_total)) break;
     const r = FindingZ.safeParse(raw);
     if (!r.success) { await log("research.candidate_rejected", "Discarded a result with malformed or unsourced data", { issues: r.error.issues.slice(0, 3).map((i) => i.path.join(".") + ": " + i.message) }, "warning"); continue; }
     const f = r.data;
@@ -574,8 +579,14 @@ Never invent results, deadlines or URLs. In sources_to_explore, list other sourc
   if (!saved.length) return;
   await sql`update projects set current_step = ${`Step ${stepNo} done: ${cp.qualified} verified so far`} where id = ${run.project_id}`;
   await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${cp.qualified} verified ${noun})`, { step: stepNo });
-  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} verified ${noun}.`, "run.completed");
-  if (cp.exhausted) return stopRun(sql, run, "completed", `Nothing more to find. Ended with ${cp.qualified} of ${cfg.max_qualified_total} verified ${noun}.`, "run.exhausted", "warning", false);
+  if (cp.monitor) {
+    // A re-check ends when it found what it looks for in one go, or when a step finds nothing new: no endless searching.
+    const found = cp.qualified - cp.monitor.base;
+    if (found >= cp.monitor.want || outcome !== "new") return finishMonitor(sql, run, found);
+  } else {
+    if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} verified ${noun}.`, "run.completed");
+    if (cp.exhausted) return stopRun(sql, run, "completed", `Nothing more to find. Ended with ${cp.qualified} of ${cfg.max_qualified_total} verified ${noun}.`, "run.exhausted", "warning", false);
+  }
   await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 

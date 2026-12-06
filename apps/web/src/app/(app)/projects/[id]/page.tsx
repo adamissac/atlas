@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, monitorAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -456,6 +456,18 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
           <Submit variant="secondary">Add</Submit>
         </ActionForm>
       </Card>
+      {p.workflow !== "outreach" && (
+        <Card className="p-5">
+          <h3 className="text-[13px] font-semibold">Check again for new results</h3>
+          <p className="mb-3 text-[12px] text-muted">Atlas looks again on its own and tells you only when it finds something new.{p.monitor_last_at ? ` Last checked ${ago(p.monitor_last_at)}.` : ""}{p.monitor_next_at ? ` Next check ${date(p.monitor_next_at)}.` : ""}</p>
+          <ActionForm action={monitorAction} hidden={{ projectId: p.id }} className="flex flex-wrap gap-2">
+            <Select name="every" defaultValue={p.monitor_every ?? ""} className="w-40" aria-label="How often to check again">
+              <option value="">Off</option><option value="daily">Every day</option><option value="weekly">Every week</option>
+            </Select>
+            <Submit variant="secondary">Save</Submit>
+          </ActionForm>
+        </Card>
+      )}
       <Card className="p-5">
         <h3 className="mb-3 text-[13px] font-semibold">Basics</h3>
         <ProjectSettings projectId={p.id} accounts={accounts.map((a) => ({ id: a.id, email: a.email, provider: a.provider }))} providers={providers}

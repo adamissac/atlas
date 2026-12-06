@@ -111,6 +111,8 @@ export async function createProjectFromBrief(sql: Sql, workspaceId: string, user
   const understanding: Understanding = { ...r.understanding, auto: { title: made.title, workflow: made.workflow, objective: made.objective, tone: made.email_config.tone, how_many: made.execution_config.max_qualified_total },
     ...(attach ? { attach } : {}), ...(wantsStart(text) ? { start_when_ready: true } : {}) };
   await sql`update projects set brief = ${text}, understanding = ${sql.json(understanding as never)} where id = ${id}`;
+  const every = r.workflow !== "outreach" ? wantsMonitor(text) : null;
+  if (every) await sql`update projects set monitor_every = ${every}, monitor_next_at = now() + ${every === "daily" ? "1 day" : "7 days"}::interval where id = ${id}`;
   await enqueue(sql, { workspaceId, projectId: id, type: "project.interpret", idempotencyKey: `interpret:${id}`, priority: 4 });
   return id;
 }
@@ -276,3 +278,11 @@ export function readUnderstanding(p: { understanding: Record<string, unknown> })
 }
 
 export { routeRequest } from "./route";
+
+/** "check weekly", "every day", "keep an eye on it", "tell me when new ones show up": how often to re-check, or null. */
+export function wantsMonitor(text: string): "daily" | "weekly" | null {
+  const t = text.toLowerCase();
+  if (/\b(daily|every day|each day|every morning)\b/.test(t)) return "daily";
+  if (/\b(weekly|every week|each week|once a week|keep (an eye|checking|watching)|monitor|watch for|tell me (when|if) (new|any|something|it|the price|prices)|alert me)\b/.test(t)) return "weekly";
+  return null;
+}

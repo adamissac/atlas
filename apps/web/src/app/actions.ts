@@ -121,6 +121,16 @@ export async function updateProjectAction(_: ActionState, fd: FormData) {
   });
 }
 
+export async function monitorAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const every = s(fd, "every");
+    const id = s(fd, "projectId");
+    await core.setMonitor(db(), ctx.workspaceId, id, every === "daily" || every === "weekly" ? every : null);
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "project.monitor", entity: "project", entityId: id, metadata: { every: every || null } });
+    return done(every ? `Atlas will check again ${every === "daily" ? "every day" : "every week"}` : "Scheduled checks are off");
+  });
+}
+
 export async function savePromptAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const v = await core.savePromptVersion(db(), ctx.workspaceId, s(fd, "projectId"), String(fd.get("content") ?? ""), s(fd, "note") || undefined);

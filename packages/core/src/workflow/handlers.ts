@@ -1,5 +1,6 @@
 import type { Db, Sql } from "../db/client";
 import { redact } from "../security/crypto";
+import { startDueMonitors } from "./monitor";
 import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
@@ -202,6 +203,7 @@ export async function scheduleRecurring(sql: Sql) {
   for (const a of accounts) await enqueue(sql, { workspaceId: a.workspace_id, type: "mail.sync", payload: { accountId: a.id }, idempotencyKey: `sync:${a.id}:p${slot}`, priority: 60 });
   const ws = await sql`select distinct workspace_id from follow_up_tasks where status = 'pending' and due_at <= now()`;
   for (const w of ws) await enqueue(sql, { workspaceId: w.workspace_id, type: "followups.scan", idempotencyKey: `fu:${w.workspace_id}:${slot}`, priority: 70 });
+  await startDueMonitors(sql); // scheduled re-checks of research projects (monitor.ts)
 }
 
 /** Applies each workspace's log-retention setting (agent events, read notifications, finished jobs). */

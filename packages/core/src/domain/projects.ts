@@ -123,6 +123,8 @@ export interface ProjectRow {
   /** The user's original request, untouched, and what Atlas made of it. */
   brief: string | null; understanding: Record<string, unknown>;
   last_activity_at: Date | null; created_at: Date; updated_at: Date;
+  /** Scheduled re-checks of a research project (workflow/monitor.ts). */
+  monitor_every: "daily" | "weekly" | null; monitor_next_at: Date | null; monitor_last_at: Date | null;
 }
 
 export async function getProject(sql: Db, workspaceId: string, projectId: string): Promise<ProjectRow> {

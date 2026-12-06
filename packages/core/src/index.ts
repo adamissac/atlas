@@ -50,6 +50,7 @@ export * from "./workflow/intro";
 export * from "./workflow/autosend";
 export * from "./workflow/bounce";
 export * from "./workflow/brief";
+export * from "./workflow/monitor";
 export * from "./workflow/run";
 export * from "./domain/policy";
 export * from "./ai/gate";
