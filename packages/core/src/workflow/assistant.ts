@@ -8,7 +8,8 @@ import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { createProjectFromBrief, readUnderstanding, requestStart } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, normalizeEmail } from "../domain/normalize";
-import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../domain/projects";
+import { getCurrentPrompt, getProject, listProjects, updateProject, type ProjectRow } from "../domain/projects";
+import { emitEvent } from "../domain/events";
 import { SECURITY_POLICY } from "../domain/prompt";
 import { keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
@@ -217,6 +218,7 @@ Doing things
   never_mention: something to leave out of emails ("dont mention my gpa"). text = what to leave out, in their own words ("my gpa").
   update_instructions: a change to how the current project should work from now on ("only look at west coast schools"). text = the instruction.
     For those four: scope "project" if they said it is for this project only, or it only makes sense here; otherwise "everywhere". explicit = true when they asked for it to be remembered or it is a direct order; false when you are only inferring that they might want it kept (Atlas will then ask them first).
+  change_focus: change what the current project is looking for ("actually focus more on optimization", "only west coast schools now"). text = the new focus in their words. It REPLACES the project's earlier focus (not added next to it), so later research and emails follow the new one; Atlas says what it was and what it is now. Use this, not update_instructions, when they change who or what the project is after. A "don't mention X" in the same message is a separate never_mention with scope "project".
   revise_draft: rewrite one email. target_id = the draft id (null = the selected email). text = exactly what to change, in plain words. A request about one email is not a standing preference; add a remember_preference with explicit=false only if it sounds like how they always want it.
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
   add_note: text = a note to keep on a person. target_id = contact id.
@@ -282,6 +284,27 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         run: async () => {
           await remember(sql, workspaceId, { kind, text, projectId: here?.id ?? null, source: "assistant" });
           return { result: here ? "Saved. It applies to this project's future emails and research." : "Saved to memory. It applies from now on.", link: "/profile" };
+        },
+      };
+    }
+    case "change_focus": {
+      needText();
+      const p = await inProject();
+      const was = String(p.targets?.focus ?? "").trim();
+      const [{ n }] = await sql`select count(*)::int as n from email_drafts where project_id = ${p.id} and status in ('pending_approval', 'approved')`;
+      return {
+        summary: `Change what “${p.title}” looks for${was ? ` from “${was}”` : ""} to “${text}”`,
+        pin: `${p.id}@${was}`,
+        // A "don't mention …" in the same message is its own action, so negation isn't compared here.
+        ask: !inTheirWords(text, turn.said, false),
+        safe: true,
+        run: async () => {
+          const [cur] = await sql`select targets from projects where id = ${p.id}`;
+          if (String(cur.targets?.focus ?? "").trim() !== was) throw new Error("The focus changed after Atlas asked, so nothing was done. Ask again if you still want it.");
+          await updateProject(sql, workspaceId, p.id, { targets: { ...(cur.targets ?? {}), focus: text } });
+          await emitEvent(sql, { workspaceId, projectId: p.id, type: "project.updated", message: `Focus changed${was ? ` from “${was}”` : ""} to “${text}”` });
+          const redo = n ? ` ${n} unsent ${n === 1 ? "email was" : "emails were"} written for the old focus; say “redo all unsent emails” to rewrite them.` : "";
+          return { result: `Now looking for: ${text}${was ? ` (was: ${was})` : ""}. New research and emails follow it.${redo}`, link: `/projects/${p.id}?tab=instructions` };
         },
       };
     }

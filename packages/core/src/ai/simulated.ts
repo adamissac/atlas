@@ -139,8 +139,10 @@ export class SimulatedProvider implements AIProvider {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
       const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, when: null, repeat: null, ...extra });
+      const focus = last.match(/focus (?:more )?on (.+?)(?:\s+and\s+(?:don'?t|never)\b.*)?$/i);
       const actions =
-        /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
+        focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
+        : /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /shorter|rewrite|less formal/i.test(last) ? [act("revise_draft", last)]
         : /all (the )?(unsent|drafts)/i.test(last) ? [act("revise_unsent_drafts", last)]

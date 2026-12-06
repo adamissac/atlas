@@ -479,3 +479,25 @@ describe("P1 Home says what happened while you were away", () => {
     expect(again.results).toBe(d.results);
   });
 });
+
+describe("finding 20: 'actually focus more on X' changes the project, it isn't only a note", () => {
+  it("replaces the focus (no old and new side by side), says what it was, and the never-mention applies to this project", async () => {
+    const p = await createProjectFromBrief(sql, ws, user, "email 10 professors doing llm training");
+    await clearJobs();
+    await sql`update projects set targets = targets || '{"focus":"llm training"}'::jsonb where id = ${p}`;
+    const id = await postAssistantMessage(sql, ws, "actually focus more on optimization and dont mention my gpa", { projectId: p });
+    await clearJobs();
+    await answerAssistant(sql, ws, id);
+    const acts = await sql`select type, status, result from assistant_actions where source_message_id = ${id} order by seq`;
+    expect(acts.map((a) => [a.type, a.status])).toEqual([["change_focus", "done"], ["never_mention", "done"]]);
+    expect(acts[0].result).toMatch(/Now looking for: optimization \(was: llm training\)/);
+    const proj = await getProject(sql, ws, p);
+    expect(proj.targets.focus).toBe("optimization");
+    const rules = await sql`select kind, value, project_id from profile_facts where workspace_id = ${ws} and kind = 'exclusion' and value ilike '%gpa%' and project_id = ${p}`;
+    expect(rules).toHaveLength(1);
+    // the research prompt now carries the new focus only
+    const ctx = await assembleContext(sql, ws, p);
+    expect(JSON.stringify(ctx)).toContain("focus: optimization");
+    expect(JSON.stringify(ctx)).not.toContain("focus: llm training");
+  });
+});
