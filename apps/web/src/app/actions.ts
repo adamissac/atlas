@@ -480,6 +480,15 @@ export async function markThreadReadAction(_: ActionState, fd: FormData) {
   });
 }
 
+/** "Done" on a conversation: it stops waiting on the owner until someone writes again. */
+export async function threadDoneAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const on = s(fd, "op") !== "undo";
+    await core.markThreadDone(db(), ctx.workspaceId, s(fd, "threadId"), on);
+    return done(on ? "Marked done" : "Back in your list");
+  });
+}
+
 // ───────────── files & profile ─────────────
 /** A reminder on Home: done (a repeating one comes back), or later. */
 export async function reminderAction(_: ActionState, fd: FormData) {

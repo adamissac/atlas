@@ -13,7 +13,7 @@ import { SECURITY_POLICY } from "../domain/prompt";
 import { keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
 import { warmPaths } from "../domain/contacts";
-import { replyInsight } from "../domain/stats";
+import { replyInsight, waitsOnYou } from "../domain/stats";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
 import { addReminder, upcomingReminders } from "../domain/reminders";
@@ -142,6 +142,14 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     const more = mailCount > mail.length ? `\n(${mailCount - mail.length} more emails matched and are not shown: newest first. Say the list is partial if it matters.)` : "";
     out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}${more}`);
   }
+
+  // "Who replied and what should I do next": every conversation whose newest message is a real reply nobody answered.
+  const waiting = await sql`select t.id, t.subject, m.from_name, m.from_email, m.sent_at, m.classification, m.body_text, m.snippet,
+      (select string_agg(p.title, ', ') from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = t.id) as projects
+    from email_threads t cross join lateral (select * from email_messages x where x.thread_id = t.id order by x.sent_at desc nulls last limit 1) m
+    where t.workspace_id = ${workspaceId} and ${waitsOnYou(sql)} order by m.sent_at desc limit 15`;
+  out.push(`## REPLIES WAITING FOR THE USER'S ANSWER (newest first; nobody has answered these yet)
+${waiting.map((w) => `- ${w.from_name ?? w.from_email} on ${day(w.sent_at)} (${w.classification ?? "unclassified"}${w.projects ? `, project ${w.projects}` : ""}): [${w.subject || "(no subject)"}](/inbox?thread=${w.id}) thread ${w.id} — ${clip(w.body_text || w.snippet, 240)}`).join("\n") || "(none)"}`);
 
   const rem = await upcomingReminders(sql, workspaceId, 15);
   out.push(`## REMINDERS (open, soonest first)\n${rem.map((r) => `- ${r.due_on}${r.repeat ? ` (${r.repeat})` : ""}: ${r.text}`).join("\n") || "(none)"}`);

@@ -114,3 +114,28 @@ export async function homeDigest(sql: Db, workspaceId: string, now = new Date())
     order by p.id, r.ended_at desc limit 3`) as unknown as HomeDigest["finished"];
   return { since, results: c.results, sent: c.sent, replies: c.replies, finished, working };
 }
+
+/** Replies that need no answer: automatic, bounced, a no, or an unsubscribe. */
+export const NO_ANSWER_NEEDED = ["automatic_response", "delivery_failure", "rejection", "no_positions", "unsubscribe"];
+
+/**
+ * A conversation waits on the owner when its newest message is a real reply from someone (not an auto-reply, bounce,
+ * no, or unsubscribe), nobody has answered it since, no reply to it is waiting for approval, and the owner hasn't
+ * marked it done after that message. Independent of whether it's filed under a project, and of read/unread.
+ * `t` is the email_threads alias.
+ */
+export function waitsOnYou(sql: Db) {
+  return sql`(select m.direction = 'inbound' and coalesce(m.classification, 'unclassified') not in ${sql(NO_ANSWER_NEEDED)}
+      and (t.done_at is null or t.done_at < m.sent_at)
+    from email_messages m where m.thread_id = t.id order by m.sent_at desc nulls last limit 1)
+    and not exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'queued', 'sending'))`;
+}
+
+export async function repliesWaiting(sql: Db, workspaceId: string): Promise<number> {
+  const [r] = await sql`select count(*)::int as n from email_threads t where t.workspace_id = ${workspaceId} and ${waitsOnYou(sql)}`;
+  return r.n;
+}
+
+export async function markThreadDone(sql: Db, workspaceId: string, threadId: string, done: boolean) {
+  await sql`update email_threads set done_at = case when ${done} then now() end where id = ${threadId} and workspace_id = ${workspaceId}`;
+}

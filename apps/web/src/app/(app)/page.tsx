@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, dueReminders, homeDigest, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
+import { chatGPTStatus, db, dueReminders, homeDigest, repliesWaiting, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
 import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
@@ -18,7 +18,7 @@ const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "emai
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest, waiting] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
@@ -38,6 +38,7 @@ export default async function HomePage() {
       order by b.created_at desc limit 3`,
     dueReminders(sql, s.workspaceId),
     homeDigest(sql, s.workspaceId),
+    repliesWaiting(sql, s.workspaceId),
   ]);
   // "Since you were last here", in plain counts; nothing shows when nothing happened.
   const away = [digest.results && plural(digest.results, "new result", "new results"), digest.sent && plural(digest.sent, "email sent", "emails sent"),
@@ -47,7 +48,9 @@ export default async function HomePage() {
   // Everything that waits on the owner, most urgent first. Setup gaps come last and only while they still block something.
   const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
   if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
-  if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "new reply", "new replies")}`, href: "/inbox?filter=unassigned", go: "Open inbox" });
+  // Replies that wait on you (filed under a project or not), then mail Atlas couldn't place: two separate things.
+  if (waiting) todo.push({ tone: "accent", text: `${plural(waiting, "reply waits", "replies wait")} for your answer`, href: "/inbox?filter=waiting", go: "Open" });
+  if (st.unassigned_threads) todo.push({ tone: "neutral", text: `${plural(st.unassigned_threads, "conversation", "conversations")} Atlas couldn't match to a project`, href: "/inbox?filter=review", go: "Look" });
   for (const b of briefs) todo.push({ tone: "accent", text: `${b.name} said yes. Your brief is ready`, href: `/inbox?thread=${b.thread_id}`, go: "Open" });
   for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
     todo.push({ tone: "accent", text: `Reminder: ${r.full_name}${r.next_action ? `. ${r.next_action}` : ""}`, href: `/projects/${r.project_id}?tab=results&item=${r.contact_id}`, go: "Open" });

@@ -93,3 +93,25 @@ describe("P0-10 follow-ups use the right mailbox and thread", () => {
     expect([...simulatedMailbox(A).messages.values()].filter((m) => m.to[0] === s.to && m.labels.includes("SENT"))).toHaveLength(1);
   });
 });
+
+describe("finding 24: a reply that waits on you is counted, filed under a project or not", () => {
+  it("waits until answered or marked done; an auto-reply never waits; a new message after Done waits again", async () => {
+    const { repliesWaiting, markThreadDone } = await import("../src/domain/stats");
+    const before = await repliesWaiting(sql, ws);
+    const s = await sentFrom(accA);
+    const [sent] = await sql`select provider_thread_id from sent_messages where draft_id = ${s.draftId}`;
+    simulatedMailbox(A).receive({ from: s.to, fromName: "Prof", subject: "Automatic reply: q", body: "I am out of the office until Monday.", threadId: sent.provider_thread_id });
+    await syncAccount(sql, ws, accA);
+    expect(await repliesWaiting(sql, ws)).toBe(before);
+    simulatedMailbox(A).receive({ from: s.to, fromName: "Prof", subject: "Re: q", body: "Sure, what times work for you?", threadId: sent.provider_thread_id });
+    await syncAccount(sql, ws, accA);
+    expect(await repliesWaiting(sql, ws)).toBe(before + 1);
+    const [t] = await sql`select thread_id from email_messages where workspace_id = ${ws} and body_text like 'Sure, what times%'`;
+    await markThreadDone(sql, ws, t.thread_id, true);
+    expect(await repliesWaiting(sql, ws)).toBe(before);
+    await new Promise((r) => setTimeout(r, 20));
+    simulatedMailbox(A).receive({ from: s.to, fromName: "Prof", subject: "Re: q", body: "Also, could you send your CV?", threadId: sent.provider_thread_id });
+    await syncAccount(sql, ws, accA);
+    expect(await repliesWaiting(sql, ws)).toBe(before + 1);
+  });
+});
