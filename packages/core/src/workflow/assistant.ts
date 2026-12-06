@@ -548,10 +548,11 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
   if (!a) return null;
   if (!accept) return { status: "declined" as const, result: null };
   try {
-    // The message that asked for it. Older rows (before 0012) have no source: fall back to the user message just before the reply.
+    // The message that asked for it (the user's, or Atlas's own question after an edit or a rejection). Rows from before
+    // 0012 have no source: the user message just before the reply, or else the reply itself.
     const [msg] = a.source_message_id
       ? await sql`select context, content from agent_messages where id = ${a.source_message_id} and workspace_id = ${workspaceId}`
-      : await sql`select u.context, u.content from agent_messages g join lateral (select context, content from agent_messages u where u.workspace_id = g.workspace_id
+      : await sql`select coalesce(u.context, g.context) as context, coalesce(u.content, '') as content from agent_messages g left join lateral (select context, content from agent_messages u where u.workspace_id = g.workspace_id
           and u.project_id is not distinct from g.project_id and u.role = 'user' and u.created_at <= g.created_at order by u.created_at desc limit 1) u on true where g.id = ${a.message_id}`;
     if (!msg) throw new Error("The message this came from is gone, so nothing was done.");
     const ctx: AssistantContext = { ...((msg.context ?? {}) as AssistantContext), projectId: a.project_id ?? undefined };

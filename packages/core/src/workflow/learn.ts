@@ -40,8 +40,8 @@ The user edited an email you drafted, then approved their version. Compare the t
   await sql.begin(async (tx) => {
     const [m] = await tx`insert into agent_messages (workspace_id, project_id, role, content, context)
       values (${workspaceId}, ${project.id}, 'agent', ${`You changed my draft to ${d.draft.contact_name ?? d.current.to_email} before approving it. Should I write that way from now on?`}, ${tx.json({ draftId })}) returning id`;
-    await tx`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary)
-      values (${workspaceId}, ${project.id}, ${m.id}, 'remember_preference', ${tx.json({ type: "remember_preference", target_id: null, text: rule, scope: "everywhere", explicit: false })}, ${`Remember: ${rule} (for everything)`})`; // the whole rule is shown: what is confirmed is what is saved
+    await tx`insert into assistant_actions (workspace_id, project_id, message_id, source_message_id, type, args, summary)
+      values (${workspaceId}, ${project.id}, ${m.id}, ${m.id}, 'remember_preference', ${tx.json({ type: "remember_preference", target_id: null, text: rule, scope: "everywhere", explicit: false })}, ${`Remember: ${rule} (for everything)`})`; // the whole rule is shown: what is confirmed is what is saved
   });
 }
 
@@ -59,8 +59,8 @@ export async function proposeFromRejection(sql: Sql, workspaceId: string, draftI
   await sql.begin(async (tx) => {
     const [m] = await tx`insert into agent_messages (workspace_id, project_id, role, content, context)
       values (${workspaceId}, ${project.id}, 'agent', ${`You rejected the email to ${d.draft.contact_name ?? d.current.to_email}. Should I follow your reason for the other emails in this project?`}, ${tx.json({ draftId })}) returning id`;
-    await tx`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary)
-      values (${workspaceId}, ${project.id}, ${m.id}, 'update_instructions', ${tx.json({ type: "update_instructions", target_id: null, text: why, scope: "project", explicit: false })}, ${`New instruction: ${why} (for “${project.title}” only)`})`;
+    await tx`insert into assistant_actions (workspace_id, project_id, message_id, source_message_id, type, args, summary)
+      values (${workspaceId}, ${project.id}, ${m.id}, ${m.id}, 'update_instructions', ${tx.json({ type: "update_instructions", target_id: null, text: why, scope: "project", explicit: false })}, ${`New instruction: ${why} (for “${project.title}” only)`})`;
   });
   return true;
 }

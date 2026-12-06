@@ -401,3 +401,17 @@ describe("P0-8/11 the email's own sentences are checked against the record", () 
     expect(r.checks.find((c) => c.name === "Facts in the email")).toBeUndefined();
   });
 });
+
+describe("P0-5 Yes on a question Atlas asked by itself (after a rejection) still works", () => {
+  it("runs on the project the question was about", async () => {
+    const { proposeFromRejection } = await import("../src/workflow/learn");
+    const proj = await createProjectFromBrief(sql, ws, user, "email professors about rocks");
+    await clearJobs();
+    const clean: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: proj, contactId: null, kind: "initial", to: "rocks@uni.example", subject: "Hi", body: "A short note. ".repeat(10), attachments: [], validation: clean, generatedBy: "ai" });
+    expect(await proposeFromRejection(sql, ws, draftId, "far too formal for geologists")).toBe(true);
+    const [a] = await sql`select id from assistant_actions where project_id = ${proj} and status = 'proposed'`;
+    expect((await resolveAssistantAction(sql, ws, user, a.id, true))?.status).toBe("done");
+    expect((await sql`select 1 from profile_facts where project_id = ${proj} and value = 'far too formal for geologists'`).length).toBe(1);
+  });
+});
