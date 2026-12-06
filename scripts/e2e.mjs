@@ -180,6 +180,21 @@ async function main() {
   await panel.getByText("this email").first().waitFor();
   await panel.getByLabel("Close Ask Atlas").click(); // leave the page clear for the next stage
 
+  say("review keys: j moves to the next email, a approves only the version on screen, nothing is sent");
+  const approvals = () => Number(q("select count(*) from email_approvals"));
+  const outbox = () => Number(q("select count(*) from outbox_jobs"));
+  const [a0, o0] = [approvals(), outbox()];
+  const approveBtn = main.getByRole("button", { name: "Approve", exact: true });
+  for (let i = 0; i < 6 && !(await approveBtn.isVisible()); i++) { await page.keyboard.press("j"); await page.waitForURL(/draft=/); await page.waitForTimeout(500); }
+  ok(await approveBtn.isVisible(), "expected an email that can be approved");
+  const shown = new URL(page.url()).searchParams.get("draft") ?? new URL(await main.locator("ul li a").first().getAttribute("href"), URL_).searchParams.get("draft");
+  await page.keyboard.press("a");
+  await approveBtn.waitFor({ state: "detached" });
+  ok(approvals() === a0 + 1, "a should approve exactly one email");
+  ok(q(`select v.version = d.current_version from email_approvals a join email_drafts d on d.id = a.draft_id join draft_versions v on v.id = a.draft_version_id order by a.created_at desc limit 1`) === "t", "the approval must be bound to the version on screen");
+  ok(q(`select draft_id from email_approvals order by created_at desc limit 1`) === shown, "a approved a different email than the one shown");
+  ok(outbox() === o0, "approving by key must not send");
+
   say("a research project: findings appear, and several can be marked at once");
   await page.goto(URL_);
   await main.locator("textarea").fill("what do small clinics say about appointment software");
