@@ -2,9 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
-- 2026-12-05 (Mac session): Overnight pass is on branch `overnight/assistant-first`, draft PR #4, not merged. **Read
-  `HANDOFF.md` first**: it lists what is done, what still needs doing in order, and how to test without touching live data.
-  173 tests, `pnpm e2e` (19 browser stages) and CI pass. Live database already has migrations 0009 and 0010.
+- 2026-12-06 (cloud session): Independent review of the code after `09de838` done; two fixes (a reminder date that is not a
+  real day is refused in plain words; the email diff no longer builds a huge table for very long emails), and a rejection
+  stands even if offering its reason as a rule fails. 173 tests, lint, typecheck and `pnpm e2e` pass. PR #4 merged into
+  `remediation`, so the hosted site now runs the overnight work. `HANDOFF.md` lists what is left (all of it needs the owner).
+- 2026-12-05 (Mac session): Overnight pass on branch `overnight/assistant-first`, PR #4. Live database already has
+  migrations 0009 and 0010.
 
 - 2026-12-03 (Mac session): Assistant-first pass per PRODUCT_CONTRACT.md (branch `assistant-first-impl`, merged to remediation).
   PR #3's changes are folded in (permissive briefs, start guard, pending-change fix); its side panel is replaced by Ask Atlas.
