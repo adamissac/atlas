@@ -119,7 +119,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 
 | Item | State | Evidence / gap |
 |---|---|---|
-| Someone you know (warm intro) | Part | A person shows "You know Dana Lee at Stanford. Ask them for an intro?" when the owner has mail both ways with someone at the same place (address domain or organization) or on a thread with them. "Write it" drafts a short ask that waits for approval. Also from Ask Atlas. Only sees mail Atlas keeps; no LinkedIn or coauthor data |
+| Someone you know (warm intro) | Part | A person shows "You know Dana Lee at Stanford. Ask them for an intro?" when the owner has mail both ways with someone at the same place (address domain or organization) or on a thread with them. While a project runs, Atlas writes that intro ask by itself, next to the direct email (both wait for approval); the person page links to it. "Write it" does the same by hand, and so does Ask Atlas. Only sees mail Atlas keeps; no LinkedIn or coauthor data |
 | What gets answers | Part | Home shows one finding (length, question subject, naming their work) only with 10+ first emails a week old, 5+ per side and a 20-point gap, in plain counts. "Do this from now on" saves the rule. Needs real sent mail to mean anything |
 | Brief when they say yes | Part | A yes reply (meeting, interview, positive) gets a brief: who, how you connect, three questions, links only from Atlas's own research. Shown on Home and above the conversation; "Brief me" on any linked conversation. No calendar times (Gmail is connected without calendar access) |
 

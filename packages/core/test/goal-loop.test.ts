@@ -169,6 +169,25 @@ describe("F09 persistent discovery frontier", () => {
   });
 });
 
+describe("someone you know, without being asked", () => {
+  it("a person the owner can reach through someone they know gets an intro ask queued, alongside the direct email", async () => {
+    const { upsertContact } = await import("../src/domain/contacts");
+    const { contactId: kim } = await upsertContact(sql, ws, { fullName: "Kim Known", email: "kim@gatech.edu" });
+    const [t] = await sql`insert into email_threads (workspace_id, account_id, provider_thread_id, subject) values (${ws}, ${accountId}, 'kim-1', 'Lunch') returning id`;
+    await sql`insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, direction, from_email, to_emails, subject, body_text, sent_at) values
+      (${ws}, ${accountId}, ${t.id}, 'kim-a', 'outbound', 'loop@simulated.test', ${["kim@gatech.edu"]}, 'Lunch', 'Lunch?', now() - interval '2 days'),
+      (${ws}, ${accountId}, ${t.id}, 'kim-b', 'inbound', 'kim@gatech.edu', ${["loop@simulated.test"]}, 'Re: Lunch', 'Sure.', now() - interval '1 day')`;
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Ada Byron")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    const [j] = await sql`select payload from workflow_jobs where project_id = ${p} and type = 'intro.draft'`;
+    expect(j.payload.connectorId).toBe(kim);
+    expect((await sql`select 1 from email_drafts where project_id = ${p} and kind = 'initial'`).length).toBe(1); // the direct email is still written
+  });
+});
+
 describe("F10 failed candidates resume without rediscovery", () => {
   it("a generation failure keeps the candidate and retries only the drafting stage", async () => {
     const p = await newProject();
