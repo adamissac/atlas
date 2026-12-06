@@ -112,6 +112,9 @@ describe("text checks", () => {
     expect(d.filter((x) => x.kind === "added").map((x) => x.text.trim())).toEqual(["recent"]);
     expect(d.filter((x) => x.kind !== "removed").map((x) => x.text).join("")).toBe("Dear Professor Doe,\n\nI am interested in your recent work."); // the new text, whole
     expect(wordDiff("same", "same")).toEqual([{ kind: "same", text: "same" }]);
+    // Very long texts are not compared word by word (the table would be huge): the change is shown whole.
+    const long = (w: string) => Array.from({ length: 6000 }, (_, i) => `${w}${i}`).join(" ");
+    expect(wordDiff(long("a"), long("b"))).toEqual([{ kind: "removed", text: long("a") }, { kind: "added", text: long("b") }]);
   });
   it("keeps the passages of a long document that match the task", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Coursework ${i}\nIntroductory survey course number ${i} with weekly problem sets and a final exam.`).join("\n\n");
@@ -591,6 +594,9 @@ describe("Ask Atlas", () => {
     await ask("remind me 2001-01-15", { projectId: project, contactId: c });
     const [a] = await lastActions();
     expect([a.status, a.result]).toEqual(["failed", "That date has already passed."]);
+    await ask("remind me 2099-02-30", { projectId: project, contactId: c }); // no such day: said plainly, not a database error
+    const [b] = await lastActions();
+    expect([b.status, b.result]).toEqual(["failed", "Atlas didn't get a date for that reminder. Say the day."]);
   });
   it("cannot touch another workspace's records, and says so instead of claiming success", async () => {
     const [o] = await sql`insert into workspaces (name) values ('other') returning id`;

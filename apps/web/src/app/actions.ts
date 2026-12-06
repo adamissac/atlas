@@ -322,7 +322,7 @@ export async function rejectDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.rejectDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "reason"));
     // A reason is worth keeping: offer it (never apply it) as a rule for the rest of the project.
-    const asked = await core.proposeFromRejection(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "reason"));
+    const asked = await core.proposeFromRejection(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "reason")).catch(() => false); // the rejection already stands
     if (asked) return done("Rejected. Atlas asks in Ask Atlas whether to follow your reason from now on");
     return done("Rejected");
   });
@@ -414,7 +414,8 @@ export async function mergeContactsAction(_: ActionState, fd: FormData) {
 }
 export async function updateContactNoteAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    const remind = /^\d{4}-\d{2}-\d{2}$/.test(s(fd, "remindOn")) ? s(fd, "remindOn") : null;
+    const remind = s(fd, "remindOn") || null;
+    if (remind && !core.isCalendarDate(remind)) throw new Error("That reminder date isn't a real day.");
     await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, remind_on = ${remind}, updated_at = now()
       from projects p where p.id = pc.project_id and p.workspace_id = ${ctx.workspaceId} and pc.project_id = ${s(fd, "projectId")} and pc.contact_id = ${s(fd, "contactId")}`;
     return done("Saved");

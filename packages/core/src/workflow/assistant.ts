@@ -7,7 +7,7 @@ import { config } from "../config";
 import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { createProjectFromBrief } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
-import { normalizeEmail } from "../domain/normalize";
+import { isCalendarDate, normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../domain/projects";
 import { SECURITY_POLICY } from "../domain/prompt";
 import { keywords } from "../domain/quality";
@@ -279,7 +279,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         };
       }
       if (a.type === "remind_me") {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text))) throw new Error("Atlas didn't get a date for that reminder. Say the day.");
+        if (!isCalendarDate(text)) throw new Error("Atlas didn't get a date for that reminder. Say the day.");
         if (text < new Date().toISOString().slice(0, 10)) throw new Error("That date has already passed.");
         return {
           summary: `Remind you about ${name} on ${text}`,

@@ -2,6 +2,13 @@
 
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
+/** A real day written YYYY-MM-DD ("2027-02-30" is not one). */
+export function isCalendarDate(text: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const d = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text;
+}
+
 export function isValidEmail(email: string) {
   return EMAIL_RE.test(email.trim());
 }

@@ -114,6 +114,9 @@ export function relevantPassages(text: string, focus: string, budget = 4000): st
 export function wordDiff(before: string, after: string): { kind: "same" | "added" | "removed"; text: string }[] {
   const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
   const n = a.length, m = b.length;
+  // The table has n×m cells. Past about four million (two texts of ~1,400 words each) it costs too much memory and time
+  // for a page view, so the change is shown whole.
+  if (n * m > 4_000_000) return [...(before ? [{ kind: "removed" as const, text: before }] : []), ...(after ? [{ kind: "added" as const, text: after }] : [])];
   const lcs = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
   const out: { kind: "same" | "added" | "removed"; text: string }[] = [];

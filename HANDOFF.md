@@ -5,9 +5,9 @@ Done / Part / No) and `OVERNIGHT_PROGRESS.md` (what was done last, with evidence
 
 ## Where the work is
 
-- **Branch `overnight/assistant-first`**, draft PR https://github.com/adamissac/atlas/pull/4, base `remediation`. All work described
-  here is on this branch. It is **not merged**. Start from it: `git fetch origin && git checkout overnight/assistant-first`.
-- `remediation` is what Vercel deploys (the hosted site). It is at `75fa94b` and does **not** have the overnight work.
+- The overnight work (PR https://github.com/adamissac/atlas/pull/4) is **merged into `remediation`** (2026-12-06). Work from
+  `remediation`.
+- `remediation` is what Vercel deploys (the hosted site).
 - The owner's Mac runs web + worker from this folder, currently on the overnight branch (the owner ran `./atlas restart` there).
   The live Supabase database already has migrations 0009 and 0010 (both additive). The hosted site still works with them.
 - Never push to `main`. No force-push. `git pull --rebase` before every push. Add a line to `STATUS.md` per finished piece.
@@ -22,12 +22,9 @@ Done / Part / No) and `OVERNIGHT_PROGRESS.md` (what was done last, with evidence
 
 ## What still needs doing, most valuable first
 
-1. **Independent review of the code after `09de838`**, then merge PR #4 into `remediation` if it holds up. Scope:
-   `git diff 09de838..origin/overnight/assistant-first`. Look hardest at `packages/core/src/workflow/assistant.ts` (the gate that
-   decides which actions run without the owner's yes), `packages/core/src/domain/interpret.ts` (field-by-field apply),
-   `packages/core/src/workflow/learn.ts`, `packages/core/src/domain/contacts.ts` (`giveContactEmail`),
-   `apps/web/src/components/ask-atlas.tsx`, `apps/web/src/components/chatgpt-import.tsx`.
-   Merging deploys the hosted site. The database is already migrated, so no extra step is needed.
+1. ~~Independent review of the code after `09de838`, then merge PR #4.~~ **Done 2026-12-06** (cloud session): reviewed
+   against the invariants (approval gate, workspace scoping, injection guard, no bulk approve/send); fixes in `STATUS.md`.
+   PR #4 is merged into `remediation`, so the hosted site runs this work.
 2. **First real use with the owner** (needs the owner at the Mac, `http://localhost:3000`): connect Gmail, upload the résumé in
    Library › Memory and confirm the facts, then run one small real outreach project **draft-only**. Check: mail sync, the
    duplicate check against the real mailbox, drafts saved to Gmail, and whether the emails read like the owner. No real send
