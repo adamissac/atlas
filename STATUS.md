@@ -2,6 +2,13 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-06 (cloud session, second pass on NEXT_PRODUCT_AUDIT.md): branch `claude/brave-heisenberg-lkm53e`, PR to `remediation`.
+  P0 fixes (attachments, goal count, start race, Ask Atlas crash safety and exact-Yes, full-request reading, private files,
+  memory replacement, claim checks, follow-up mailbox), PR #5 review fixes, Home box routing, general reminders, scheduled
+  re-checks of research projects, Home "since you were here", Markdown report, review keys, budget reservations, replies
+  waiting on you, change focus from chat. Migrations 0012–0020, additive only, NOT applied to Supabase yet. Tests 247/247,
+  e2e, lint, build pass. Real Gmail/résumé run still needs the owner. Details: NEXT_PROGRESS.md.
+
 - 2026-12-06 (cloud session): Bounces now fix themselves: on a bounce of an Atlas email, a `bounce.rescue` job finds another
   address (known, or found on a public page and checked there), writes the same email to it (text checks carry over, recipient
   checks rerun) and waits for approval or auto-sends. The duplicate check no longer counts an address that bounced as having

@@ -42,7 +42,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | One box for asking, editing and acting; no intent dropdown | Done | The old "Ask / Tell it what to do" switch is removed |
 | Project header with status and one next action | Done | |
 | Project tabs: Overview, results, Instructions | Done | Old tab links land on the right tab |
-| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state (bounced and declined separate), search, three orders. Findings and opportunities can be ticked and marked together. No bulk actions on people, no keyboard navigation |
+| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state (bounced and declined separate), search, three orders. Findings and opportunities can be ticked and marked together. No bulk actions on people. Emails to approve: j/k/a/e keys (approve is one email, that version; never sends) |
 | Real status and counts, no filler | Done | |
 
 ## Memory and personalization
@@ -56,7 +56,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | User chooses what becomes memory | Done | |
 | "Remember this", "for this project only", "don't mention that" | Done | Tests and real run |
 | Inspect, edit, pause, delete, export; removed items stop being used | Done | |
-| Project rule beats general, newer beats older | Part | Stated to the AI in that order; conflicts are not detected by code |
+| Project rule beats general, newer beats older | Part | A newer fact or rule about the same thing (GPA, year, major, school, location, length, tone, sign-off, follow-up wait…) replaces the older one, which is kept and marked "Replaced by a newer one". Rules-based keys; other conflicts are not detected |
 | Style from approved examples | Part | Save an approved email as an example; later emails get the two closest, and a draft much longer than the examples is pointed out. No automatic style extraction |
 | Task-relevant facts and passages, not the whole résumé | Done | Postgres full-text ranking; résumé passages by word overlap. No embeddings |
 | Learn from accept, edit, reject as proposals | Done | Ask Atlas proposes when it infers a preference; an email edited before approval is compared and a habit is proposed; a rejection reason is offered as a rule for that project |
@@ -90,11 +90,11 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Rows link to real drafts, replies, evidence | Done | |
 | Filter by state | Done | Declined and bounced are not separate filters |
 | Global search | Part | ⌘K as before; Ask Atlas searches people, mail and drafts by the words in the question |
-| Inbox: relevant conversations, unassigned queue | Done | Reply now comes before project assignment |
+| Inbox: relevant conversations, unassigned queue | Done | Reply now comes before project assignment. "Waiting on you" (newest message is a real reply nobody answered, any project) is separate from "couldn't match to a project"; Done/Not done per conversation |
 | Follow-ups: snooze, dismiss | Done | On each person, and from Ask Atlas |
 | Notes, next step, reminder date | Done | Inline, and from Ask Atlas. No owner field, no bulk edit |
 | Never claim an action that did not happen | Done | Replies show only what the backend recorded: done, proposed or failed |
-| Assistant actions | Done | remember, never mention, project instruction, rewrite one email, rewrite all unsent (asks first), note, next step, follow up later, no follow-up, mark a result, pause, start (asks first), new project, draft a reply |
+| Assistant actions | Done | remember, never mention, project instruction, change a project's focus (replaces the old one), reminder about anything, rewrite one email, rewrite all unsent (asks first), note, next step, follow up later, no follow-up, mark a result, pause, start (asks first), new project, draft a reply |
 | Assistant: research a person, compare opportunities, set a reminder | Part | It looks a person or company up on the web and cites pages, and compares from stored results. It does not add them to a project from chat. Reminders: a date on a person, set on the page or by asking, shown on Home when due |
 | "What happened", "who hasn't replied", "find the email" | Done | Real run |
 | Cross-workspace safety | Done | Every id re-checked against the workspace; test included |
@@ -124,6 +124,25 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Send without asking (per project) | Part | One switch in a project's Instructions, off by default. When on, a first email, follow-up or intro ask that passes every check with no warning is approved for that exact version and sent through the outbox right away; daily limit, do-not-contact list and pause still apply. Anything flagged waits, with the reason in the activity. Replies always wait. Tested on simulated mail only |
 | Bounced email fixed by itself | Part | When an email Atlas sent bounces, Atlas looks for another address for that person (one it has, or one on a public page that it opens and checks itself; never a guessed pattern). If it finds one, the same email is written to it and waits for your OK, or goes out if "Send without asking" is on and every check passes. If not, the person's next step says "Email bounced". One try per bounced email. The bounced address stays blocked. Tested on simulated mail only |
 | Brief when they say yes | Part | A yes reply (meeting, interview, positive) gets a brief: who, how you connect, three questions, links only from Atlas's own research. Shown on Home and above the conversation; "Brief me" on any linked conversation. No calendar times (Gmail is connected without calendar access) |
+
+## Second pass, 2026-12-06 (NEXT_PRODUCT_AUDIT.md; simulated mail and AI only, details and tests per row in NEXT_PROGRESS.md)
+
+| Item | State | Evidence / gap |
+|---|---|---|
+| "attach my latest resume" attaches it; goal = what was asked; Start waits for the reading | Done | Unit tests; e2e |
+| Ask Atlas: a crash never runs an action twice or calls it done early; Yes runs exactly what was shown | Done | Unit tests (crash mid-action, stale Yes) |
+| Ask Atlas reads the whole message and older chats that mention the topic; says when a list is cut | Done | Unit tests |
+| A private file is private everywhere (prompt, chat, résumé pick, derived facts) | Done | Unit tests |
+| Claims in the finished email checked against the record and sources (numbers, "I built…", negation) | Part | Deterministic checks; a made-up number about the owner fails, other doubts warn. No model-based reviewer |
+| Follow-ups use the mailbox and thread the first email left from; a reply after the follow-up was written stops it | Done | Unit tests |
+| PR #5: intros worded as a possible link; insight is "so far", with a caveat; brief only on a real yes, latest word wins | Done | Unit tests; e2e |
+| Home box: one-off requests go to Ask Atlas, ongoing work becomes a project | Part | Rules, not a model |
+| Reminders about anything (date, weekly/monthly, Tomorrow / Next week / Done) | Done | Unit; e2e. Server UTC date, no per-user timezone |
+| Research projects re-check daily or weekly, tell only when something is new | Part | Research projects only; new = a new URL, no page-diff or price watching |
+| Home: what happened since your last visit, and what Atlas is working on | Done | Unit test |
+| Report download (Markdown): comparison of confirmed results, quotes apart from Atlas's summary | Part | Built from records; no model-written recommendation; not editable in the app |
+| Paid AI calls reserve their cost first, so calls at once can't overshoot the budget | Done | Unit test (10 at once, room for 3 → 3 run) |
+| Real Gmail and résumé run | No | Needs the owner on the Mac |
 
 ## Also found and fixed during the real runs
 
