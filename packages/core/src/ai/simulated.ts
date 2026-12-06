@@ -113,7 +113,9 @@ export class SimulatedProvider implements AIProvider {
       output = {
         title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
         objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
-        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
+        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.",
+        // "like the X one before": the first past project whose line mentions X (simulated stand-in for the model's judgement).
+        based_on_project_id: (() => { const w = brief.match(/like the (\w+) (?:one|ones|project)/i)?.[1]; return w ? req.input.match(new RegExp(`- id ([0-9a-f-]{36}) \\|[^\\n]*${w}`, "i"))?.[1] ?? null : null; })(),
         assumptions: ["Simulated assumption"], question: /\bQUESTION_FOR_TESTS\b/.test(brief) ? "Which field do you mean?" : null,
         attach_resume: /attach\w* (my )?(latest )?(resume|cv)/i.test(brief), start_now: /\band start\b/i.test(brief),
       };

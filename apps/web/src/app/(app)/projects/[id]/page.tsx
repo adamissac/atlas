@@ -146,6 +146,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
                   {drafts && <div className="contents"><dt className="text-muted">Emails sound</dt><dd>{p.email_config.tone}</dd></div>}
                 </dl>
               )}
+              {u?.based_on && <p className="text-xs"><span className="text-muted">Based on </span><Link href={`/projects/${u.based_on.id}`} className="underline hover:text-accent">{u.based_on.title}</Link></p>}
               {!!u?.assumptions.length && (
                 <div className="text-xs">
                   <div className="text-muted">Atlas assumed</div>

@@ -12,12 +12,15 @@ import { retrieveMemory } from "./memory";
 import { getAgentProfileContext } from "./profile";
 import { createProject, getProject, savePromptVersion, type Workflow } from "./projects";
 import { SECURITY_POLICY } from "./prompt";
+import { keywords } from "./quality";
 
 /** What Atlas made of a rough request. Kept beside the request itself, never in place of it. */
 export interface Understanding {
   summary: string;
   assumptions: string[];
   question: string | null;
+  /** The earlier project this one was based on ("same as before"), if any. */
+  based_on?: { id: string; title: string };
   by: "rules" | "ai";
   at: string;
   /** What Atlas itself last wrote into the project. A field is rewritten by a later reading only while it still holds this value, so the user's edits stand. */
@@ -133,13 +136,24 @@ export async function interpretProject(sql: Sql, workspaceId: string, projectId:
   const past = await sql`select p.id, p.title, p.workflow, p.objective, p.targets, p.email_config->>'tone' as tone, p.execution_config->>'max_qualified_total' as how_many,
       (select content from prompt_versions v where v.project_id = p.id order by version desc limit 1) as instructions
     from projects p where p.workspace_id = ${workspaceId} and p.id <> ${projectId} and p.status <> 'archived' order by coalesce(p.last_activity_at, p.created_at) desc limit 8`;
+  // "Like the battery one from last spring" may be far back: also the older projects that share the most words with the request.
+  const words = keywords(p.brief, 12).filter((w) => w.length > 3).map((w) => `%${w}%`);
+  if (words.length) {
+    const seen = past.map((x) => x.id as string);
+    const older = await sql`select p.id, p.title, p.workflow, p.objective, p.targets, p.email_config->>'tone' as tone, p.execution_config->>'max_qualified_total' as how_many,
+        (select content from prompt_versions v where v.project_id = p.id order by version desc limit 1) as instructions,
+        (select count(*) from unnest(${words}::text[]) w where (p.title || ' ' || p.objective || ' ' || coalesce(p.brief, '') || ' ' || p.targets::text) ilike w) as hits
+      from projects p where p.workspace_id = ${workspaceId} and p.id <> ${projectId} and p.status <> 'archived' and not (p.id = any(${seen}::uuid[]))
+      order by hits desc, coalesce(p.last_activity_at, p.created_at) desc limit 6`;
+    past.push(...older.filter((x) => Number(x.hits) > 0));
+  }
   const memory = await retrieveMemory(sql, workspaceId, { projectId, focus: p.brief, facts: 8, examples: 0 });
   const profile = await getAgentProfileContext(sql, workspaceId);
   const input = [
     `## THE USER'S REQUEST (their exact words)\n${p.brief}`,
     `## ABOUT THE USER\n${[profile.headline, ...memory.facts.map((f) => `${f.label}: ${f.value}`)].filter(Boolean).join("\n") || "(nothing saved yet)"}`,
     memory.rules.length ? `## THE USER'S STANDING PREFERENCES\n${memory.rules.map((r) => `- ${r.value}`).join("\n")}` : "",
-    `## THEIR PAST PROJECTS (newest first)\n${past.map((x) => `- id ${x.id} | ${x.title} | ${x.workflow} | goal: ${String(x.objective).slice(0, 300)} | looking for: ${JSON.stringify(x.targets)} | tone: ${x.tone ?? ""} | stop after: ${x.how_many ?? ""}\n  instructions: ${String(x.instructions ?? "").slice(0, 700)}`).join("\n") || "(none)"}`,
+    `## THEIR PAST PROJECTS (the newest, then older ones that match the request)\n${past.map((x) => `- id ${x.id} | ${x.title} | ${x.workflow} | goal: ${String(x.objective).slice(0, 300)} | looking for: ${JSON.stringify(x.targets)} | tone: ${x.tone ?? ""} | stop after: ${x.how_many ?? ""}\n  instructions: ${String(x.instructions ?? "").slice(0, 700)}`).join("\n") || "(none)"}`,
   ].filter(Boolean).join("\n\n");
   let b;
   try {
@@ -184,6 +198,22 @@ You turn a rough request into a project plan. The user writes the way they text:
     return;
   }
   if (b.attach_resume && !understanding.attach && b.workflow === "outreach") understanding.attach = await attachResume(sql, workspaceId, projectId, []);
+  // "Same as before": the files of the project it is based on come along (never a private one), each said in the plan.
+  const base = b.based_on_project_id ? past.find((x) => x.id === b.based_on_project_id) : undefined;
+  if (base) {
+    understanding.based_on = { id: base.id, title: base.title };
+    const noAttach = /\b(don'?t|do not|no|without)\s+(attach\w*|attachments?|(my )?(resume|cv))\b/i.test(p.brief);
+    const files = await sql`insert into project_documents (project_id, document_id, usage)
+        select ${projectId}, pd.document_id, pd.usage from project_documents pd join documents d on d.id = pd.document_id
+        where pd.project_id = ${base.id} and d.workspace_id = ${workspaceId} and not d.private and pd.usage in ('required_attachment', 'context')
+          and (pd.usage <> 'required_attachment' or not ${noAttach})
+      on conflict (project_id, document_id) do nothing returning document_id, usage`;
+    if (files.length) {
+      const names = await sql`select d.id, v.filename, d.title from documents d left join document_versions v on v.document_id = d.id and v.version = d.current_version where d.id = any(${files.map((f) => f.document_id)}::uuid[])`;
+      const name = (id: string) => names.find((n) => n.id === id)?.filename ?? names.find((n) => n.id === id)?.title ?? "a file";
+      for (const f of files) understanding.assumptions.push(`${f.usage === "required_attachment" ? "Attaching" : "Reading"} ${name(f.document_id)}, like in “${base.title}”.`);
+    }
+  }
   const mine = { title: now.title === auto.title, workflow: now.workflow === auto.workflow, objective: now.objective === auto.objective,
     tone: now.email_config.tone === auto.tone, how_many: now.execution_config.max_qualified_total === auto.how_many,
     targets: !Object.entries(now.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) || JSON.stringify(now.targets) === JSON.stringify((now.understanding as { targets?: unknown }).targets) }; // empty, or still exactly what Atlas wrote last time
@@ -274,7 +304,7 @@ export async function answerProjectQuestion(sql: Sql, workspaceId: string, proje
 /** The reading as the project page shows it. */
 export function readUnderstanding(p: { understanding: Record<string, unknown> }): Understanding | null {
   const u = p.understanding as Partial<Understanding>;
-  return u?.summary ? { summary: u.summary, assumptions: u.assumptions ?? [], question: u.question ?? null, by: u.by ?? "rules", at: u.at ?? "", note: u.note, start_when_ready: u.start_when_ready, attach: u.attach } : null;
+  return u?.summary ? { summary: u.summary, assumptions: u.assumptions ?? [], question: u.question ?? null, by: u.by ?? "rules", at: u.at ?? "", note: u.note, start_when_ready: u.start_when_ready, attach: u.attach, based_on: u.based_on } : null;
 }
 
 export { routeRequest } from "./route";

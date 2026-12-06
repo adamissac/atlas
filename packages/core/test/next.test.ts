@@ -501,3 +501,27 @@ describe("finding 20: 'actually focus more on X' changes the project, it isn't o
     expect(JSON.stringify(ctx)).not.toContain("focus: llm training");
   });
 });
+
+describe("finding 19: 'like the X one before' finds it far back and brings its files, never a private one", () => {
+  it("an old project ten places back is found; its attachment comes along and is said in the plan; its private file doesn't", async () => {
+    const { createProject } = await import("../src/domain/projects");
+    const old = await createProject(sql, ws, user, { title: "Battery recycling professors", objective: "email battery recycling labs", master_prompt: "x", execution_config: { provider: "simulated" } as never });
+    const cv = await uploadDocument(sql, { workspaceId: ws, filename: "cv-battery.txt", data: Buffer.from("cv"), category: "other" });
+    const secret = await uploadDocument(sql, { workspaceId: ws, filename: "grades.txt", data: Buffer.from("grades") });
+    await setProjectDocuments(sql, ws, old, [{ documentId: cv.documentId, usage: "required_attachment" }, { documentId: secret.documentId, usage: "context" }]);
+    await setDocumentPrivate(sql, ws, secret.documentId, true);
+    await sql`update projects set last_activity_at = now() - interval '300 days', created_at = now() - interval '300 days' where id = ${old}`;
+    for (let i = 0; i < 10; i++) await createProject(sql, ws, user, { title: `Newer ${i}`, master_prompt: "x", execution_config: { provider: "simulated" } as never });
+    const id = await createProjectFromBrief(sql, ws, user, "email 10 more profs like the battery one before");
+    await clearJobs();
+    await interpretProject(sql, ws, id, { provider: new SimulatedProvider() });
+    const p = await getProject(sql, ws, id);
+    const u = readUnderstanding(p)!;
+    expect(u.based_on?.id).toBe(old);
+    const docs = await sql`select document_id, usage from project_documents where project_id = ${id}`;
+    expect(docs.find((d) => d.document_id === cv.documentId)?.usage).toBe("required_attachment");
+    expect(docs.find((d) => d.document_id === secret.documentId)).toBeUndefined();
+    expect(u.assumptions.join(" ")).toContain("Attaching cv-battery.txt, like in “Battery recycling professors”");
+    await clearJobs();
+  });
+});
