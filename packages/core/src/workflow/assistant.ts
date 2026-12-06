@@ -73,14 +73,18 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     out.push(`## CURRENT PROJECT: ${project.title} (id ${project.id})\nWhat the user asked for: ${clip(project.brief || project.objective, 1200)}\nLooking for: ${JSON.stringify(project.targets)}\nEmail tone: ${project.email_config.tone}\nInstructions: ${clip(prompt.content, 1500)}`);
     if (project.workflow === "outreach") {
       const rows = await trackerRows(sql, workspaceId, project.id);
-      out.push(`## PEOPLE IN THIS PROJECT (${rows.length}; best match first)\n${rows.slice(0, 80).map((r) =>
+      // Totals over every row, so "how many…" is answered from the whole project even when the list below is cut.
+      const tally = (f: (r: (typeof rows)[number]) => string | null | undefined) => Object.entries(rows.reduce<Record<string, number>>((acc, r) => { const k = f(r); if (k) acc[k] = (acc[k] ?? 0) + 1; return acc; }, {})).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+      out.push(`## TOTALS FOR THIS PROJECT (all ${rows.length} people)\nStatus: ${tally((r) => r.outreach_status)}\nEmails: ${tally((r) => r.draft_status ?? "none yet")}\nReplies: ${tally((r) => r.response_status ?? (r.sent_date ? "no reply yet" : null))}`);
+      out.push(`## PEOPLE IN THIS PROJECT (${rows.length > 80 ? `best 80 of ${rows.length} shown; the totals above cover all. For anyone not listed, say the list was cut and suggest a narrower question` : `all ${rows.length}`}; best match first)\n${rows.slice(0, 80).map((r) =>
         `- [${r.contact_name}](/projects/${project!.id}?tab=results&item=${r.contact_id}) contact ${r.contact_id} | ${r.institution ?? ""} | match ${r.alignment_score ?? "?"} | ${r.outreach_status}` +
         `${r.draft_id ? ` | email ${r.draft_status} (draft ${r.draft_id})` : " | no email yet"}${r.sent_date ? ` | sent ${day(r.sent_date)}` : ""}${r.response_status ? ` | replied: ${r.response_status}` : r.sent_date ? " | no reply yet" : ""}` +
         `${r.follow_up_date ? ` | follow-up due ${day(r.follow_up_date)}` : ""}${r.next_action ? ` | next: ${clip(r.next_action, 80)}` : ""}${r.notes ? ` | note: ${clip(r.notes, 120)}` : ""}\n  why: ${clip(r.alignment, 220)}`).join("\n") || "(nobody found yet)"}`);
     } else {
       const items = await sql`select id, title, summary, url, verification_status, user_status, data from research_items
         where project_id = ${project.id} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') order by created_at desc limit 60`;
-      out.push(`## RESULTS IN THIS PROJECT (${items.length})\n${items.map((r) => `- ${r.title} (result ${r.id}) | ${r.data?.organization ?? ""} | ${r.data?.deadline ? `deadline ${r.data.deadline}` : ""} | ${r.verification_status}${r.user_status ? ` | you marked: ${r.user_status}` : ""}\n  ${clip(r.summary, 240)} ${r.url}`).join("\n") || "(none yet)"}`);
+      const [{ n: allItems }] = await sql`select count(*)::int as n from research_items where project_id = ${project.id} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity')`;
+      out.push(`## RESULTS IN THIS PROJECT (${allItems > items.length ? `newest ${items.length} of ${allItems} shown; say so if the answer may be in the rest` : `all ${allItems}`})\n${items.map((r) => `- ${r.title} (result ${r.id}) | ${r.data?.organization ?? ""} | ${r.data?.deadline ? `deadline ${r.data.deadline}` : ""} | ${r.verification_status}${r.user_status ? ` | you marked: ${r.user_status}` : ""}\n  ${clip(r.summary, 240)} ${r.url}`).join("\n") || "(none yet)"}`);
     }
   }
 
@@ -124,6 +128,8 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     const mail = await sql`select m.thread_id, m.direction, m.from_name, m.from_email, m.to_emails, m.subject, m.sent_at, m.snippet, m.body_text from email_messages m
       where m.workspace_id = ${workspaceId} and (m.subject ilike any(${like}) or m.from_email ilike any(${like}) or m.from_name ilike any(${like}) or m.body_text ilike any(${like}))
       order by m.sent_at desc limit 6`;
+    const [{ n: mailCount }] = await sql`select count(*)::int as n from email_messages m
+      where m.workspace_id = ${workspaceId} and (m.subject ilike any(${like}) or m.from_email ilike any(${like}) or m.from_name ilike any(${like}) or m.body_text ilike any(${like}))`;
     const drafts = await sql`select d.id, d.status, d.project_id, v.to_email, v.subject from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
       where d.workspace_id = ${workspaceId} and (v.subject ilike any(${like}) or v.to_email ilike any(${like}) or v.body_text ilike any(${like})) order by d.updated_at desc limit 6`;
     if (mail.length) outsideText = true;
@@ -132,7 +138,8 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
       ...mail.map((x) => `- ${x.direction === "inbound" ? "received from" : "sent by you to"} ${x.direction === "inbound" ? x.from_name ?? x.from_email : (x.to_emails ?? []).join(", ")} on ${day(x.sent_at)}: [${x.subject || "(no subject)"}](/inbox?thread=${x.thread_id}) thread ${x.thread_id} — ${clip(x.body_text || x.snippet, 320)}`),
       ...drafts.map((x) => `- email ${x.status} to ${x.to_email}: [${x.subject}](/approvals?draft=${x.id}) draft ${x.id}`),
     ];
-    out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}`);
+    const more = mailCount > mail.length ? `\n(${mailCount - mail.length} more emails matched and are not shown: newest first. Say the list is partial if it matters.)` : "";
+    out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}${more}`);
   }
 
   const insight = await replyInsight(sql, workspaceId);
@@ -147,11 +154,32 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   if (events.some((e) => String(e.type).startsWith("reply."))) outsideText = true; // these lines quote a sender's name and subject
   out.push(`## WHAT HAPPENED IN THE LAST 3 DAYS (newest first)\n${events.map((e) => `- ${new Date(e.created_at).toISOString().slice(0, 16).replace("T", " ")}${e.title && !m.project_id ? ` [${e.title}]` : ""}: ${clip(e.message, 200)}`).join("\n") || "(nothing)"}`);
 
-  const history = await sql`select g.id, g.role, g.content, g.context->>'outside' as outside, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
+  // This conversation, newest first, until a budget is spent (not a fixed number of turns). The message being answered is
+  // always whole (it can be 20,000 characters); earlier turns are shortened. Earlier messages that match what is asked
+  // now, from this conversation or a past one, are found by search and shown with their date.
+  const history = await sql`select g.id, g.role, g.content, g.created_at, g.context->>'outside' as outside, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and (g.archived_at is null or g.id = ${m.id}) and g.created_at <= (select created_at from agent_messages where id = ${m.id})
-    order by g.created_at desc limit 14`;
-  if (history.some((h) => h.outside === "true")) outsideText = true; // an earlier reply was written with someone else's text in view and is replayed here
-  out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${[...history].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
+    order by g.created_at desc limit 60`;
+  const BUDGET = 14_000;
+  let used = 0;
+  const kept: typeof history = [] as never;
+  for (const h of history) {
+    const size = h.id === m.id ? 0 : Math.min(String(h.content).length, 1200);
+    if (h.id !== m.id && used + size > BUDGET) break;
+    used += size;
+    kept.push(h);
+  }
+  if (kept.some((h) => h.outside === "true")) outsideText = true; // an earlier reply was written with someone else's text in view and is replayed here
+  const oldest = kept.length ? kept[kept.length - 1].created_at : new Date();
+  const recallTerms = keywords(m.content, 12).filter((w) => w.length >= 4 && !SEARCH_NOISE.has(w)).slice(0, 6);
+  const recalled = recallTerms.length ? await sql`select g.role, g.content, g.created_at, g.archived_at, g.context->>'outside' as outside from agent_messages g
+    where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and g.id <> ${m.id}
+      and (g.created_at < ${oldest} or g.archived_at is not null) and g.content ilike any(${recallTerms.map((t) => `%${t}%`)})
+    order by g.created_at desc limit 6` : [];
+  if (recalled.some((h) => h.outside === "true")) outsideText = true;
+  if (recalled.length) out.push(`## EARLIER MESSAGES THAT MENTION ${recallTerms.join(", ")} (older, ${recalled.some((r) => r.archived_at) ? "some from past chats" : "this chat"}; newest first)\n${recalled.map((h) => `- ${day(h.created_at)} ${h.role === "user" ? "USER" : "ATLAS"}: ${clip(h.content, 600)}`).join("\n")}`);
+  const cut = history.length > kept.length ? `(${history.length - kept.length}+ earlier messages in this chat are not shown)\n` : "";
+  out.push(`## CONVERSATION SO FAR (oldest first; the last line is what to answer)\n${cut}${[...kept].reverse().map((h) => `${h.role === "user" ? "USER" : "ATLAS"}: ${h.id === m.id ? String(h.content) : clip(h.content, 1200)}${h.actions ? `\n  (Atlas did: ${h.actions})` : ""}`).join("\n")}`);
   out.push(`## TODAY\n${new Date().toISOString().slice(0, 10)}`);
   return { text: out.join("\n\n"), project, outsideText };
 }

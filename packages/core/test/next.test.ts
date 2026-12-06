@@ -7,8 +7,9 @@ import { createProjectFromBrief, interpretProject, readUnderstanding, requestSta
 import { addDraftVersion, createDraft, type Validation } from "../src/domain/drafts";
 import { getProject } from "../src/domain/projects";
 import { SimulatedProvider } from "../src/ai/simulated";
-import type { AIProvider } from "../src/ai/provider";
-import { answerAssistant, postAssistantMessage, resolveAssistantAction } from "../src/workflow/assistant";
+import type { AIProvider } from "../src/ai/types";
+import { answerAssistant, postAssistantMessage, resolveAssistantAction, startFreshConversation } from "../src/workflow/assistant";
+import { linkProjectContact, upsertContact } from "../src/domain/contacts";
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { freshDb } from "./helpers";
 
@@ -132,7 +133,7 @@ describe("P0-4/5 Ask Atlas survives a crash and confirms exactly what it showed"
   const counting = new Proxy(new SimulatedProvider(), {
     get(t, k) {
       const v = Reflect.get(t, k);
-      return k === "run" ? (...a: unknown[]) => { calls++; return (v as (...x: unknown[]) => unknown).apply(t, a); } : typeof v === "function" ? v.bind(t) : v;
+      return k === "execute" ? (...a: unknown[]) => { calls++; return (v as (...x: unknown[]) => unknown).apply(t, a); } : typeof v === "function" ? v.bind(t) : v;
     },
   }) as unknown as AIProvider;
   const memories = (text: string) => sql`select 1 from profile_facts where workspace_id = ${ws} and value ilike ${"%" + text + "%"}`;
@@ -231,5 +232,49 @@ describe("P0-4/5 Ask Atlas survives a crash and confirms exactly what it showed"
     expect(r?.status).toBe("failed");
     expect(r?.result).toMatch(/changed after Atlas asked/);
     expect(await regen()).toHaveLength(0);
+  });
+});
+
+describe("P0-6 Ask Atlas reads the whole request and says when a list is cut", () => {
+  let input = "";
+  const capturing = new Proxy(new SimulatedProvider(), {
+    get(t, k) {
+      const v = Reflect.get(t, k);
+      return k === "execute" ? (req: { input: string }, ...rest: unknown[]) => { input = req.input; return (v as (...x: unknown[]) => unknown).call(t, req, ...rest); } : typeof v === "function" ? v.bind(t) : v;
+    },
+  }) as unknown as import("../src/ai/types").AIProvider;
+  const ask = async (text: string, context = {}) => {
+    const id = await postAssistantMessage(sql, ws, text, context);
+    await clearJobs();
+    await answerAssistant(sql, ws, id, { provider: capturing });
+    return id;
+  };
+
+  it("a long message reaches the model whole, including what is asked at the very end", async () => {
+    const long = "context about my plans. ".repeat(400) + "THE ACTUAL ASK: list zebrafish labs";
+    expect(long.length).toBeGreaterThan(9000);
+    await ask(long);
+    expect(input).toContain("THE ACTUAL ASK: list zebrafish labs");
+  });
+
+  it("an earlier message beyond the recent turns, or in a past chat, is found when asked about again", async () => {
+    await ask("my advisor is Professor Quillfeather and she likes brief emails");
+    await startFreshConversation(sql, ws, null);
+    for (let i = 0; i < 3; i++) await ask(`unrelated question number ${i}`);
+    await ask("what did I say about Quillfeather?");
+    expect(input).toMatch(/EARLIER MESSAGES THAT MENTION[^\n]*quillfeather/i);
+    expect(input).toContain("my advisor is Professor Quillfeather");
+  });
+
+  it("totals cover every person even when the list is cut, and the cut is stated", async () => {
+    const proj = await createProjectFromBrief(sql, ws, user, "email professors about chemistry");
+    await clearJobs();
+    for (let i = 0; i < 85; i++) {
+      const { contactId } = await upsertContact(sql, ws, { fullName: `Chem Prof ${i}`, email: `chem${i}@uni.example`, organization: "Example University" });
+      await linkProjectContact(sql, proj, contactId, { status: i < 5 ? "sent" : "discovered" });
+    }
+    await ask("how many have I emailed?", { projectId: proj });
+    expect(input).toMatch(/TOTALS FOR THIS PROJECT \(all 85 people\)/);
+    expect(input).toMatch(/best 80 of 85 shown/);
   });
 });
