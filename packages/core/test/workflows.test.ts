@@ -130,7 +130,8 @@ describe("Research and Opportunities projects", () => {
     await step(p, new Scripted()); // default answer: exhausted, no results, no sources
     const r = await run(p);
     expect(r.status).toBe("completed");
-    expect(r.stop_reason).toMatch(/No further findings/);
+    expect(r.stop_reason).toMatch(/Nothing more to find. Ended with 0 of/);
+    expect((await sql`select status from projects where id = ${p}`)[0].status).not.toBe("completed"); // not "done" without results
   });
 
   it("opportunities keep deadline, location and the user's status; bad deadlines become null; export uses result columns", async () => {

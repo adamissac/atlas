@@ -91,6 +91,31 @@ async function countQualified(sql: Sql, projectId: string) {
   return r.n as number;
 }
 
+/**
+ * What the user asked for, counted. A project that writes emails is done when that many people have a checked email
+ * written for them (waiting for approval, approved or sent; not rejected). Qualified people with no email (no published
+ * address, already contacted, a mailbox problem) do not count. A research-only outreach project counts qualified people.
+ */
+async function countDelivered(sql: Sql, projectId: string, drafting: boolean) {
+  if (!drafting) return countQualified(sql, projectId);
+  const [r] = await sql`select count(distinct coalesce(contact_id::text, recipient_email_normalized))::int as n from email_drafts
+    where project_id = ${projectId} and kind = 'initial' and status not in ('rejected', 'superseded', 'failed')`;
+  return r.n as number;
+}
+
+/** Why the target was not met, in counts: what happened to the people who were found but got no email. */
+async function shortfall(sql: Sql, projectId: string) {
+  const rows = await sql<{ stage: string; last_error: string | null }[]>`select stage, last_error from project_candidates where project_id = ${projectId} and stage in ('skipped', 'needs_review', 'rejected', 'failed')`;
+  const n: Record<string, number> = {};
+  for (const r of rows) {
+    const why = r.stage === "needs_review" ? "need you to confirm who they are" : r.stage === "rejected" ? "were not a close enough match"
+      : r.stage === "failed" ? "hit an error" : /verified email|address/i.test(r.last_error ?? "") ? "have no published email Atlas could check"
+      : /already|duplicate|contacted|conversation|draft to this address/i.test(r.last_error ?? "") ? "were already contacted" : "were skipped";
+    n[why] = (n[why] ?? 0) + 1;
+  }
+  return Object.entries(n).map(([k, v]) => `${v} ${k}`).join(", ");
+}
+
 /** Results that count toward a Research / Opportunities project's goal: Atlas found the quoted evidence itself. */
 async function countResults(sql: Sql, projectId: string) {
   const [r] = await sql`select count(*)::int as n from research_items where project_id = ${projectId} and kind in ('finding','opportunity') and verification_status = 'verified'`;
@@ -146,9 +171,16 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
 
   // ── STOP CONDITIONS ──
   const outreach = project.workflow === "outreach";
+  const drafting = outreach && cfg.mode !== "research_only";
+  const goalNoun = drafting ? "emails written" : outreach ? "qualified people" : "verified results";
+  const goal = (n: number) => `${n} ${n === 1 ? goalNoun.replace(/^emails/, "email").replace(/^qualified people/, "qualified person").replace(/results$/, "result") : goalNoun}`;
   cp.qualified = outreach ? await countQualified(sql, run.project_id) : await countResults(sql, run.project_id);
-  if (run.step_count >= cfg.max_steps_per_run) return stopRun(sql, run, "completed", `Step limit reached (${cfg.max_steps_per_run} steps).`, "run.completed");
-  if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} ${outreach ? "qualified people" : "verified results"}.`, "run.completed");
+  const delivered = outreach ? await countDelivered(sql, run.project_id, drafting) : cp.qualified;
+  if (delivered >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${goal(delivered)}.`, "run.completed");
+  if (run.step_count >= cfg.max_steps_per_run) {
+    const why = outreach ? await shortfall(sql, run.project_id) : "";
+    return stopRun(sql, run, "completed", `Stopped at the step limit with ${delivered} of ${cfg.max_qualified_total} ${goalNoun}.${why ? ` Of the others found: ${why}.` : ""} Start again to continue.`, "run.limit", "warning", false);
+  }
   if (cp.started_at && Date.now() - Date.parse(cp.started_at) > cfg.max_runtime_minutes * 60_000) return stopRun(sql, run, "paused", `Time limit for this run reached (${cfg.max_runtime_minutes} min). Resume to continue.`, "run.window_ended");
   const budget = await budgetStatus(sql, scope);
   if (budget) return stopRun(sql, run, "paused", budget, "budget.reached", "warning");
@@ -262,7 +294,7 @@ In sources_to_explore, list other organizations worth exploring later (kind "ins
   const minRelevance = Number(project.targets?.min_relevance || 60);
   for (const row of batch) {
     if (await deps.shouldAbort?.()) return; // pause/cancel: candidate stages already saved
-    if ((await countQualified(sql, run.project_id)) >= cfg.max_qualified_total) break;
+    if ((await countDelivered(sql, run.project_id, drafting)) >= cfg.max_qualified_total) break;
     const stillBudget = await budgetStatus(sql, scope);
     if (stillBudget) return stopRun(sql, run, "paused", stillBudget, "budget.reached", "warning");
     try {
@@ -288,11 +320,16 @@ In sources_to_explore, list other organizations worth exploring later (kind "ins
   const saved = await sql`update ai_runs set step_count = ${stepNo}, checkpoint = checkpoint || ${sql.json(cp as never)}
     where id = ${run.id} and generation = ${run.generation} and status = 'running' returning id`;
   if (!saved.length) return;
-  await sql`update projects set current_step = ${`Step ${stepNo} done: ${cp.qualified} qualified so far`} where id = ${run.project_id}`;
-  await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${cp.qualified} qualified)`, { step: stepNo });
+  const done = await countDelivered(sql, run.project_id, drafting);
+  await sql`update projects set current_step = ${`Step ${stepNo} done: ${done} of ${cfg.max_qualified_total} ${goalNoun}`} where id = ${run.project_id}`;
+  await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${done} ${goalNoun}, ${cp.qualified} qualified)`, { step: stepNo });
 
   // ── CONTINUE / STOP ──
-  if (cp.exhausted) return stopRun(sql, run, "completed", "No further qualified people found for these criteria.", "run.completed");
+  if (done >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${goal(done)}.`, "run.completed");
+  if (cp.exhausted) {
+    const why = await shortfall(sql, run.project_id);
+    return stopRun(sql, run, "completed", `No more people to find. Ended with ${done} of ${cfg.max_qualified_total} ${goalNoun}.${why ? ` Of the others found: ${why}.` : ""}`, "run.exhausted", "warning", false);
+  }
   await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 
@@ -537,8 +574,8 @@ Never invent results, deadlines or URLs. In sources_to_explore, list other sourc
   if (!saved.length) return;
   await sql`update projects set current_step = ${`Step ${stepNo} done: ${cp.qualified} verified so far`} where id = ${run.project_id}`;
   await log("checkpoint.saved", `Checkpoint saved after step ${stepNo} (${cp.qualified} verified ${noun})`, { step: stepNo });
-  if (cp.exhausted) return stopRun(sql, run, "completed", `No further ${noun} found for this objective.`, "run.completed");
   if (cp.qualified >= cfg.max_qualified_total) return stopRun(sql, run, "completed", `Goal reached: ${cp.qualified} verified ${noun}.`, "run.completed");
+  if (cp.exhausted) return stopRun(sql, run, "completed", `Nothing more to find. Ended with ${cp.qualified} of ${cfg.max_qualified_total} verified ${noun}.`, "run.exhausted", "warning", false);
   await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 
