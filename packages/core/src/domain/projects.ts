@@ -27,6 +27,8 @@ export const EmailConfigSchema = z.object({
   follow_up_days: z.coerce.number().int().min(0).max(90).default(12),
   daily_send_limit: z.coerce.number().int().min(0).max(50).default(10),
   approval_policy: z.enum(["every_email"]).default("every_email"),
+  // "Send without asking": the owner's own switch, off by default. See workflow/autosend.ts for exactly what it allows.
+  auto_send: z.preprocess((v) => v === true || v === "true" || v === "on", z.boolean()).default(false),
   allowed_recipient_domains: z.string().max(2000).optional().default(""),
   historical_search_query: z.string().max(500).optional().default(""),
 });

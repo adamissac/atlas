@@ -7,6 +7,7 @@ import { createDraft, validateDraftContent } from "../domain/drafts";
 import { emitEvent, notify } from "../domain/events";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { stripQuoted } from "../email/classify";
+import { autoSendIfOn } from "./autosend";
 import type { StepDeps } from "./goal-loop";
 
 /** An intro ask that is still on its way (not rejected, not failed): a second click does not write a second one. */
@@ -20,7 +21,7 @@ async function pendingIntro(sql: Sql, workspaceId: string, connectorId: string, 
 /**
  * Writes a short email asking someone the owner knows (the connector) to introduce them to a person in a project (the target).
  * The connector must still be someone the owner knows who is linked to the target, checked here again. The email waits for
- * approval like every other one; nothing is sent from here.
+ * approval like every other one, unless the owner turned on "Send without asking" for this project (see autosend.ts).
  */
 export async function draftIntro(sql: Sql, workspaceId: string, projectId: string, targetId: string, connectorId: string, deps: StepDeps = {}) {
   const [target] = await sql`select c.id, c.full_name, c.role, c.department, o.name as organization
@@ -71,6 +72,10 @@ ${last.map((m) => `${m.direction === "outbound" ? "User" : connectorFirst}: ${st
     rationale: `Asks ${path.name} for an intro to ${target.full_name}.`, promptVersion: ctx.promptVersion, generatedBy: "ai",
   });
   await sql`update project_contacts set next_action = ${`Intro asked of ${path.name}`}, updated_at = now() where project_id = ${projectId} and contact_id = ${targetId}`;
+  if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") {
+    await emitEvent(sql, { workspaceId, projectId, type: "intro.sent", message: `Asked ${path.name} for an intro to ${target.full_name}`, metadata: { draftId } });
+    return draftId;
+  }
   await emitEvent(sql, { workspaceId, projectId, type: "intro.drafted", message: `Email to ${path.name} asking for an intro to ${target.full_name} is ready for your OK`, metadata: { draftId } });
   await notify(sql, { workspaceId, kind: "intro", title: `Intro ask to ${path.name} is ready`, body: `For ${target.full_name}`, link: `/approvals?draft=${draftId}` });
   return draftId;

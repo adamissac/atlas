@@ -255,6 +255,17 @@ async function main() {
   await page.goto(`${URL_}/profile`);
   await main.getByText("Keep first emails under 120 words.").first().waitFor();
 
+  say("send without asking: one switch per project, off until turned on");
+  ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should start off");
+  await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);
+  const sw = main.getByRole("checkbox", { name: "Send without asking" });
+  await sw.check();
+  await main.locator("form", { has: page.getByRole("checkbox", { name: "Send without asking" }) }).getByRole("button", { name: "Save" }).click();
+  for (let i = 0; i < 50 && q(`select email_config->>'auto_send' from projects where id = '${outreach}'`) !== "true"; i++) await page.waitForTimeout(100);
+  ok(q(`select email_config->>'auto_send' from projects where id = '${outreach}'`) === "true", "the switch should be saved on the project");
+  await page.reload();
+  ok(await main.getByRole("checkbox", { name: "Send without asking" }).isChecked(), "the switch should stay on after a reload");
+
   say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
   await page.setViewportSize({ width: 375, height: 812 });
   for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {
