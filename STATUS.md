@@ -2,6 +2,13 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-06 (cloud session): "Website isn't working": the remediation site (atlas-git-remediation-…vercel.app) is up
+  (health: database up, worker online; sign-in page renders). The 500s come from the project's Production domain
+  (atlas-adams-projects-6cf40771.vercel.app / atlas-ashen-mu.vercel.app), still serving a Dec 3 build of the old
+  audit/lean-workflow-hardening branch, with no DATABASE_URL in the Production environment. Fix is the owner's in
+  Vercel: use the remediation URL, or add the same env vars to Production and promote the remediation deployment.
+  Not changed from here (secrets and production config).
+
 - 2026-12-06 (cloud session, second pass on NEXT_PRODUCT_AUDIT.md): branch `claude/brave-heisenberg-lkm53e`, PR to `remediation`.
   P0 fixes (attachments, goal count, start race, Ask Atlas crash safety and exact-Yes, full-request reading, private files,
   memory replacement, claim checks, follow-up mailbox), PR #5 review fixes, Home box routing, general reminders, scheduled
