@@ -17,7 +17,7 @@ export async function overviewStats(sql: Db, workspaceId: string) {
     (select count(*)::int from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound' and m.classification in ${sql(POSITIVE)}) as positive_replies,
     (select count(*)::int from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound' and m.classification in ('meeting_invitation','interview_invitation')) as meetings,
     (select count(*)::int from follow_up_tasks where workspace_id = ${workspaceId} and status = 'pending') as followups,
-    (select coalesce(sum(estimated_cost_usd),0)::float from usage_records where workspace_id = ${workspaceId} and created_at > date_trunc('month', now())) as api_spend_month,
+    (select coalesce(sum(estimated_cost_usd),0)::float from usage_records where workspace_id = ${workspaceId} and usage_source <> 'reserved' and created_at > date_trunc('month', now())) as api_spend_month,
     (select coalesce(sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)),0)::bigint from usage_records where workspace_id = ${workspaceId} and created_at > date_trunc('month', now())) as tokens_month,
     (select count(*)::int from usage_records where workspace_id = ${workspaceId} and usage_source = 'unavailable' and created_at > date_trunc('month', now())) as unreported_usage_calls,
     (select count(*)::int from email_threads where workspace_id = ${workspaceId} and needs_review) as unassigned_threads,

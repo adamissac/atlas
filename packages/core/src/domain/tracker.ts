@@ -121,12 +121,15 @@ export async function projectReport(sql: Db, workspaceId: string, projectId: str
   const [p] = await sql`select title, workflow, objective, brief from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
   if (!p) throw new Error("Project not found");
   const md = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
-  const cellMd = (s: unknown) => md(s).replace(/\|/g, "\\|") || "—";
-  const link = (title: unknown, url: unknown) => (url ? `[${md(title).replace(/[[\]]/g, "") || "source"}](${md(url).replace(/[()\s]/g, encodeURIComponent)})` : md(title));
+  // Text from web pages is shown as text: Markdown characters are escaped, and a link can't break out of its brackets.
+  const esc = (s: unknown) => md(s).replace(/[\\`*_[\]<>|!#]/g, (c) => `\\${c}`);
+  const cellMd = (s: unknown) => esc(s) || "—";
+  const href = (u: unknown) => { const v = md(u); return /^https?:\/\//i.test(v) ? v.replace(/[()|<>\s[\]]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`) : ""; };
+  const link = (title: unknown, url: unknown) => (href(url) ? `[${esc(title) || "source"}](${href(url)})` : esc(title));
   const day = now.toISOString().slice(0, 10);
-  const out: string[] = [`# ${md(p.title)}`, "", `_Report from Atlas, ${day}. Built from the project's records; each quote is the source's own text._`, ""];
+  const out: string[] = [`# ${esc(p.title)}`, "", `_Report from Atlas, ${day}. Built from the project's records; each quote is the source's own text._`, ""];
   const asked = md(p.brief) || md(p.objective);
-  if (asked) out.push("## What you asked", "", `> ${asked}`, "");
+  if (asked) out.push("## What you asked", "", `> ${esc(asked)}`, "");
   if (p.workflow === "outreach") {
     const rows = await trackerRows(sql, workspaceId, projectId);
     out.push("## People", "", `${rows.length} ${rows.length === 1 ? "person" : "people"}.`, "");
@@ -150,15 +153,15 @@ export async function projectReport(sql: Db, workspaceId: string, projectId: str
     for (const r of sure) out.push(`| ${cellMd(r.title)} | ${cols.map((c) => cellMd(r[c])).join(" | ")}${cols.length ? " | " : ""}${r.url ? link("link", r.url) : "—"} |`);
     out.push("", "## Details", "");
     for (const r of sure) {
-      out.push(`### ${md(r.title)}`, "");
-      if (md(r.evidence)) out.push(`**The source says:** “${md(r.evidence)}” (${link(md(r.url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0], r.url)})`, "");
-      if (md(r.summary)) out.push(`**Atlas's summary:** ${md(r.summary)}`, "");
+      out.push(`### ${esc(r.title)}`, "");
+      if (md(r.evidence)) out.push(`**The source says:** “${esc(r.evidence)}” (${link(md(r.url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0], r.url)})`, "");
+      if (md(r.summary)) out.push(`**Atlas's summary:** ${esc(r.summary)}`, "");
       if (r.user_status && r.user_status !== "new") out.push(`**Your status:** ${md(r.user_status)}`, "");
     }
   }
   if (unsure.length) {
     out.push("## Not confirmed", "", "Atlas couldn't find the quoted text on these pages. Check them yourself before relying on them.", "");
-    for (const r of unsure) out.push(`- ${link(r.title, r.url)}${md(r.check) ? ` — ${md(r.check)}` : ""}`);
+    for (const r of unsure) out.push(`- ${link(r.title, r.url)}${md(r.check) ? ` — ${esc(r.check)}` : ""}`);
     out.push("");
   }
   return out.join("\n");

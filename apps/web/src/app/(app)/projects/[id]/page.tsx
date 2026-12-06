@@ -378,7 +378,7 @@ async function Technical({ ws, id }: { ws: string; id: string }) {
     core.listEvents(sql, ws, { projectId: id, limit: 100 }),
     sql`select * from ai_runs where project_id = ${id} order by created_at desc limit 20`,
     sql`select provider, model, usage_source, count(*)::int as calls, coalesce(sum(input_tokens),0)::bigint as input, coalesce(sum(output_tokens),0)::bigint as output,
-      coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where project_id = ${id} group by 1,2,3 order by 1`,
+      coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where project_id = ${id} and usage_source <> 'reserved' group by 1,2,3 order by 1`,
   ]);
   return (
       <details>

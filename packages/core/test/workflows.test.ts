@@ -290,3 +290,36 @@ describe("P1 a finished report, not only rows", () => {
     expect(md).toMatch(/## Not confirmed[\s\S]*Grant C/);
   });
 });
+
+describe("review fixes: re-checks and reports", () => {
+  it("a scheduled check whose job gave up doesn't block the next one", async () => {
+    const { setMonitor, startDueMonitors } = await import("../src/workflow/monitor");
+    const p = await newProject("research", { target_count: 1 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(971)]));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    await setMonitor(sql, ws, p, "weekly");
+    await sql`update projects set monitor_next_at = now() - interval '1 minute' where id = ${p}`;
+    expect(await startDueMonitors(sql)).toBe(1);
+    // the job fails for good and nothing closes the run
+    await sql`update workflow_jobs set status = 'failed' where project_id = ${p} and status = 'queued'`;
+    await sql`update ai_runs set created_at = now() - interval '7 hours' where project_id = ${p} and status = 'queued'`;
+    await sql`update projects set monitor_next_at = now() - interval '1 minute' where id = ${p}`;
+    expect(await startDueMonitors(sql)).toBe(1);
+    expect((await sql`select count(*)::int as n from ai_runs where project_id = ${p} and status = 'failed'`)[0].n).toBe(1);
+  });
+
+  it("report text from web pages can't inject links or break the table", async () => {
+    const { projectReport } = await import("../src/domain/tracker");
+    const p = await newProject("research", { target_count: 1 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(981, { title: "Evil](https://evil.example) ![x](https://evil/p) | col", url: "https://www.example.org/a)![](https://evil/p?c=1)(" })], { exhausted: true }));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    const md = await projectReport(sql, ws, p);
+    expect(md).not.toMatch(/(^|[^\\])!\[/m);
+    expect(md).not.toMatch(/(^|[^\\])\]\(https:\/\/evil/m); // only escaped brackets before an evil link
+    expect(md).toContain("%29");
+  });
+});

@@ -145,11 +145,14 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   }
 
   // "Who replied and what should I do next": every conversation whose newest message is a real reply nobody answered.
-  const waiting = await sql`select t.id, t.subject, m.from_name, m.from_email, m.sent_at, m.classification, m.body_text, m.snippet,
+  // Only for a question about mail or what to do: a sender's words in view make every action in this chat ask first.
+  const aboutMail = /\b(repl\w*|respond\w*|answer\w*|emails?|mail|inbox|wrote|heard back|who (has )?(written|got back)|waiting|what (should|do) i do|next|to ?do)\b/i.test(m.content);
+  const waiting = !aboutMail ? [] : await sql`select t.id, t.subject, m.from_name, m.from_email, m.sent_at, m.classification, m.body_text, m.snippet,
       (select string_agg(p.title, ', ') from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = t.id) as projects
     from email_threads t cross join lateral (select * from email_messages x where x.thread_id = t.id order by x.sent_at desc nulls last limit 1) m
-    where t.workspace_id = ${workspaceId} and ${waitsOnYou(sql)} order by m.sent_at desc limit 15`;
-  out.push(`## REPLIES WAITING FOR THE USER'S ANSWER (newest first; nobody has answered these yet)
+    where t.workspace_id = ${workspaceId} and ${waitsOnYou(sql)} order by m.sent_at desc nulls last limit 15`;
+  if (waiting.length) outsideText = true; // a sender's own words are in view
+  if (aboutMail) out.push(`## REPLIES WAITING FOR THE USER'S ANSWER (newest first; nobody has answered these yet)
 ${waiting.map((w) => `- ${w.from_name ?? w.from_email} on ${day(w.sent_at)} (${w.classification ?? "unclassified"}${w.projects ? `, project ${w.projects}` : ""}): [${w.subject || "(no subject)"}](/inbox?thread=${w.id}) thread ${w.id} — ${clip(w.body_text || w.snippet, 240)}`).join("\n") || "(none)"}`);
 
   const rem = await upcomingReminders(sql, workspaceId, 15);
@@ -291,7 +294,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       needText();
       const p = await inProject();
       const was = String(p.targets?.focus ?? "").trim();
-      const [{ n }] = await sql`select count(*)::int as n from email_drafts where project_id = ${p.id} and status in ('pending_approval', 'approved')`;
+      const [{ n }] = await sql`select count(*)::int as n from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('pending_approval', 'approved')`;
       return {
         summary: `Change what “${p.title}” looks for${was ? ` from “${was}”` : ""} to “${text}”`,
         pin: `${p.id}@${was}`,
@@ -299,7 +302,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         ask: !inTheirWords(text, turn.said, false),
         safe: true,
         run: async () => {
-          const [cur] = await sql`select targets from projects where id = ${p.id}`;
+          const [cur] = await sql`select targets from projects where id = ${p.id} and workspace_id = ${workspaceId}`;
           if (String(cur.targets?.focus ?? "").trim() !== was) throw new Error("The focus changed after Atlas asked, so nothing was done. Ask again if you still want it.");
           await updateProject(sql, workspaceId, p.id, { targets: { ...(cur.targets ?? {}), focus: text } });
           await emitEvent(sql, { workspaceId, projectId: p.id, type: "project.updated", message: `Focus changed${was ? ` from “${was}”` : ""} to “${text}”` });
