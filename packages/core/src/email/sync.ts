@@ -239,6 +239,12 @@ async function onInbound(sql: Db, workspaceId: string, threadId: string, m: Prov
     const bounced = m.bodyText.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)?.map(normalizeEmail) ?? [];
     if (bounced.length) await sql`update follow_up_tasks f set status = 'cancelled', cancel_reason = 'Delivery failed' from contact_email_addresses a
       where a.contact_id = f.contact_id and a.email_normalized in ${sql(bounced)} and f.status = 'pending'`;
+    // An email Atlas sent to one of these addresses: look for another address for that person (workflow/bounce.ts).
+    if (bounced.length) {
+      const hit = await sql`select distinct on (s.draft_id) s.draft_id, s.project_id from sent_messages s join email_drafts d on d.id = s.draft_id
+        where s.workspace_id = ${workspaceId} and s.source = 'atlas' and s.to_email_normalized in ${sql(bounced)} and d.kind in ('initial', 'intro') and d.contact_id is not null`;
+      for (const h of hit) await enqueue(sql, { workspaceId, projectId: h.project_id, type: "bounce.rescue", payload: { draftId: h.draft_id }, idempotencyKey: `rescue:${h.draft_id}`, priority: 30, maxAttempts: 2 });
+    }
   }
   for (const p of projectIds.length ? projectIds : [null]) {
     await emitEvent(sql, { workspaceId, projectId: p, type: "reply.received", message: `${cls === "delivery_failure" ? "Bounce" : "Reply"} from ${m.fromName ?? m.from}: “${m.subject}”`, metadata: { threadId } });

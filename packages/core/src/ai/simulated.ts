@@ -124,6 +124,10 @@ export class SimulatedProvider implements AIProvider {
         body: `Hi ${to},\n\nI hope the semester is going well. I am hoping to learn more about ${target}'s work, since it lines up with a project I have been working on. Would you be open to introducing us? I can send you a two-line blurb to forward so it takes no time.\n\nThanks either way,`,
         personalization_points: [], profile_facts_used: [], rationale: "Simulated intro ask for tests.",
       };
+    } else if (req.schemaName === "find_email") {
+      // Fictional: "BOUNCED: ada@old.example" → "ada.new@old.example"; an address with "nofind" in it gets nothing.
+      const m = req.input.match(/BOUNCED: ([^@\s]+)@(\S+)/);
+      output = m && !m[1].includes("nofind") ? { email: `${m[1]}.new@${m[2]}`, source_url: "https://example.org/people/new-address" } : { email: null, source_url: null };
     } else if (req.schemaName === "meeting_brief") {
       output = { who: "Simulated: works on training optimization (test data).", connect: ["Simulated link to your optimizer benchmarks"], questions: ["What are you working on now?", "What would help most this summer?", "Who else should I talk to?"], sources: [1, 99] };
     } else if (req.schemaName === "memory_extract") {

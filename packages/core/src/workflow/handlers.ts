@@ -4,6 +4,7 @@ import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
 import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { autoSendIfOn } from "./autosend";
+import { rescueBounce } from "./bounce";
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
@@ -76,6 +77,9 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return;
     case "brief.prepare":
       await prepareBrief(sql, job.workspace_id, job.payload.threadId as string, deps);
+      return;
+    case "bounce.rescue":
+      await rescueBounce(sql, job.workspace_id, job.payload.draftId as string, deps);
       return;
     case "project.interpret":
       return interpretProject(sql, job.workspace_id, job.project_id!, deps);

@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-06 (cloud session): Bounces now fix themselves: on a bounce of an Atlas email, a `bounce.rescue` job finds another
+  address (known, or found on a public page and checked there), writes the same email to it (text checks carry over, recipient
+  checks rerun) and waits for approval or auto-sends. The duplicate check no longer counts an address that bounced as having
+  reached the person. Tests 195/195, e2e, lint, build pass.
+
 - 2026-12-06 (cloud session): Owner asked for Atlas to be mostly automatic. Added a per-project "Send without asking" switch
   (off by default; Instructions tab). On: emails Atlas writes that pass every check with no warning are approved for that exact
   version and sent right away through the outbox (limits, do-not-contact, pause unchanged); flagged ones and all replies wait.
