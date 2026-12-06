@@ -77,7 +77,9 @@ To put the Mac back on the deployed code: `git checkout remediation && ./atlas r
     now shows the whole rule.
   - Read and found sound: `learnFromEdit` (one proposal per version, none if already known, written in one transaction),
     `giveContactEmail`, `markResults`, the new job types in the cloud filter (jobs without a project stay on the Mac).
-  - `chatgpt-import.tsx` was not re-read line by line (covered by the end-to-end script only).
+  - `chatgpt-import.tsx` re-read: a long chat was sent whole and five of them would exceed the 1 MB request limit, failing with an
+    unclear error. Chats are now cut to 60,000 characters in the browser, the list says when a chat is long, and a file over
+    400 MB is refused with a plain message. With this, every file written after `09de838` has been re-read by me.
 
 - After the 8-hour mark (the goal hook asked to continue while safe work remained):
   `2b6d44b` Tick several findings or opportunities and mark them together. Core test proves another workspace's result is not

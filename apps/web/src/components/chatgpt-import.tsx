@@ -5,6 +5,7 @@ import { importChatsAction } from "@/app/actions";
 import { Button } from "./ui";
 
 type Chat = { title: string; when: string; text: string };
+const LIMIT = 60_000;
 
 /** ChatGPT's export stores each chat as a tree of messages. This walks it into plain "You: … / ChatGPT: …" lines, oldest first. */
 function readExport(raw: unknown): Chat[] {
@@ -32,6 +33,7 @@ export function ChatGPTImport() {
   async function open(file?: File) {
     if (!file) return;
     setNote(null);
+    if (file.size > 400 * 1024 * 1024) return setNote({ ok: false, text: "That file is over 400 MB, too large to open in the browser. Paste the chats you want instead." });
     try {
       setChats(readExport(JSON.parse(await file.text())));
       setPicked(new Set());
@@ -42,7 +44,8 @@ export function ChatGPTImport() {
   }
   async function send() {
     setBusy(true);
-    const r = await importChatsAction([...picked].map((i) => chats![i].text));
+    // Atlas reads up to 60,000 characters of a chat. Cut here, in the browser: five uncut long chats would be too big to send at all.
+    const r = await importChatsAction([...picked].map((i) => chats![i].text.slice(0, LIMIT)));
     setBusy(false);
     setNote(r.error ? { ok: false, text: r.error } : { ok: true, text: `Atlas is reading ${picked.size} ${picked.size === 1 ? "chat" : "chats"} on your Mac. What it finds appears above under “to check”` });
     if (!r.error) setPicked(new Set());
@@ -61,7 +64,7 @@ export function ChatGPTImport() {
                 <label className="flex min-h-10 items-center gap-3 px-3 py-2 text-[13px]">
                   <input type="checkbox" checked={picked.has(i)} disabled={!picked.has(i) && picked.size >= 5}
                     onChange={(e) => setPicked((cur) => { const next = new Set(cur); if (e.target.checked) next.add(i); else next.delete(i); return next; })} />
-                  <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                  <span className="min-w-0 flex-1 truncate">{c.title}{c.text.length > LIMIT && <span className="text-muted"> · long, the first part is read</span>}</span>
                   <span className="shrink-0 text-xs text-muted">{c.when}</span>
                 </label>
               </li>
