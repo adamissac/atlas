@@ -112,7 +112,7 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
   if (c.documentId) {
     const [d] = await sql`select d.title, x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
       left join document_extractions x on x.document_version_id = v.id where d.id = ${c.documentId} and d.workspace_id = ${workspaceId}
-        and not exists (select 1 from project_documents pd where pd.document_id = d.id and pd.usage = 'internal')`; // a file marked private in any project never reaches the AI
+        and not d.private and not exists (select 1 from project_documents pd where pd.document_id = d.id and pd.usage = 'internal')`; // a private file never reaches the AI
     if (d) outsideText = true;
     if (d) selected.push(`FILE “${d.title}”\n${clip(d.text, 3000)}`);
   }

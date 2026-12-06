@@ -490,15 +490,19 @@ export async function documentAction(_: ActionState, fd: FormData) {
       const [used] = await db()`select count(*)::int as n from draft_attachments a join document_versions v on v.id = a.document_version_id where v.document_id = ${id}`;
       if (used.n) throw new Error("This file is attached to drafts or sent messages and is kept for the record. Remove it from projects instead.");
       const versions = await db()`select storage_key from document_versions where document_id = ${id}`;
+      await db()`delete from profile_facts where workspace_id = ${ctx.workspaceId} and provenance = ${"resume:" + id} and status = 'pending_review'`;
       await db()`delete from documents where id = ${id}`;
       for (const v of versions) await core.storage().remove(v.storage_key);
       return done("Deleted");
     }
     if (op === "import_profile") {
-      const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
-      if (!x?.text) throw new Error("Atlas couldn't read any text in this file.");
-      const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
+      const n = await core.importDocumentFacts(db(), ctx.workspaceId, id);
       return done(`Found ${n} facts. Check them in Library, Memory`);
+    }
+    if (op === "private" || op === "not_private") {
+      const r = await core.setDocumentPrivate(db(), ctx.workspaceId, id, op === "private");
+      await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: op === "private" ? "document.private" : "document.not_private", entity: "document", entityId: id });
+      return done(op === "private" ? `Private. Atlas won't read it anywhere${r.hidden ? `; ${r.hidden} facts from it are now private too` : ""}. It can still be attached.` : "Atlas can read it again.");
     }
     throw new Error("Unknown operation");
   });

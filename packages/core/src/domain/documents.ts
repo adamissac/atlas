@@ -150,21 +150,22 @@ export async function setProjectDocuments(sql: Db, workspaceId: string, projectI
 }
 
 /**
- * The only way agents obtain document content: documents explicitly assigned to the project.
- * 'internal' documents are never given to AI providers.
+ * The only way agents obtain document content: documents explicitly assigned to the project, plus the main résumé.
+ * A private file (documents.private) is never read by AI: if it is attached, the agent learns only its name.
+ * A file marked 'internal' in this project is left out entirely.
  */
 export async function getAgentDocumentContext(sql: Db, projectId: string) {
-  return sql<{ document_id: string; title: string; usage: DocumentUsage; filename: string; text: string | null; version_id: string; sha256: string; mime_type: string }[]>`
-    select d.id as document_id, d.title, pd.usage, v.filename, x.text, v.id as version_id, v.sha256, v.mime_type
+  return sql<{ document_id: string; title: string; usage: DocumentUsage; filename: string; text: string | null; version_id: string; sha256: string; mime_type: string; private: boolean }[]>`
+    select d.id as document_id, d.title, pd.usage, v.filename, case when d.private then null else x.text end as text, v.id as version_id, v.sha256, v.mime_type, d.private
     from project_documents pd
     join documents d on d.id = pd.document_id
     join document_versions v on v.document_id = d.id and v.version = d.current_version
     left join document_extractions x on x.document_version_id = v.id
     where pd.project_id = ${projectId} and pd.usage <> 'internal'
     union all
-    select d.id, d.title, 'context', v.filename, x.text, v.id, v.sha256, v.mime_type
+    select d.id, d.title, 'context', v.filename, x.text, v.id, v.sha256, v.mime_type, d.private
     from projects p
-    join documents d on d.workspace_id = p.workspace_id and d.is_default_resume
+    join documents d on d.workspace_id = p.workspace_id and d.is_default_resume and not d.private
     join document_versions v on v.document_id = d.id and v.version = d.current_version
     left join document_extractions x on x.document_version_id = v.id
     where p.id = ${projectId} and not exists (select 1 from project_documents pd where pd.project_id = p.id and pd.document_id = d.id)
@@ -173,6 +174,7 @@ export async function getAgentDocumentContext(sql: Db, projectId: string) {
 
 /** A file uploaded as the résumé: becomes the main résumé if there is none, and its facts go to the profile for review. */
 export async function setAsResume(sql: Db, workspaceId: string, documentId: string) {
+  if (await isPrivate(sql, workspaceId, documentId)) return 0;
   await sql`update documents set is_default_resume = true, category = 'resume' where id = ${documentId} and workspace_id = ${workspaceId}
     and not exists (select 1 from documents where workspace_id = ${workspaceId} and is_default_resume)`;
   const [x] = await sql`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
@@ -205,4 +207,34 @@ export async function verifyAttachments(sql: Db, attachments: { version_id?: str
     }
   }
   return problems;
+}
+
+async function isPrivate(sql: Db, workspaceId: string, documentId: string) {
+  const [d] = await sql`select private from documents where id = ${documentId} and workspace_id = ${workspaceId}`;
+  return d?.private === true;
+}
+
+/** Pull résumé facts from a file into Memory for review. Refused for a private file: its text never leaves it. */
+export async function importDocumentFacts(sql: Db, workspaceId: string, documentId: string) {
+  if (await isPrivate(sql, workspaceId, documentId)) throw new Error("This file is private, so Atlas doesn't read it. Turn private off first.");
+  const [x] = await sql`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
+    join document_extractions x on x.document_version_id = v.id where d.id = ${documentId} and d.workspace_id = ${workspaceId}`;
+  if (!x?.text) throw new Error("Atlas couldn't read any text in this file.");
+  return importResumeFacts(sql, workspaceId, documentId, x.text);
+}
+
+/**
+ * Private on: AI stops reading the file everywhere. Facts taken from it that are still waiting for review are dropped;
+ * ones already confirmed become private facts (kept, shown in Memory, never given to AI) until the owner says otherwise.
+ * Private off: the file can be read again; facts stay as they are.
+ */
+export async function setDocumentPrivate(sql: Sql, workspaceId: string, documentId: string, on: boolean) {
+  return sql.begin(async (tx) => {
+    const [d] = await tx`update documents set private = ${on}, updated_at = now() where id = ${documentId} and workspace_id = ${workspaceId} returning id`;
+    if (!d) throw new Error("File not found");
+    if (!on) return { dropped: 0, hidden: 0 };
+    const dropped = await tx`delete from profile_facts where workspace_id = ${workspaceId} and provenance = ${"resume:" + documentId} and status = 'pending_review' returning id`;
+    const hidden = await tx`update profile_facts set is_private = true, updated_at = now() where workspace_id = ${workspaceId} and provenance = ${"resume:" + documentId} and not is_private returning id`;
+    return { dropped: dropped.length, hidden: hidden.length };
+  });
 }

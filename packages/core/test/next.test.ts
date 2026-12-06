@@ -2,7 +2,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
-import { getRequiredAttachments, uploadDocument } from "../src/domain/documents";
+import { getAgentDocumentContext, getRequiredAttachments, importDocumentFacts, setAsResume, setDocumentPrivate, setProjectDocuments, uploadDocument } from "../src/domain/documents";
+import { assembleContext } from "../src/domain/prompt";
 import { createProjectFromBrief, interpretProject, readUnderstanding, requestStart, wantsResumeAttached, wantsStart } from "../src/domain/interpret";
 import { addDraftVersion, createDraft, type Validation } from "../src/domain/drafts";
 import { getProject } from "../src/domain/projects";
@@ -276,5 +277,44 @@ describe("P0-6 Ask Atlas reads the whole request and says when a list is cut", (
     await ask("how many have I emailed?", { projectId: proj });
     expect(input).toMatch(/TOTALS FOR THIS PROJECT \(all 85 people\)/);
     expect(input).toMatch(/best 80 of 85 shown/);
+  });
+});
+
+describe("P0-7 a private file is private everywhere", () => {
+  const SECRET = "SECRET-SALARY-figure-91234";
+  it("never reaches any AI path, in any project, but can still be attached", async () => {
+    const doc = await uploadDocument(sql, { workspaceId: ws, filename: "offer-resume.txt", data: Buffer.from(`Test Student\nExperience\nWorked at Example Corp\n${SECRET}`), category: "resume" });
+    await sql`update documents set is_default_resume = false where workspace_id = ${ws}`;
+    await sql`update documents set is_default_resume = true where id = ${doc.documentId}`;
+    expect(await setAsResume(sql, ws, doc.documentId)).toBeGreaterThan(0); // facts from it wait for review
+    await sql`update profile_facts set status = 'confirmed' where provenance = ${"resume:" + doc.documentId} and value ilike ${"%Example Corp%"}`;
+    const one = await createProjectFromBrief(sql, ws, user, "email professors about salaries");
+    const two = await createProjectFromBrief(sql, ws, user, "email founders, attach my resume");
+    await clearJobs();
+    await setProjectDocuments(sql, ws, one, [{ documentId: doc.documentId, usage: "context" }]);
+    expect((await assembleContext(sql, ws, one)).text).toContain(SECRET); // before: readable
+
+    const r = await setDocumentPrivate(sql, ws, doc.documentId, true);
+    expect(r.hidden).toBeGreaterThan(0);
+    // Project that uses it, project that gets it as the main résumé, and the attachment project: none read it.
+    for (const p of [one, two]) {
+      expect((await assembleContext(sql, ws, p)).text).not.toContain(SECRET);
+      expect((await getAgentDocumentContext(sql, p)).every((d) => d.text === null || !d.text.includes(SECRET))).toBe(true);
+    }
+    // Facts taken from it: pending ones gone, confirmed ones private, so not in any prompt.
+    expect((await sql`select 1 from profile_facts where provenance = ${"resume:" + doc.documentId} and status = 'pending_review'`).length).toBe(0);
+    expect((await assembleContext(sql, ws, one)).text).not.toContain("Example Corp");
+    await expect(importDocumentFacts(sql, ws, doc.documentId)).rejects.toThrow(/private/);
+    // Ask Atlas with the file open does not read it.
+    let seen = "";
+    const spy = new Proxy(new SimulatedProvider(), { get(t, k) { const v = Reflect.get(t, k); return k === "execute" ? (q: { input: string }) => { seen = q.input; return (v as (x: unknown) => unknown).call(t, q); } : typeof v === "function" ? v.bind(t) : v; } }) as unknown as import("../src/ai/types").AIProvider;
+    const id = await postAssistantMessage(sql, ws, "what does this file say?", { documentId: doc.documentId });
+    await clearJobs();
+    await answerAssistant(sql, ws, id, { provider: spy });
+    expect(seen).not.toContain(SECRET);
+    // Still attachable: the person chose to send the file, which is not the AI reading it.
+    await setProjectDocuments(sql, ws, two, [{ documentId: doc.documentId, usage: "required_attachment" }]);
+    expect((await getRequiredAttachments(sql, two)).map((a) => a.document_id)).toEqual([doc.documentId]);
+    expect((await assembleContext(sql, ws, two)).text).toMatch(/private: Atlas does not read this file/);
   });
 });
