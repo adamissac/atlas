@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-05 (Mac session): **Newer work is NOT on this branch.** It is on branch `overnight/assistant-first`, draft PR #4
+  (https://github.com/adamissac/atlas/pull/4), not merged. Check that branch out and read its `HANDOFF.md` first: what is done,
+  what still needs doing in order, and how to test without touching live data. The live database already has that branch's
+  migrations 0009 and 0010 (additive; this branch's code runs fine with them).
+
 - 2026-12-03 (Mac session): Assistant-first pass per PRODUCT_CONTRACT.md (branch `assistant-first-impl`, merged to remediation).
   PR #3's changes are folded in (permissive briefs, start guard, pending-change fix); its side panel is replaced by Ask Atlas.
   Migration 0008 (additive): `projects.brief/understanding`, memory columns on `profile_facts`, global `agent_messages`,
