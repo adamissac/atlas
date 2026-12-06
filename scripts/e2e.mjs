@@ -256,6 +256,20 @@ async function main() {
   await page.goto(`${URL_}/profile`);
   await main.getByText("Keep first emails under 120 words.").first().waitFor();
 
+  say("Home box: a reminder goes to Ask Atlas, not into a new project, and shows on Home");
+  const projectsBefore = Number(q(`select count(*) from projects`));
+  const today = new Date().toISOString().slice(0, 10);
+  await page.goto(URL_);
+  await main.locator("textarea").fill(`remind me to call the landlord on ${today}`);
+  await main.getByRole("button", { name: "Continue" }).click();
+  const askPanel = page.getByRole("complementary", { name: "Ask Atlas" });
+  await askPanel.getByText(/Saved\. It shows on Home/).first().waitFor({ timeout: 60000 });
+  ok(Number(q(`select count(*) from projects`)) === projectsBefore, "a reminder must not make a project");
+  await page.goto(URL_);
+  await main.getByText("call the landlord").first().waitFor();
+  await main.locator("li", { hasText: "call the landlord" }).getByRole("button", { name: "Done" }).click();
+  await main.getByText("call the landlord").first().waitFor({ state: "detached" });
+
   say("send without asking: one switch per project, off until turned on");
   ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should start off");
   await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);

@@ -196,7 +196,7 @@ export const FindEmailZ = z.object({ email: z.string().max(320).nullable(), sour
 
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
-  "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+  "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply", "reminder"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
   actions: {
@@ -207,6 +207,8 @@ export const AssistantSchemaJson = obj({
       text: { ...nstr, description: "the thing to remember, the rewrite instructions, the note, the reply body or the new project's request" },
       scope: { type: ["string", "null"], enum: ["everywhere", "project", null], description: "for things to remember: everywhere, or only the current project" },
       explicit: { type: ["boolean", "null"], description: "true if the user directly asked to remember/save this; false if you are only suggesting it" },
+      when: { ...nstr, description: "for reminder: the date as YYYY-MM-DD, worked out from TODAY; otherwise null" },
+      repeat: { type: ["string", "null"], enum: ["weekly", "monthly", null], description: "for reminder: weekly or monthly if they asked for it to repeat; otherwise null" },
     }),
   },
 });
@@ -215,6 +217,7 @@ export const AssistantZ = z.object({
   actions: z.array(z.object({
     type: z.enum(ASSISTANT_ACTIONS), target_id: z.string().nullable(), text: z.string().nullable(),
     scope: z.enum(["everywhere", "project"]).nullable(), explicit: z.boolean().nullable(),
+    when: z.string().nullable().optional().default(null), repeat: z.enum(["weekly", "monthly"]).nullable().optional().default(null),
   })).max(6),
 });
 export type AssistantAction = z.infer<typeof AssistantZ>["actions"][number];

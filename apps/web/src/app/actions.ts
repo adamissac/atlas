@@ -471,6 +471,19 @@ export async function markThreadReadAction(_: ActionState, fd: FormData) {
 }
 
 // ───────────── files & profile ─────────────
+/** A reminder on Home: done (a repeating one comes back), or later. */
+export async function reminderAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "id");
+    const op = s(fd, "op");
+    if (op === "done") { await core.completeReminder(db(), ctx.workspaceId, id); return done("Done"); }
+    const days = op === "snooze_week" ? 7 : 1;
+    const until = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    await core.snoozeReminder(db(), ctx.workspaceId, id, until);
+    return done(days === 7 ? "Back next week" : "Back tomorrow");
+  });
+}
+
 export async function documentAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const id = s(fd, "documentId");

@@ -138,7 +138,7 @@ export class SimulatedProvider implements AIProvider {
     } else if (req.schemaName === "assistant_turn") {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
-      const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, ...extra });
+      const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, when: null, repeat: null, ...extra });
       const actions =
         /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
@@ -150,6 +150,7 @@ export class SimulatedProvider implements AIProvider {
         : /no follow.?up/i.test(last) ? [act("no_follow_up")]
         : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
         : /^remind me (\d{4}-\d{2}-\d{2})/i.test(last) ? [act("remind_me", last.match(/\d{4}-\d{2}-\d{2}/)![0])]
+        : /^remind me to (.+) on (\d{4}-\d{2}-\d{2})( every (week|month))?/i.test(last) ? (() => { const m = last.match(/^remind me to (.+) on (\d{4}-\d{2}-\d{2})( every (week|month))?/i)!; return [act("reminder", m[1], { when: m[2], repeat: m[4] ? (m[4].toLowerCase() === "week" ? "weekly" : "monthly") : null })]; })()
         : /\bintro\b/i.test(last) ? [act("ask_for_intro")]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
-import { insightAction } from "@/app/actions";
+import { chatGPTStatus, db, dueReminders, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
+import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
 import { OpenAsk } from "@/components/open-ask";
@@ -18,7 +18,7 @@ const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "emai
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
@@ -36,6 +36,7 @@ export default async function HomePage() {
       where b.workspace_id = ${s.workspaceId} and b.created_at > now() - interval '7 days'
         and (select m.classification from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql([...SAID_YES, ...SAID_NO])} order by m.sent_at desc limit 1) in ${sql(SAID_YES)}
       order by b.created_at desc limit 3`,
+    dueReminders(sql, s.workspaceId),
   ]);
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
@@ -68,6 +69,26 @@ export default async function HomePage() {
     <div className="mx-auto max-w-3xl">
       <h1 className="mb-4 text-xl font-semibold tracking-tight">What do you want to do?</h1>
       <Composer />
+
+      {due.length > 0 && (
+        <>
+          <h2 className="mt-8 mb-2 text-sm font-semibold">Reminders</h2>
+          <Card>
+            <ul className="divide-y divide-line">
+              {due.map((r) => (
+                <li key={r.id} className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
+                  <Dot tone="accent" />
+                  <span className="min-w-0 flex-1">{r.text}{r.repeat && <span className="text-muted"> · every {r.repeat === "weekly" ? "week" : "month"}</span>}</span>
+                  {r.thread_id ? <Link href={`/inbox?thread=${r.thread_id}`} className="text-xs text-accent">Open</Link> : r.project_id ? <Link href={`/projects/${r.project_id}${r.contact_id ? `?tab=results&item=${r.contact_id}` : ""}`} className="text-xs text-accent">Open</Link> : null}
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "snooze_day" }} variant="ghost">Tomorrow</ActionButton>
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "snooze_week" }} variant="ghost">Next week</ActionButton>
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "done" }} variant="secondary">Done</ActionButton>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
 
       <h2 className="mt-8 mb-2 text-sm font-semibold">Needs your attention</h2>
       <Card>

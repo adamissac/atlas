@@ -415,3 +415,49 @@ describe("P0-5 Yes on a question Atlas asked by itself (after a rejection) still
     expect((await sql`select 1 from profile_facts where project_id = ${proj} and value = 'far too formal for geologists'`).length).toBe(1);
   });
 });
+
+describe("P1 the Home box sends one-off requests to Ask Atlas, not into a new project", () => {
+  it("routes by what is asked", async () => {
+    const { routeRequest } = await import("../src/domain/route");
+    for (const t of ["find 20 profs like before doing llm training n be hella nice attach my latest resume and start", "summer internships in robotics with deadlines",
+      "compare apartments near campus and check weekly for price changes", "companies that might need our product, and what problems they have", "find investors for seed fintech", "what do small clinics say about appointment software"]) {
+      expect([t, routeRequest(t)]).toEqual([t, "project"]);
+    }
+    for (const t of ["what did Ada say about the call?", "write a thank you note to Professor Lee for the meeting", "remember i like short emails",
+      "remind me next friday to follow up with Dana", "make it shorter", "who replied this week?", "reply to her and say tuesday works"]) {
+      expect([t, routeRequest(t)]).toEqual([t, "ask"]);
+    }
+  });
+});
+
+describe("P1 reminders about anything, not only a person", () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  it("'remind me to …' in Ask Atlas saves one; it shows when due; Done on a weekly one brings it back a week later", async () => {
+    const { dueReminders, completeReminder, snoozeReminder, upcomingReminders } = await import("../src/domain/reminders");
+    const id = await postAssistantMessage(sql, ws, `remind me to check the refund status on ${day(0)} every week`, {});
+    await clearJobs();
+    await answerAssistant(sql, ws, id);
+    const [a] = await sql`select status, result from assistant_actions where source_message_id = ${id}`;
+    expect(a.status).toBe("done");
+    let due = await dueReminders(sql, ws);
+    const r = due.find((x) => x.text === "check the refund status")!;
+    expect(r).toMatchObject({ due_on: day(0), repeat: "weekly" });
+    // asking twice doesn't make two
+    const again = await postAssistantMessage(sql, ws, `remind me to check the refund status on ${day(0)} every week`, {});
+    await clearJobs();
+    await answerAssistant(sql, ws, again);
+    expect((await dueReminders(sql, ws)).filter((x) => x.text === "check the refund status")).toHaveLength(1);
+    await completeReminder(sql, ws, r.id);
+    due = await dueReminders(sql, ws);
+    expect(due.find((x) => x.text === "check the refund status")).toBeUndefined();
+    expect((await upcomingReminders(sql, ws)).find((x) => x.text === "check the refund status")?.due_on).toBe(day(7));
+    // snooze moves it
+    const one = (await upcomingReminders(sql, ws)).find((x) => x.text === "check the refund status")!;
+    await snoozeReminder(sql, ws, one.id, day(9));
+    expect((await upcomingReminders(sql, ws)).find((x) => x.id === one.id)?.due_on).toBe(day(9));
+  });
+  it("a date it can't read is refused, never guessed", async () => {
+    const { addReminder } = await import("../src/domain/reminders");
+    await expect(addReminder(sql, ws, { text: "x", dueOn: "next friday" })).rejects.toThrow(/date/);
+  });
+});

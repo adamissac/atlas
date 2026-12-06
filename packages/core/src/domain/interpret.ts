@@ -274,3 +274,5 @@ export function readUnderstanding(p: { understanding: Record<string, unknown> })
   const u = p.understanding as Partial<Understanding>;
   return u?.summary ? { summary: u.summary, assumptions: u.assumptions ?? [], question: u.question ?? null, by: u.by ?? "rules", at: u.at ?? "", note: u.note, start_when_ready: u.start_when_ready, attach: u.attach } : null;
 }
+
+export { routeRequest } from "./route";

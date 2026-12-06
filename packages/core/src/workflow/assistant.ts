@@ -16,6 +16,7 @@ import { warmPaths } from "../domain/contacts";
 import { replyInsight } from "../domain/stats";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
+import { addReminder, upcomingReminders } from "../domain/reminders";
 import { pauseProject } from "./runs";
 
 /** What the user was looking at when they wrote. Every id is re-checked against the workspace before use. */
@@ -142,6 +143,9 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}${more}`);
   }
 
+  const rem = await upcomingReminders(sql, workspaceId, 15);
+  out.push(`## REMINDERS (open, soonest first)\n${rem.map((r) => `- ${r.due_on}${r.repeat ? ` (${r.repeat})` : ""}: ${r.text}`).join("\n") || "(none)"}`);
+
   const insight = await replyInsight(sql, workspaceId);
   out.push(`## WHAT GETS ANSWERS (from the user's sent first emails; counts only)\n${insight ? `${insight.title} ${insight.a.label}: ${insight.a.answered} of ${insight.a.sent} answered. ${insight.b.label}: ${insight.b.answered} of ${insight.b.sent}. Rule it suggests: ${insight.rule}` : "Not enough sent emails yet to tell, or no clear pattern. Say so; do not guess."}`);
 
@@ -209,6 +213,7 @@ Doing things
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
+  reminder: remind the user about anything on a date ("remind me friday to call the landlord", "remind me 3 days before the deadline"). text = what to remind them of, in their words, without the date. when = YYYY-MM-DD worked out from TODAY. repeat = weekly/monthly only if they said so. It links to the selected project, person or conversation, if any. Use remind_me instead only for "remind me about <this person>".
   remind_me: put a person back in front of the user on a date ("remind me about her next friday"). target_id = contact id. text = the date as YYYY-MM-DD, worked out from TODAY.
   ask_for_intro: write an email asking someone the user knows to introduce them to a person in a project. target_id = the person they want to meet (contact id). text = the contact id of the person they know, from PEOPLE THE USER KNOWS. The email waits for their OK.
   follow_up_later: push a planned follow-up to a person back. target_id = contact id. text = number of days (default 7).
@@ -224,7 +229,8 @@ Style: short and plain, like a capable friend. No preamble, no "Great question",
 type Outcome = { status: "done" | "proposed" | "failed"; summary: string; result?: string; link?: string; pin?: string };
 /** A checked action: what it will do in words, whether it always needs a yes, and how to do it. */
 /** pin: what exactly the user is shown (target and version). A confirmation runs only if it is still the same. */
-type Plan = { summary: string; ask?: boolean; pin?: string; run: () => Promise<{ result: string; link?: string }> };
+/** safe: harmless and easy to undo, and in the user's own words this turn: runs even when mail or a web page was in view. */
+type Plan = { summary: string; ask?: boolean; safe?: boolean; pin?: string; run: () => Promise<{ result: string; link?: string }> };
 /** What the user typed this turn, and whether text they did not write (mail, a file, web pages) was in front of the model. */
 type Turn = { said: string; outside: boolean };
 
@@ -402,6 +408,20 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         },
       };
     }
+    case "reminder": {
+      needText(500);
+      const when = (a.when ?? "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(when) || Number.isNaN(Date.parse(when))) throw new Error("Atlas didn't get the date. Say it like “next friday” or “march 3”.");
+      const nice = new Date(`${when}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+      return {
+        summary: `Remind you ${nice}${a.repeat ? `, then every ${a.repeat === "weekly" ? "week" : "month"}` : ""}: ${text}`,
+        safe: inTheirWords(text, turn.said),
+        run: async () => {
+          await addReminder(sql, workspaceId, { text, dueOn: when, repeat: a.repeat ?? null, projectId: projectId ?? null, contactId: ctx.contactId ?? null, threadId: ctx.threadId ?? null, source: "assistant" });
+          return { result: `Saved. It shows on Home on ${nice}.`, link: "/" };
+        },
+      };
+    }
     case "draft_reply": {
       needText(6000); // a reply is a whole email; it is saved as a draft the user reads before approving
       const tid = target(ctx.threadId, "conversation");
@@ -442,7 +462,7 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
   if (confirmed && pinned !== undefined && (p.pin ?? "") !== pinned) {
     throw new Error("This changed after Atlas asked (a newer version or a new message), so nothing was done. Ask again if you still want it.");
   }
-  if (!confirmed && (p.ask || turn.outside)) return { status: "proposed", summary: p.summary, pin: p.pin ?? "" };
+  if (!confirmed && (p.ask || (turn.outside && !p.safe))) return { status: "proposed", summary: p.summary, pin: p.pin ?? "" };
   return { status: "done", summary: p.summary, ...(await p.run()) };
 }
 

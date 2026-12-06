@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { createFromBriefAction } from "@/app/actions";
+import { askAtlasAction, createFromBriefAction } from "@/app/actions";
+import { routeRequest } from "@atlas/core/domain/route";
 import { Button, inputCls } from "./ui";
 
 const EXAMPLES = [
@@ -34,6 +35,15 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
     if (!text.trim() || busy) return;
     setBusy(true);
     setError("");
+    // A question, one email or "remember…" goes to Ask Atlas; only ongoing work over many people or results becomes a project.
+    if (routeRequest(text) === "ask" && !files.length) {
+      const a = await askAtlasAction(text, { path: "/" });
+      setBusy(false);
+      if (a.error) return setError(a.error);
+      setText("");
+      window.dispatchEvent(new Event("atlas:ask"));
+      return;
+    }
     const r = await createFromBriefAction(text, files.map((f) => f.id));
     if (r.error || !r.id) { setBusy(false); return setError(r.error ?? "That didn't save. Try again."); }
     router.push(`/projects/${r.id}`);
@@ -52,7 +62,7 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
           <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-1 text-xs text-muted hover:text-fg">
             + Attach files<input type="file" multiple className="hidden" onChange={(e) => attach(e.target.files)} />
           </label>
-          <span className="mr-auto truncate text-xs text-muted">{files.length ? files.map((f) => f.name).join(", ") : "Nothing starts until you say so"}</span>
+          <span className="mr-auto truncate text-xs text-muted">{files.length ? files.map((f) => f.name).join(", ") : "Questions and one-off emails go to Ask Atlas. Bigger jobs become a project."}</span>
           <Button variant="primary" disabled={busy || !text.trim()} onClick={go}>{busy ? "Reading…" : "Continue"}</Button>
         </div>
       </div>
