@@ -37,7 +37,13 @@ export async function checkDuplicateOutreach(
     select a2.email_normalized from contact_email_addresses a1
     join contact_email_addresses a2 on a2.contact_id = a1.contact_id
     where a1.workspace_id = ${workspaceId} and a1.email_normalized = ${e}`;
-  const addresses = [...new Set([e, ...aliasRows.map((x) => x.email_normalized)])];
+  const known = [...new Set([e, ...aliasRows.map((x) => x.email_normalized)])];
+  // An address whose email bounced never reached the person: another address for them is not a second email to them.
+  // The bounced address itself stays blocked (below).
+  const bouncedRows = await sql<{ a: string }[]>`select a from unnest(${known}::text[]) a where exists (select 1 from email_messages m
+    where m.workspace_id = ${workspaceId} and m.classification = 'delivery_failure' and m.body_text ilike '%' || a || '%')`;
+  const bouncedSet = new Set(bouncedRows.map((x) => x.a));
+  const addresses = known.filter((a) => a === e || !bouncedSet.has(a));
 
   const sent = await sql`select s.to_email_normalized, s.sent_at, s.source, p.title from sent_messages s left join projects p on p.id = s.project_id
     where s.workspace_id = ${workspaceId} and s.to_email_normalized in ${sql(addresses)} order by s.sent_at desc limit 5`;

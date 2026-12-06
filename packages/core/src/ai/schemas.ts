@@ -184,6 +184,13 @@ export const MeetingBriefZ = z.object({
 });
 export type MeetingBrief = { who: string; connect: string[]; questions: string[]; sources: { title: string; url: string }[] };
 
+/** Another published address for someone whose email bounced. The address is only used if Atlas finds it on that page itself. */
+export const FindEmailSchemaJson = obj({
+  email: { ...nstr, description: "their current email address, exactly as written on the page, or null if none can be found" },
+  source_url: { ...nstr, description: "the public page that shows that address" },
+});
+export const FindEmailZ = z.object({ email: z.string().max(320).nullable(), source_url: z.string().url().nullable() });
+
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
   "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
