@@ -5,7 +5,7 @@ import { AssistantSchemaJson, AssistantZ, type AssistantAction } from "../ai/sch
 import { AIProviderError } from "../ai/types";
 import { config } from "../config";
 import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
-import { createProjectFromBrief } from "../domain/interpret";
+import { createProjectFromBrief, readUnderstanding, requestStart } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../domain/projects";
@@ -16,7 +16,7 @@ import { warmPaths } from "../domain/contacts";
 import { replyInsight } from "../domain/stats";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
-import { pauseProject, startProject } from "./runs";
+import { pauseProject } from "./runs";
 
 /** What the user was looking at when they wrote. Every id is re-checked against the workspace before use. */
 export interface AssistantContext { path?: string; projectId?: string; draftId?: string; contactId?: string; threadId?: string; documentId?: string }
@@ -353,8 +353,8 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         summary: `Start work on “${p.title}”`,
         ask: true,
         run: async () => {
-          await startProject(sql, workspaceId, p.id);
-          return { result: "Started. Results appear in the project as they are found.", link: `/projects/${p.id}` };
+          const when = await requestStart(sql, workspaceId, p.id);
+          return { result: when === "started" ? "Started. Results appear in the project as they are found." : "It starts as soon as Atlas has read the request.", link: `/projects/${p.id}` };
         },
       };
     }
@@ -364,7 +364,10 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         summary: `New project: ${text}`,
         run: async () => {
           const pid = await createProjectFromBrief(sql, workspaceId, userId, text);
-          return { result: `Saved as a draft named “${(await getProject(sql, workspaceId, pid)).title}”. Open it to check what Atlas understood, then start it.`, link: `/projects/${pid}` };
+          const made = await getProject(sql, workspaceId, pid);
+          const u = readUnderstanding(made);
+          const attach = u?.attach ? (u.attach.filename ? ` Every email gets ${u.attach.filename} attached.` : " You asked for your résumé attached, but there is none in Library yet.") : "";
+          return { result: u?.start_when_ready ? `Made “${made.title}”. It starts by itself as soon as Atlas has read the request.${attach}` : `Saved as a draft named “${made.title}”. Open it to check what Atlas understood, then start it.${attach}`, link: `/projects/${pid}` };
         },
       };
     }

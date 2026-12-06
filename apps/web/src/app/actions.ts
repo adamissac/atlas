@@ -139,13 +139,14 @@ export async function runControlAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const id = s(fd, "projectId");
     const op = s(fd, "op");
-    if (op === "start") await core.startProject(db(), ctx.workspaceId, id);
+    let when: "started" | "after_reading" = "started";
+    if (op === "start") when = await core.requestStart(db(), ctx.workspaceId, id);
     else if (op === "pause") await core.pauseProject(db(), ctx.workspaceId, id);
     else if (op === "cancel") await core.cancelRun(db(), ctx.workspaceId, id);
     else if (op === "archive") { await core.pauseProject(db(), ctx.workspaceId, id).catch(() => {}); await db()`update projects set status = 'archived' where id = ${id} and workspace_id = ${ctx.workspaceId}`; }
     else if (op === "unarchive") await db()`update projects set status = 'paused' where id = ${id} and workspace_id = ${ctx.workspaceId} and status = 'archived'`;
     else throw new Error("Unknown operation");
-    return done(op === "start" ? "Started" : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
+    return done(op === "start" ? (when === "started" ? "Started" : "Starts as soon as Atlas has read your request") : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
   });
 }
 

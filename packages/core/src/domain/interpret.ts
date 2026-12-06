@@ -6,6 +6,7 @@ import { AIProviderError, type AIProvider } from "../ai/types";
 import { config } from "../config";
 import { listEmailAccounts } from "../email/accounts";
 import { enqueue } from "../workflow/queue";
+import { startProject } from "../workflow/runs";
 import { emitEvent } from "./events";
 import { retrieveMemory } from "./memory";
 import { getAgentProfileContext } from "./profile";
@@ -23,6 +24,46 @@ export interface Understanding {
   auto?: { title: string; workflow: string; objective: string; tone: string; how_many: number };
   /** set when the AI could not be reached, so the page can say the reading is only a first guess */
   note?: string;
+  /** The user said to start ("…and start"), or pressed Start while Atlas was still reading: work begins once the reading is in. */
+  start_when_ready?: boolean;
+  /** The user asked for their résumé to go with the emails. documentId null = they asked, but there is none to attach yet. */
+  attach?: { documentId: string | null; filename: string | null };
+}
+
+const RESUME = String.raw`r[eé]sum[eé]s?|cv`;
+const R = String.raw`(?<!\w)(?:${RESUME})(?!\w)`; // \b does not work next to "é"
+const ATTACH_ASK = new RegExp(String.raw`\b(attach|include|send|add|put|with)\w*\b[^.!?\n]{0,40}${R}|${R}[^.!?\n]{0,25}\b(attach\w*|included?)\b`, "i");
+const ATTACH_NOT = new RegExp(String.raw`\b(don'?t|do not|dont|no need to|without)\s+(attach\w*|include\w*|send\w*)\b[^.!?\n]{0,30}${R}|\bno\s+${R}`, "i");
+const START = /(?:^|[,.;!&]|\b(?:and|then|n|pls|please|just|so|now))\s*(?:start|begin|go ahead|get started|kick (?:it )?off|run it)(?:\s+(?:it|now|right away|asap|working))?[\s.!]*$|\b(?:and|then|n|&)\s+(?:start|begin)\b(?!\s+(?:date|time))/i;
+
+/** "attach my latest resume" → yes; "use my resume for context, don't attach it" → no. Reading the résumé is not attaching it. */
+export function wantsResumeAttached(text: string) {
+  return ATTACH_ASK.test(text) && !ATTACH_NOT.test(text);
+}
+/** "…and start", "start it now": the user asked for the work to begin, not for a draft to look at first. */
+export function wantsStart(text: string) {
+  return START.test(text.trim());
+}
+
+/**
+ * The résumé to attach when the user asked for one: a résumé uploaded with this request, else the main résumé, else the
+ * newest file filed as a résumé. Always its current version. Null when there is none.
+ */
+export async function pickResume(sql: Sql, workspaceId: string, uploadedIds: string[] = []) {
+  const [d] = await sql<{ id: string; filename: string }[]>`select d.id, v.filename from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version
+    where d.workspace_id = ${workspaceId} and (d.category in ('resume', 'cv') or d.is_default_resume or (d.id = any(${uploadedIds}::uuid[]) and (d.title ~* ${RESUME} or v.filename ~* ${RESUME})))
+    order by (d.id = any(${uploadedIds}::uuid[])) desc, d.is_default_resume desc, d.updated_at desc limit 1`;
+  return d ?? null;
+}
+
+/** Makes the chosen résumé an attachment of every email in the project (the other files keep their use). */
+async function attachResume(sql: Sql, workspaceId: string, projectId: string, uploadedIds: string[]) {
+  const r = await pickResume(sql, workspaceId, uploadedIds);
+  if (r) {
+    await sql`insert into project_documents (project_id, document_id, usage) values (${projectId}, ${r.id}, 'required_attachment')
+      on conflict (project_id, document_id) do update set usage = 'required_attachment'`;
+  }
+  return { documentId: r?.id ?? null, filename: r?.filename ?? null };
 }
 
 const CONTACT = /\b(e-?mails?|reach(ing)? out|outreach|contact|cold|intros?|introduc\w*|pitch|profs?|professors?|recruiters?|investors?|founders?|customers?|interviews?|network\w*|follow(ing)? up|labs?|mentors?)\b/i;
@@ -66,7 +107,9 @@ export async function createProjectFromBrief(sql: Sql, workspaceId: string, user
     documents: (o.documentIds ?? []).map((documentId) => ({ documentId, usage: "context" as const })),
   });
   const made = await getProject(sql, workspaceId, id);
-  const understanding: Understanding = { ...r.understanding, auto: { title: made.title, workflow: made.workflow, objective: made.objective, tone: made.email_config.tone, how_many: made.execution_config.max_qualified_total } };
+  const attach = r.workflow === "outreach" && wantsResumeAttached(text) ? await attachResume(sql, workspaceId, id, o.documentIds ?? []) : undefined;
+  const understanding: Understanding = { ...r.understanding, auto: { title: made.title, workflow: made.workflow, objective: made.objective, tone: made.email_config.tone, how_many: made.execution_config.max_qualified_total },
+    ...(attach ? { attach } : {}), ...(wantsStart(text) ? { start_when_ready: true } : {}) };
   await sql`update projects set brief = ${text}, understanding = ${sql.json(understanding as never)} where id = ${id}`;
   await enqueue(sql, { workspaceId, projectId: id, type: "project.interpret", idempotencyKey: `interpret:${id}`, priority: 4 });
   return id;
@@ -117,10 +160,16 @@ You turn a rough request into a project plan. The user writes the way they text:
     // The first reading stays; say plainly that the AI one is missing. Limits and sign-in problems are not worth retrying in a loop.
     const u = { ...(p.understanding as unknown as Understanding), note: `The AI could not read this yet (${(e as Error).message.slice(0, 160)}). This is a first guess; you can edit it.` };
     await sql`update projects set understanding = ${sql.json(u as never)} where id = ${projectId}`;
-    if (e instanceof AIProviderError && ["auth", "unavailable", "usage_limit"].includes(e.kind)) return;
+    if (e instanceof AIProviderError && ["auth", "unavailable", "usage_limit"].includes(e.kind)) {
+      // The user said to start: go with the first reading. The run itself shows that it waits for the AI.
+      await startIfAsked(sql, workspaceId, projectId);
+      return;
+    }
     throw e;
   }
-  const understanding: Understanding = { summary: b.objective, assumptions: b.assumptions, question: b.question, by: "ai", at: new Date().toISOString() };
+  const prior = p.understanding as Partial<Understanding>;
+  const understanding: Understanding = { summary: b.objective, assumptions: b.assumptions, question: b.question, by: "ai", at: new Date().toISOString(),
+    ...(prior.attach ? { attach: prior.attach } : {}), ...(prior.start_when_ready || b.start_now ? { start_when_ready: true } : {}) };
   // The reading may arrive minutes later (the Mac was off). Once work has started nothing is rewritten. Before that, each field
   // is rewritten only if it still holds what Atlas itself put there: anything the user changed in the meantime stands.
   const now = await getProject(sql, workspaceId, projectId);
@@ -128,9 +177,11 @@ You turn a rough request into a project plan. The user writes the way they text:
   // Asked again here, after the AI call: the user may have pressed Start while Atlas was still reading.
   const [running] = await sql`select 1 from ai_runs where project_id = ${projectId} limit 1`;
   if (started || running || !auto) {
-    await sql`update projects set understanding = ${sql.json({ ...understanding, auto } as never)} where id = ${projectId}`;
+    await sql`update projects set understanding = understanding || ${sql.json({ ...understanding, auto } as never)} where id = ${projectId}`;
+    await startIfAsked(sql, workspaceId, projectId);
     return;
   }
+  if (b.attach_resume && !understanding.attach && b.workflow === "outreach") understanding.attach = await attachResume(sql, workspaceId, projectId, []);
   const mine = { title: now.title === auto.title, workflow: now.workflow === auto.workflow, objective: now.objective === auto.objective,
     tone: now.email_config.tone === auto.tone, how_many: now.execution_config.max_qualified_total === auto.how_many,
     targets: !Object.entries(now.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) || JSON.stringify(now.targets) === JSON.stringify((now.understanding as { targets?: unknown }).targets) }; // empty, or still exactly what Atlas wrote last time
@@ -153,11 +204,52 @@ You turn a rough request into a project plan. The user writes the way they text:
     execution_config = execution_config || ${sql.json({ mode: workflow === "outreach" ? (now.execution_config.mode === "research_only" && now.workflow === "outreach" ? "research_only" : "research_and_drafts") : "research_only", max_qualified_total: next.how_many })},
     email_config = email_config || ${sql.json({ tone: next.tone, ...(b.email_length && /\d/.test(b.email_length) && now.email_config.target_length === DEFAULT_LENGTH ? { target_length: b.email_length } : {}) })},
     understanding = ${sql.json({ ...applied, targets: mine.targets ? targets : undefined } as never)}
+      || case when understanding ? 'start_when_ready' then jsonb_build_object('start_when_ready', understanding->'start_when_ready') else '{}'::jsonb end
     where id = ${projectId} and workspace_id = ${workspaceId}`;
   // Instructions: Atlas writes them only over nothing, or over its own earlier version. The user's wording is never replaced.
   const [latest] = await sql`select content, note from prompt_versions where project_id = ${projectId} order by version desc limit 1`;
   if (b.instructions.trim() && (!latest?.content?.trim() || latest.note === ATLAS_NOTE)) await savePromptVersion(sql, workspaceId, projectId, b.instructions.trim(), ATLAS_NOTE);
   await emitEvent(sql, { workspaceId, projectId, type: "project.understood", message: b.question ? `Atlas has a question about “${next.title}”: ${b.question}` : `Atlas read your request: ${next.title}` });
+  await startIfAsked(sql, workspaceId, projectId);
+}
+
+/**
+ * After a reading is saved: if the user asked to start and Atlas has no open question, start, once. Read under the row lock
+ * that requestStart also takes, so a Start pressed at the same moment is seen by one side or the other, never lost.
+ */
+async function startIfAsked(sql: Sql, workspaceId: string, projectId: string) {
+  const go = await sql.begin(async (tx) => {
+    const [p] = await tx`select status, understanding from projects where id = ${projectId} and workspace_id = ${workspaceId} for update`;
+    const u = (p?.understanding ?? {}) as Partial<Understanding>;
+    if (!p || p.status === "archived" || !u.start_when_ready || u.question) return false;
+    return !(await tx`select 1 from ai_runs where project_id = ${projectId} limit 1`).length;
+  });
+  if (!go) return;
+  await startProject(sql, workspaceId, projectId); // safe twice: a live run is returned, not duplicated
+  await emitEvent(sql, { workspaceId, projectId, type: "project.autostarted", message: "Started, as you asked" });
+}
+
+/**
+ * Start pressed (or asked for in chat). While Atlas is still reading the request, starting now would run on the first rough
+ * guess and the proper reading could no longer change anything. So the wish is saved and the work starts right after the
+ * reading. If Atlas then has a question, the project waits for the answer. Returns whether work started now.
+ */
+export async function requestStart(sql: Sql, workspaceId: string, projectId: string): Promise<"started" | "after_reading"> {
+  const wait = await sql.begin(async (tx) => {
+    const [p] = await tx`select understanding from projects where id = ${projectId} and workspace_id = ${workspaceId} for update`;
+    if (!p) throw new Error("Project not found");
+    const u = (p.understanding ?? {}) as Partial<Understanding>;
+    const stillReading = u.by === "rules" && !u.note && (await tx`select 1 from workflow_jobs where project_id = ${projectId} and type = 'project.interpret' and status in ('queued', 'running') limit 1`).length > 0;
+    if (!stillReading || (await tx`select 1 from ai_runs where project_id = ${projectId} limit 1`).length) return false;
+    await tx`update projects set understanding = understanding || '{"start_when_ready": true}'::jsonb where id = ${projectId}`;
+    return true;
+  });
+  if (wait) {
+    await emitEvent(sql, { workspaceId, projectId, type: "project.start_requested", message: "Starts as soon as Atlas has read your request" });
+    return "after_reading";
+  }
+  await startProject(sql, workspaceId, projectId);
+  return "started";
 }
 
 /**
@@ -180,5 +272,5 @@ export async function answerProjectQuestion(sql: Sql, workspaceId: string, proje
 /** The reading as the project page shows it. */
 export function readUnderstanding(p: { understanding: Record<string, unknown> }): Understanding | null {
   const u = p.understanding as Partial<Understanding>;
-  return u?.summary ? { summary: u.summary, assumptions: u.assumptions ?? [], question: u.question ?? null, by: u.by ?? "rules", at: u.at ?? "", note: u.note } : null;
+  return u?.summary ? { summary: u.summary, assumptions: u.assumptions ?? [], question: u.question ?? null, by: u.by ?? "rules", at: u.at ?? "", note: u.note, start_when_ready: u.start_when_ready, attach: u.attach } : null;
 }

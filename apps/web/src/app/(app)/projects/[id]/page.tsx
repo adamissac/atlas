@@ -102,6 +102,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
     : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email waits" : "emails wait"} for your OK`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
+    : u?.start_when_ready && !run ? { tone: "ok", text: u.question ? "Answer the question below and Atlas starts" : "Starts by itself as soon as Atlas has read your request" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
     : run?.stop_reason ? { tone: run.status === "failed" ? "err" : "neutral", text: `Stopped: ${run.stop_reason}` }
     : { tone: "neutral", text: "Nothing waiting on you" };
@@ -136,6 +137,9 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
               {reading && worker.macOnline && <p className="text-xs text-muted">Atlas is reading your request…</p>}
               {u?.by === "rules" && !u.note && !worker.macOnline && p.execution_config.provider === "codex_local" && <p className="text-xs text-muted">This is a first guess. Atlas reads the request properly when your Mac is on (the AI runs there).</p>}
               {u?.note && <p className="text-xs text-warn">{u.note}</p>}
+              {u?.attach && (u.attach.filename
+                ? <p className="text-xs">Every email gets your résumé attached: <span className="font-medium">{u.attach.filename}</span></p>
+                : <p className="text-xs text-warn">You asked to attach your résumé, but there is none in Library yet. <Link href="/files" className="underline">Upload it</Link> and the emails will carry it.</p>)}
               {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
                 <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
                   {Object.entries(p.targets).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{label(k)}</dt><dd>{String(v)}</dd></div>)}

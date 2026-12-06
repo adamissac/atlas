@@ -114,7 +114,8 @@ export class SimulatedProvider implements AIProvider {
         title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
         objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
         tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
-        assumptions: ["Simulated assumption"], question: null,
+        assumptions: ["Simulated assumption"], question: /\bQUESTION_FOR_TESTS\b/.test(brief) ? "Which field do you mean?" : null,
+        attach_resume: /attach\w* (my )?(latest )?(resume|cv)/i.test(brief), start_now: /\band start\b/i.test(brief),
       };
     } else if (req.schemaName === "intro_email") {
       const to = req.input.match(/greet them by first name \((.+?)\)/)?.[1] ?? "there";

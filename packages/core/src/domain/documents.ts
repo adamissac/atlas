@@ -94,6 +94,15 @@ export async function uploadDocument(
     await tx`insert into document_extractions (document_version_id, status, text, error)
       values (${v.id}, ${extraction.status}, ${extraction.text ?? null}, ${extraction.error ?? null})`;
     await audit(tx, { workspaceId: input.workspaceId, userId: input.userId, action: version > 1 ? "document.replaced" : "document.uploaded", entity: "document", entityId: documentId, metadata: { filename, sha256: hash } });
+    // A project where the user asked for their résumé to be attached, before there was one: this file is it.
+    const [cat] = await tx`select category from documents where id = ${documentId!}`;
+    if (["resume", "cv"].includes(cat.category)) {
+      const waiting = await tx`select id from projects where workspace_id = ${input.workspaceId} and understanding ? 'attach' and understanding->'attach'->>'documentId' is null and status <> 'archived'`;
+      for (const w of waiting) {
+        await tx`insert into project_documents (project_id, document_id, usage) values (${w.id}, ${documentId!}, 'required_attachment') on conflict (project_id, document_id) do update set usage = 'required_attachment'`;
+        await tx`update projects set understanding = jsonb_set(understanding, '{attach}', ${tx.json({ documentId: documentId!, filename })}) where id = ${w.id}`;
+      }
+    }
     return { documentId: documentId!, versionId: v.id as string, version, mime, sha256: hash, extraction: extraction.status };
   });
 }
