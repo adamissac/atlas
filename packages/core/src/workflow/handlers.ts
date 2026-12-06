@@ -1,4 +1,5 @@
-import type { Sql } from "../db/client";
+import type { Db, Sql } from "../db/client";
+import { redact } from "../security/crypto";
 import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
@@ -122,26 +123,53 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
 }
 
-/** Follow-ups: re-checks the conversation before preparing anything. Never sends. */
+/**
+ * Follow-ups: re-checks the conversation before preparing anything.
+ * Each follow-up belongs to the mailbox and thread the first email went out from. It is prepared only from a fresh
+ * sync of that mailbox: a signed-out or failing mailbox is not proof of no reply, so that follow-up waits (and says why)
+ * while others go ahead. A reply in that thread, or any email from them since, calls it off.
+ */
+export async function hasRepliedSince(sql: Db, workspaceId: string, email: string, since: Date | string, threadId?: string | null) {
+  const [r] = await sql`select 1 from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound'
+    and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')
+    and ((${threadId ?? null}::uuid is not null and m.thread_id = ${threadId ?? null}) or (lower(m.from_email) = ${email.toLowerCase()} and m.sent_at > ${since}))
+    limit 1`;
+  return !!r;
+}
+
 export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDeps) {
   if (await isWorkspacePaused(sql, workspaceId)) return; // durable stop: nothing is drafted while paused
-  // A follow-up is only prepared from a fresh view of the mailbox; if any account can't sync, wait.
-  const accounts = await sql`select id, email from email_accounts where workspace_id = ${workspaceId} and status = 'connected'`;
-  for (const a of accounts) {
-    try { await syncAccount(sql, workspaceId, a.id); } catch (e) {
-      throw new RetryLater(`Mailbox ${a.email} could not be synced (${(e as Error).message.slice(0, 120)}); follow-ups wait for a fresh sync`, 900);
-    }
-  }
-  const due = await sql`select f.*, d.recipient_email_normalized, s.provider_thread_id, s.subject, t.id as thread_id
+  const due = await sql`select f.*, d.recipient_email_normalized, s.provider_thread_id, s.subject, s.sent_at as first_sent_at, s.email_account_id, a.email as account_email, a.status as account_status,
+      t.id as thread_id
     from follow_up_tasks f join email_drafts d on d.id = f.original_draft_id
-    left join sent_messages s on s.draft_id = d.id left join email_threads t on t.provider_thread_id = s.provider_thread_id
-    where f.workspace_id = ${workspaceId} and f.status = 'pending' and f.due_at <= now() limit 10`;
+    left join sent_messages s on s.draft_id = d.id and s.workspace_id = f.workspace_id
+    left join email_accounts a on a.id = s.email_account_id
+    left join email_threads t on t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id
+    where f.workspace_id = ${workspaceId} and f.status = 'pending' and f.due_at <= now() order by f.due_at limit 10`;
+  const fresh = new Map<string, string | null>(); // account id → null when synced now, else why not
+  const blocked = async (f: (typeof due)[number], why: string) => {
+    const note = `Follow-up waiting: ${why}`;
+    const [pc] = await sql`update project_contacts set next_action = ${note}, updated_at = now() where project_id = ${f.project_id} and contact_id = ${f.contact_id} and next_action is distinct from ${note} returning contact_id`;
+    if (pc) await notify(sql, { workspaceId, kind: "followup", title: "A follow-up is waiting on your mailbox", body: why, link: "/settings" });
+  };
   for (const f of due) {
-    const [reply] = f.thread_id ? await sql`select classification from email_messages where thread_id = ${f.thread_id} and direction = 'inbound' limit 1` : [];
+    if (!f.thread_id || !f.email_account_id) {
+      await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'Original message not found' where id = ${f.id}`;
+      continue;
+    }
+    if (f.account_status !== "connected") { await blocked(f, `${f.account_email} needs reconnecting, so Atlas can't check whether they replied.`); continue; }
+    if (!fresh.has(f.email_account_id)) {
+      try { await syncAccount(sql, workspaceId, f.email_account_id); fresh.set(f.email_account_id, null); }
+      catch (e) { fresh.set(f.email_account_id, `${f.account_email} could not be checked (${redact((e as Error).message).slice(0, 120)}).`); }
+    }
+    const why = fresh.get(f.email_account_id);
+    if (why) { await blocked(f, why); continue; }
+    const replied = await hasRepliedSince(sql, workspaceId, f.recipient_email_normalized, f.first_sent_at, f.thread_id);
     const [supp] = await sql`select 1 from contact_suppressions where workspace_id = ${workspaceId} and email_normalized = ${f.recipient_email_normalized}`;
-    const [prior] = await sql`select count(*)::int as n from email_drafts where workspace_id = ${workspaceId} and kind = 'follow_up' and recipient_email_normalized = ${f.recipient_email_normalized}`;
-    if (reply || supp || prior.n >= 1 || !f.thread_id) {
-      const reason = reply ? "Reply received" : supp ? "Recipient suppressed" : prior.n ? "A follow-up already exists" : "Original message not found";
+    // One follow-up per first email: counted on this thread, not across every conversation with the person.
+    const [prior] = await sql`select count(*)::int as n from email_drafts where workspace_id = ${workspaceId} and kind = 'follow_up' and reply_to_thread_id = ${f.thread_id}`;
+    if (replied || supp || prior.n >= 1) {
+      const reason = replied ? "Reply received" : supp ? "Recipient suppressed" : "A follow-up already exists";
       await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = ${reason} where id = ${f.id}`;
       continue;
     }
