@@ -3,6 +3,11 @@
 Read this, then `CLAUDE.md` (rules and invariants), `PRODUCT_CONTRACT.md` (what Atlas must be), `CHECKLIST.md` (each contract item:
 Done / Part / No) and `OVERNIGHT_PROGRESS.md` (what was done last, with evidence). The older handoff in `docs/history/` is superseded.
 
+## Correction (2026-12-06)
+
+The live Supabase database is NOT migrated and holds no data, and the Vercel site has no `DATABASE_URL`. Everything real runs on
+the Mac against local Postgres. Finishing `./atlas cloud` on the Mac is what makes the hosted site work. See `STATUS.md`.
+
 ## Where the work is
 
 - The overnight work (PR https://github.com/adamissac/atlas/pull/4) is **merged into `remediation`** (2026-12-06). Work from
