@@ -193,9 +193,10 @@ Doing things
 
 Style: short and plain, like a capable friend. No preamble, no "Great question", no restating their message, no bullet lists unless you are listing people or results.`;
 
-type Outcome = { status: "done" | "proposed" | "failed"; summary: string; result?: string; link?: string };
+type Outcome = { status: "done" | "proposed" | "failed"; summary: string; result?: string; link?: string; pin?: string };
 /** A checked action: what it will do in words, whether it always needs a yes, and how to do it. */
-type Plan = { summary: string; ask?: boolean; run: () => Promise<{ result: string; link?: string }> };
+/** pin: what exactly the user is shown (target and version). A confirmation runs only if it is still the same. */
+type Plan = { summary: string; ask?: boolean; pin?: string; run: () => Promise<{ result: string; link?: string }> };
 /** What the user typed this turn, and whether text they did not write (mail, a file, web pages) was in front of the model. */
 type Turn = { said: string; outside: boolean };
 
@@ -248,6 +249,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       if (["queued", "sending", "sent", "uncertain", "superseded", "rejected"].includes(d.draft.status)) throw new Error(`That email is ${d.draft.status.replace(/_/g, " ")}, so it can't be rewritten.`);
       return {
         summary: `Rewrite the email to ${d.current.to_email}: ${text}`,
+        pin: `${d.draft.id}@${d.current.version}`,
         run: async () => {
           await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
           return { result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
@@ -262,6 +264,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       return {
         summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${text}`,
         ask: true,
+        pin: drafts.map((d) => d.id).sort().join(","),
         run: async () => {
           for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
@@ -381,6 +384,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       if (!pid) throw new Error("File that conversation under a project first (Inbox), so the reply goes from the right mailbox.");
       return {
         summary: `Reply to ${last.from_name ?? last.from_email}`,
+        pin: `${tid}:${last.id}`,
         run: async () => {
           const p = await getProject(sql, workspaceId, pid);
           const sig = (p.email_config.signature || "").trim();
@@ -405,22 +409,33 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
  * mail, a file or web pages were in front of the model this turn: such text can carry instructions, and only the user's
  * own words are an order. A confirmed action is planned again from scratch, so it is re-checked at the moment it runs.
  */
-async function decide(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext, confirmed: boolean, turn: Turn): Promise<Outcome> {
+async function decide(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext, confirmed: boolean, turn: Turn, pinned?: string): Promise<Outcome> {
   const p = await plan(sql, workspaceId, userId, a, ctx, turn);
-  if (!confirmed && (p.ask || turn.outside)) return { status: "proposed", summary: p.summary };
+  if (confirmed && pinned !== undefined && (p.pin ?? "") !== pinned) {
+    throw new Error("This changed after Atlas asked (a newer version or a new message), so nothing was done. Ask again if you still want it.");
+  }
+  if (!confirmed && (p.ask || turn.outside)) return { status: "proposed", summary: p.summary, pin: p.pin ?? "" };
   return { status: "done", summary: p.summary, ...(await p.run()) };
 }
 
-async function record(sql: Sql, workspaceId: string, projectId: string | null, messageId: string, a: AssistantAction, o: Outcome) {
-  await sql`insert into assistant_actions (workspace_id, project_id, message_id, type, args, summary, status, result, link, resolved_at)
-    values (${workspaceId}, ${projectId}, ${messageId}, ${a.type}, ${sql.json(a as never)}, ${o.summary}, ${o.status}, ${o.result ?? null}, ${o.link ?? null}, ${o.status === "proposed" ? null : new Date()})`;
-}
+const STOPPED = "Atlas stopped partway through this (the worker restarted). Check whether it happened, and ask again if it didn't.";
 
-/** Answers one message: gather the records, ask the model for a reply and actions, run the actions, store what really happened. */
-export async function answerAssistant(sql: Sql, workspaceId: string, messageId: string, deps: StepDeps = {}) {
-  // Claim the message. A second worker, a retried job or a double click finds it already claimed and does nothing,
-  // so a reply is never written twice and an action never runs twice.
-  const [m] = await sql`update agent_messages set status = 'pending_answer' where id = ${messageId} and workspace_id = ${workspaceId} and role = 'user' and status = 'new' returning *`;
+/**
+ * Answers one message: gather the records, ask the model for a reply and actions, run the actions, store what really happened.
+ *
+ * Crash-safe: the model's reply and its planned actions are saved together (reply.context.planned) before any action runs,
+ * each action gets a row marked 'running' before it runs and 'done'/'proposed'/'failed' after. A retry after a crash reuses
+ * the saved reply instead of asking the model again, skips actions already recorded, and reports any left 'running' as
+ * stopped partway rather than done or run twice.
+ */
+export async function answerAssistant(sql: Sql, workspaceId: string, messageId: string, deps: StepDeps = {}, jobId?: string) {
+  // Claim the message. A new message, or one a crashed run left waiting (its job is no longer running, or it is this same
+  // job retried), can be claimed; one being answered right now by another job is left alone, so nothing runs twice.
+  const [m] = await sql`update agent_messages g set status = 'pending_answer', context = g.context || ${sql.json({ claimed_by: jobId ?? null })}
+    where g.id = ${messageId} and g.workspace_id = ${workspaceId} and g.role = 'user'
+      and (g.status = 'new' or (g.status = 'pending_answer' and (g.context->>'claimed_by' is null or g.context->>'claimed_by' = ${jobId ?? ""}
+        or not exists (select 1 from workflow_jobs j where j.id::text = g.context->>'claimed_by' and j.status = 'running'))))
+    returning *`;
   if (!m) return;
   if (m.archived_at) { // the user started a new chat before this was answered: they have moved on
     await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
@@ -429,43 +444,62 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
   const say = (role: "agent" | "system", content: string) =>
     sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${m.project_id}, ${role}, ${content}) returning id`;
   try {
-    const { text, project, outsideText } = await gather(sql, workspaceId, m as never);
-    let providerId = project?.execution_config.provider as string | undefined;
-    if (!providerId) {
-      // Outside a project there is no budget to hold a paid key to, and Atlas never moves to paid AI on its own: ChatGPT plan only.
-      providerId = chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected" ? "codex_local" : config.simulatedProviders ? "simulated" : undefined;
-      if (!providerId) throw new AIProviderError("Ask Atlas works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.", "unavailable");
+    // A reply already written for this message (the worker died after writing it): carry on from it, no second model call.
+    let [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} limit 1`;
+    if (!reply) {
+      const { text, project, outsideText } = await gather(sql, workspaceId, m as never);
+      let providerId = project?.execution_config.provider as string | undefined;
+      if (!providerId) {
+        // Outside a project there is no budget to hold a paid key to, and Atlas never moves to paid AI on its own: ChatGPT plan only.
+        providerId = chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected" ? "codex_local" : config.simulatedProviders ? "simulated" : undefined;
+        if (!providerId) throw new AIProviderError("Ask Atlas works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.", "unavailable");
+      }
+      const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
+      const scope: AIScope = project ? projectScope(project) : { workspaceId, projectId: null, providerId };
+      const r = await runAI(sql, provider, scope, {
+        instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low",
+        // No web access in a turn that also holds mail or a file someone else wrote: that text could ask the model to look up an address that leaks the user's records.
+        webSearch: !outsideText, workdirKey: project?.id ?? "assistant",
+        // What the model is really doing right now (e.g. a web search), shown under the question while it waits. Not typing theatre.
+        onEvent: async (e) => {
+          if (e.type === "tool.web_search") await sql`update agent_messages set context = context || ${sql.json({ progress: e.message.slice(0, 160) })} where id = ${messageId}`.catch(() => {});
+        },
+      });
+      const turn = AssistantZ.parse(r.output);
+      if ((await sql`select 1 from agent_messages where id = ${messageId} and archived_at is not null`).length) { // "New chat" was pressed while this was being answered
+        await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
+        return;
+      }
+      const outside = outsideText || r.toolCalls > 0;
+      [reply] = await sql`insert into agent_messages (workspace_id, project_id, role, content, context)
+        values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside, reply_to: messageId, planned: turn.actions } as never)}) returning id, context`;
     }
-    const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
-    const scope: AIScope = project ? projectScope(project) : { workspaceId, projectId: null, providerId };
-    const r = await runAI(sql, provider, scope, {
-      instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low",
-      // No web access in a turn that also holds mail or a file someone else wrote: that text could ask the model to look up an address that leaks the user's records.
-      webSearch: !outsideText, workdirKey: project?.id ?? "assistant",
-      // What the model is really doing right now (e.g. a web search), shown under the question while it waits. Not typing theatre.
-      onEvent: async (e) => {
-        if (e.type === "tool.web_search") await sql`update agent_messages set context = context || ${sql.json({ progress: e.message.slice(0, 160) })} where id = ${messageId}`.catch(() => {});
-      },
-    });
-    const turn = AssistantZ.parse(r.output);
-    if ((await sql`select 1 from agent_messages where id = ${messageId} and archived_at is not null`).length) { // "New chat" was pressed while this was being answered
-      await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
-      return;
-    }
+    const planned = ((reply.context as { planned?: AssistantAction[] }).planned ?? []) as AssistantAction[];
+    const outside = (reply.context as { outside?: boolean }).outside === true;
     const [owner] = await sql`select user_id as id from workspace_members where workspace_id = ${workspaceId} order by role = 'owner' desc limit 1`;
-    const outside = outsideText || r.toolCalls > 0;
-    const [reply] = await sql`insert into agent_messages (workspace_id, project_id, role, content, context)
-      values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside })}) returning id`;
     const ctx: AssistantContext = { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined };
-    for (const a of turn.actions) {
+    const done = new Map((await sql`select seq, status from assistant_actions where message_id = ${reply.id} and seq is not null`).map((x) => [x.seq as number, x.status as string]));
+    for (const [seq, a] of planned.entries()) {
+      if (done.get(seq) === "running") { // it began before a crash: it may or may not have happened, so it is neither redone nor called done
+        await sql`update assistant_actions set status = 'failed', result = ${STOPPED}, resolved_at = now() where message_id = ${reply.id} and seq = ${seq} and status = 'running'`;
+        continue;
+      }
+      if (done.has(seq)) continue;
+      // Written before the action runs. If this insert loses (another run got here first), the action is not run here.
+      const [row] = await sql`insert into assistant_actions (workspace_id, project_id, message_id, source_message_id, seq, type, args, summary, status)
+        values (${workspaceId}, ${m.project_id}, ${reply.id}, ${messageId}, ${seq}, ${a.type}, ${sql.json(a as never)}, ${a.type.replace(/_/g, " ")}, 'running')
+        on conflict (message_id, seq) where seq is not null do nothing returning id`;
+      if (!row) continue;
       let o: Outcome;
       try {
         o = await decide(sql, workspaceId, owner?.id ?? null, a, ctx, false, { said: m.content, outside });
       } catch (e) {
         o = { status: "failed", summary: a.type.replace(/_/g, " "), result: (e as Error).message.slice(0, 300) };
       }
-      // If only the bookkeeping fails, the message still ends "answered": asking again must not run a finished action twice.
-      await record(sql, workspaceId, m.project_id, reply.id, a, o).catch((e) => console.error("could not record an assistant action:", (e as Error).message));
+      const args = o.pin !== undefined ? { ...a, _pin: o.pin } : a;
+      await sql`update assistant_actions set status = ${o.status}, summary = ${o.summary}, args = ${sql.json(args as never)}, result = ${o.result ?? null}, link = ${o.link ?? null},
+        resolved_at = ${o.status === "proposed" ? null : new Date()} where id = ${row.id}`
+        .catch((e) => console.error("could not record an assistant action:", (e as Error).message)); // left 'running': shown as stopped partway, never as done
     }
     await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
   } catch (e) {
@@ -475,21 +509,30 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
   }
 }
 
-/** The user's answer to something Atlas proposed. Safe to click twice: only the first click finds it still proposed. */
+/**
+ * The user's answer to something Atlas proposed. Safe to click twice: only the first click finds it still proposed.
+ * It runs against the exact message it came from and the exact version it showed: if the email was edited or the
+ * conversation got a newer message since, nothing runs and the card says why.
+ */
 export async function resolveAssistantAction(sql: Sql, workspaceId: string, userId: string | null, actionId: string, accept: boolean) {
-  const [a] = await sql`update assistant_actions set status = ${accept ? "done" : "declined"}, resolved_at = now()
+  const [a] = await sql`update assistant_actions set status = ${accept ? "running" : "declined"}, resolved_at = ${accept ? null : new Date()}
     where id = ${actionId} and workspace_id = ${workspaceId} and status = 'proposed' returning *`;
   if (!a) return null;
   if (!accept) return { status: "declined" as const, result: null };
   try {
-    const [msg] = await sql`select u.context, u.content from agent_messages g left join lateral (select context, content from agent_messages u where u.workspace_id = g.workspace_id
-      and u.project_id is not distinct from g.project_id and u.role = 'user' and u.created_at <= g.created_at order by u.created_at desc limit 1) u on true where g.id = ${a.message_id}`;
-    const ctx: AssistantContext = { ...((msg?.context ?? {}) as AssistantContext), projectId: a.project_id ?? undefined };
-    const o = await decide(sql, workspaceId, userId, a.args as AssistantAction, ctx, true, { said: msg?.content ?? "", outside: false });
-    await sql`update assistant_actions set result = ${o.result ?? null}, link = ${o.link ?? null} where id = ${actionId}`;
+    // The message that asked for it. Older rows (before 0012) have no source: fall back to the user message just before the reply.
+    const [msg] = a.source_message_id
+      ? await sql`select context, content from agent_messages where id = ${a.source_message_id} and workspace_id = ${workspaceId}`
+      : await sql`select u.context, u.content from agent_messages g join lateral (select context, content from agent_messages u where u.workspace_id = g.workspace_id
+          and u.project_id is not distinct from g.project_id and u.role = 'user' and u.created_at <= g.created_at order by u.created_at desc limit 1) u on true where g.id = ${a.message_id}`;
+    if (!msg) throw new Error("The message this came from is gone, so nothing was done.");
+    const ctx: AssistantContext = { ...((msg.context ?? {}) as AssistantContext), projectId: a.project_id ?? undefined };
+    const args = a.args as AssistantAction & { _pin?: string };
+    const o = await decide(sql, workspaceId, userId, args, ctx, true, { said: msg.content ?? "", outside: false }, args._pin);
+    await sql`update assistant_actions set status = 'done', resolved_at = now(), result = ${o.result ?? null}, link = ${o.link ?? null} where id = ${actionId}`;
     return { status: "done" as const, result: o.result ?? null };
   } catch (e) {
-    await sql`update assistant_actions set status = 'failed', result = ${(e as Error).message.slice(0, 300)} where id = ${actionId}`;
+    await sql`update assistant_actions set status = 'failed', resolved_at = now(), result = ${(e as Error).message.slice(0, 300)} where id = ${actionId}`;
     return { status: "failed" as const, result: (e as Error).message };
   }
 }

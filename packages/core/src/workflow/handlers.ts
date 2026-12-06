@@ -71,7 +71,7 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return;
     }
     case "agent.chat":
-      return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps);
+      return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps, job.id);
     case "intro.draft":
       await draftIntro(sql, job.workspace_id, job.project_id!, job.payload.targetId as string, job.payload.connectorId as string, deps);
       return;

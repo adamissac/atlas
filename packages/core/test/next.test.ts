@@ -4,7 +4,11 @@ import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
 import { getRequiredAttachments, uploadDocument } from "../src/domain/documents";
 import { createProjectFromBrief, interpretProject, readUnderstanding, requestStart, wantsResumeAttached, wantsStart } from "../src/domain/interpret";
+import { addDraftVersion, createDraft, type Validation } from "../src/domain/drafts";
 import { getProject } from "../src/domain/projects";
+import { SimulatedProvider } from "../src/ai/simulated";
+import type { AIProvider } from "../src/ai/provider";
+import { answerAssistant, postAssistantMessage, resolveAssistantAction } from "../src/workflow/assistant";
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { freshDb } from "./helpers";
 
@@ -120,5 +124,112 @@ describe("P0-3 Start does not race the reading", () => {
     await clearJobs();
     expect(await requestStart(sql, ws, id)).toBe("started");
     await clearJobs();
+  });
+});
+
+describe("P0-4/5 Ask Atlas survives a crash and confirms exactly what it showed", () => {
+  let calls = 0;
+  const counting = new Proxy(new SimulatedProvider(), {
+    get(t, k) {
+      const v = Reflect.get(t, k);
+      return k === "run" ? (...a: unknown[]) => { calls++; return (v as (...x: unknown[]) => unknown).apply(t, a); } : typeof v === "function" ? v.bind(t) : v;
+    },
+  }) as unknown as AIProvider;
+  const memories = (text: string) => sql`select 1 from profile_facts where workspace_id = ${ws} and value ilike ${"%" + text + "%"}`;
+  const post = async (text: string, context = {}) => {
+    const id = await postAssistantMessage(sql, ws, text, context);
+    await clearJobs();
+    return id;
+  };
+  const status = async (id: string) => (await sql`select status from agent_messages where id = ${id}`)[0].status as string;
+
+  it("crash after the claim: a later run answers it (it used to stay 'waiting' forever)", async () => {
+    const id = await post("remember that I like tea");
+    await sql`update agent_messages set status = 'pending_answer', context = context || '{"claimed_by":"00000000-0000-0000-0000-000000000001"}' where id = ${id}`;
+    await answerAssistant(sql, ws, id, { provider: counting }, "00000000-0000-0000-0000-000000000002");
+    expect(await status(id)).toBe("answered");
+    expect((await memories("I like tea")).length).toBe(1);
+  });
+
+  it("a message another running job is answering is left alone", async () => {
+    const id = await post("remember that I like coffee");
+    const [job] = await sql`insert into workflow_jobs (workspace_id, type, payload, status) values (${ws}, 'agent.chat', ${sql.json({ messageId: id })}, 'running') returning id`;
+    await sql`update agent_messages set status = 'pending_answer', context = context || ${sql.json({ claimed_by: job.id })} where id = ${id}`;
+    await answerAssistant(sql, ws, id, { provider: counting }, "00000000-0000-0000-0000-000000000003");
+    expect(await status(id)).toBe("pending_answer");
+    expect((await memories("I like coffee")).length).toBe(0);
+    await clearJobs();
+  });
+
+  it("crash after the model answered: the retry reuses the saved reply and runs each action once", async () => {
+    const id = await post("remember that I like oolong");
+    await sql`update agent_messages set status = 'pending_answer' where id = ${id}`;
+    await sql`insert into agent_messages (workspace_id, role, content, context) values (${ws}, 'agent', 'Saved.',
+      ${sql.json({ outside: false, reply_to: id, planned: [{ type: "remember_preference", target_id: null, text: "I like oolong", scope: "everywhere", explicit: true }] })})`;
+    calls = 0;
+    await answerAssistant(sql, ws, id, { provider: counting });
+    expect(calls).toBe(0); // no second model call
+    expect((await sql`select 1 from agent_messages where context->>'reply_to' = ${id}`).length).toBe(1); // no second reply
+    expect((await memories("I like oolong")).length).toBe(1);
+    await sql`update agent_messages set status = 'new' where id = ${id}`; // "Ask again" pressed anyway
+    await answerAssistant(sql, ws, id, { provider: counting });
+    expect((await memories("I like oolong")).length).toBe(1);
+    expect((await sql`select 1 from assistant_actions a join agent_messages g on g.id = a.message_id where g.context->>'reply_to' = ${id}`).length).toBe(1);
+  });
+
+  it("crash in the middle of an action: it is reported as stopped partway, never as done and never run twice", async () => {
+    const id = await post("remember that I like matcha");
+    await sql`update agent_messages set status = 'pending_answer' where id = ${id}`;
+    const [reply] = await sql`insert into agent_messages (workspace_id, role, content, context) values (${ws}, 'agent', 'Saved.',
+      ${sql.json({ outside: false, reply_to: id, planned: [{ type: "remember_preference", target_id: null, text: "I like matcha", scope: "everywhere", explicit: true }] })}) returning id`;
+    await sql`insert into assistant_actions (workspace_id, message_id, source_message_id, seq, type, summary, status) values (${ws}, ${reply.id}, ${id}, 0, 'remember_preference', 'x', 'running')`;
+    await answerAssistant(sql, ws, id, { provider: counting });
+    const [a] = await sql`select status, result from assistant_actions where message_id = ${reply.id}`;
+    expect(a.status).toBe("failed");
+    expect(a.result).toMatch(/stopped partway/);
+    expect((await memories("I like matcha")).length).toBe(0);
+    expect(await status(id)).toBe("answered");
+  });
+
+  it("a double click on Yes does it once", async () => {
+    const id = await post("note");
+    const [reply] = await sql`insert into agent_messages (workspace_id, role, content, context) values (${ws}, 'agent', 'Shall I?', ${sql.json({ reply_to: id })}) returning id`;
+    const [p] = await sql`insert into assistant_actions (workspace_id, message_id, source_message_id, seq, type, args, summary, status)
+      values (${ws}, ${reply.id}, ${id}, 0, 'remember_preference', ${sql.json({ type: "remember_preference", target_id: null, text: "I like rooibos", scope: "everywhere", explicit: false, _pin: "" })}, 'Remember: I like rooibos', 'proposed') returning id`;
+    const r = await Promise.all([resolveAssistantAction(sql, ws, user, p.id, true), resolveAssistantAction(sql, ws, user, p.id, true)]);
+    expect(r.filter(Boolean)).toHaveLength(1);
+    expect(r.find(Boolean)?.status).toBe("done");
+    expect((await memories("I like rooibos")).length).toBe(1);
+  });
+
+  it("Yes on a rewrite runs on the email it was asked about, and refuses if that email changed since", async () => {
+    const proj = await createProjectFromBrief(sql, ws, user, "email professors about compilers");
+    await clearJobs();
+    const clean: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+    const mk = async (to: string) => (await createDraft(sql, { workspaceId: ws, projectId: proj, contactId: null, kind: "initial", to, subject: "Hi", body: "A short note. ".repeat(10), attachments: [], validation: clean, generatedBy: "ai" })).draftId;
+    const a = await mk("a@uni.example");
+    const b = await mk("b@uni.example");
+    const propose = async (draftId: string) => {
+      const id = await post("make it shorter", { projectId: proj, draftId });
+      await sql`update agent_messages set context = context || '{"outside":true}' where id = ${id}`;
+      await answerAssistant(sql, ws, id, { provider: counting });
+      const [row] = await sql`select a.id from assistant_actions a where a.source_message_id = ${id}`;
+      return row.id as string;
+    };
+    const regen = () => sql`select payload->>'draftId' as d from workflow_jobs where type = 'draft.regenerate' and status = 'queued'`;
+    // Proposed while looking at A; the user then opened B and asked something else. Yes still means A.
+    const pa = await propose(a);
+    await post("what's next?", { projectId: proj, draftId: b });
+    expect((await sql`select status from assistant_actions where id = ${pa}`)[0].status).toBe("proposed");
+    expect((await resolveAssistantAction(sql, ws, user, pa, true))?.status).toBe("done");
+    expect((await regen()).map((r) => r.d)).toEqual([a]);
+    await clearJobs();
+    // Proposed for B, then B was edited by hand: Yes does nothing and says why.
+    const pb = await propose(b);
+    await addDraftVersion(sql, ws, b, { subject: "Hi", body: "My own edit. ".repeat(10), generatedBy: "user", validation: clean });
+    const r = await resolveAssistantAction(sql, ws, user, pb, true);
+    expect(r?.status).toBe("failed");
+    expect(r?.result).toMatch(/changed after Atlas asked/);
+    expect(await regen()).toHaveLength(0);
   });
 });
