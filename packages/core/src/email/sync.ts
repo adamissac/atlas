@@ -218,8 +218,10 @@ async function associate(sql: Db, workspaceId: string, threadId: string, m: Prov
   return [];
 }
 
-/** Replies that mean "yes, let's talk". */
-export const SAID_YES = ["meeting_invitation", "interview_invitation", "positive_response", "interested"];
+/** Replies that mean "yes, let's talk": a call, a meeting or an interview. A friendly "interesting, thanks" is not a yes. */
+export const SAID_YES = ["meeting_invitation", "interview_invitation"];
+/** Replies that take a yes back. The latest reply in a conversation decides. */
+export const SAID_NO = ["rejection", "no_positions", "unsubscribe"];
 
 async function onInbound(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
   const sender = normalizeEmail(m.from);
@@ -233,6 +235,8 @@ async function onInbound(sql: Db, workspaceId: string, threadId: string, m: Prov
     }
     await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'Reply received' where contact_id = ${contact.contact_id} and status = 'pending'`;
     // They said yes: get a short brief ready before the call. Written on the worker; one per conversation.
+    // A later no takes the "said yes" off Home.
+    if (SAID_NO.includes(cls)) await sql`update notifications set read_at = now() where workspace_id = ${workspaceId} and kind = 'brief' and read_at is null and link = ${`/inbox?thread=${threadId}`}`;
     if (SAID_YES.includes(cls)) await enqueue(sql, { workspaceId, projectId: projectIds[0] ?? null, type: "brief.prepare", payload: { threadId }, idempotencyKey: `brief:${threadId}`, priority: 20, maxAttempts: 3 });
   }
   if (cls === "delivery_failure") {

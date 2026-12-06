@@ -7,7 +7,7 @@ import { getProject } from "../domain/projects";
 import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
 import { stripQuoted } from "../email/classify";
 import { normalizeEmail } from "../domain/normalize";
-import { SAID_YES } from "../email/sync";
+import { SAID_NO, SAID_YES } from "../email/sync";
 import type { StepDeps } from "./goal-loop";
 
 /**
@@ -49,7 +49,7 @@ ${msgs.map((m) => `${m.direction === "outbound" ? "User" : name}: ${stripQuoted(
   const r = await runAI(sql, provider, projectScope(project), {
     instructions: `${SECURITY_POLICY}
 
-The user has a call or meeting coming with this person. Write a brief they can read in thirty seconds.
+Write a brief the user can read in thirty seconds before talking to this person. Do not state a meeting time or say a meeting is arranged unless the conversation says so.
 - who: what this person does now, from the SOURCES and the conversation only. Two short sentences at most.
 - connect: one or two real links between the user's facts and their work. If there is none, return an empty list. Never invent.
 - questions: three short questions worth asking them, specific to their work and to what was said in the conversation.
@@ -63,7 +63,10 @@ The user has a call or meeting coming with this person. Write a brief they can r
   };
   await sql`insert into meeting_briefs (workspace_id, project_id, contact_id, thread_id, content) values (${workspaceId}, ${project.id}, ${c?.id ?? null}, ${threadId}, ${sql.json(brief as never)})
     on conflict (thread_id) do update set content = excluded.content, created_at = now()`;
-  const yes = msgs.some((m) => m.direction === "inbound" && SAID_YES.includes(String(m.classification)));
+  // Their latest real reply decides: a yes followed by "sorry, something came up" is not a yes.
+  // Only replies that say yes or no count; "Also, Tuesday works" keeps the yes.
+  const latest = msgs.find((m) => m.direction === "inbound" && [...SAID_YES, ...SAID_NO].includes(String(m.classification)));
+  const yes = SAID_YES.includes(String(latest?.classification));
   await emitEvent(sql, { workspaceId, projectId: project.id, type: "brief.ready", message: `Brief ready for ${name}`, metadata: { threadId } });
   await notify(sql, { workspaceId, kind: "brief", title: yes ? `${name} said yes` : `Brief for ${name}`, body: "Your brief is ready", link: `/inbox?thread=${threadId}` });
   return brief;

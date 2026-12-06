@@ -146,14 +146,14 @@ export async function createDraft(
   d: {
     workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply" | "intro";
     to: string; subject: string; body: string; attachments: { version_id: string; filename: string; mime_type: string; sha256: string }[];
-    validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null;
+    validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null; introForContactId?: string | null;
   },
 ) {
   await assertOutreachAllowed(sql, { workspaceId: d.workspaceId, projectId: d.projectId, email: d.to, contactId: d.contactId });
   try {
     return await sql.begin(async (tx) => {
-      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id)
-        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}) returning id`;
+      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id, intro_for_contact_id)
+        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}, ${d.introForContactId ?? null}) returning id`;
       const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256) });
       const [v] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
         values (${draft.id}, 1, ${d.to}, ${d.subject}, ${d.body}, ${hash}, ${tx.json(d.validation as never)}, ${d.rationale ?? null},

@@ -207,7 +207,8 @@ async function main() {
   end $$`);
   await page.goto(`${URL_}/projects/${outreach}?tab=results`);
   await main.locator("table tbody tr a").first().click();
-  await main.getByText("You know Kim Known").first().waitFor();
+  await main.getByText(/emailed back and forth with/).first().waitFor();
+  await main.getByText("Kim Known").first().waitFor();
   await main.getByRole("button", { name: "Write it" }).click();
   await main.getByText(/Writing it/).first().waitFor();
   for (let i = 0; i < 30 && !(await page.getByText("Kim Known").count()); i++) { await page.waitForTimeout(1500); await page.goto(`${URL_}/approvals`); }
@@ -246,12 +247,12 @@ async function main() {
     end loop;
   end $$`);
   await page.goto(URL_);
-  await main.getByText("Short emails get answered more.").first().waitFor();
+  await main.getByText("So far, your shorter emails got more answers.").first().waitFor();
   await main.getByText("Under 120 words: 4 of 6 answered. Longer: 1 of 6.").first().waitFor();
   await main.getByRole("button", { name: "Do this from now on" }).click();
-  await main.getByText("Short emails get answered more.").first().waitFor({ state: "detached" }); // taken: the card leaves
+  await main.getByText("So far, your shorter emails got more answers.").first().waitFor({ state: "detached" }); // taken: the card leaves
   await page.reload();
-  ok((await main.getByText("Short emails get answered more.").count()) === 0, "a suggestion already taken should not come back");
+  ok((await main.getByText("So far, your shorter emails got more answers.").count()) === 0, "a suggestion already taken should not come back");
   await page.goto(`${URL_}/profile`);
   await main.getByText("Keep first emails under 120 words.").first().waitFor();
 

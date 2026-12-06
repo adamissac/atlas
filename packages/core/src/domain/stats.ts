@@ -26,20 +26,21 @@ export async function overviewStats(sql: Db, workspaceId: string) {
 }
 
 type Side = { label: string; answered: number; sent: number };
-export type ReplyInsight = { key: string; title: string; a: Side; b: Side; rule: string };
+/** caveat: what the numbers can't say (few emails, different people), always shown with them. */
+export type ReplyInsight = { key: string; title: string; a: Side; b: Side; rule: string; caveat: string };
 
 /** What can be read off a first email, each with the words to say it either way round. */
 const TRAITS: { key: string; has: (e: { words: number; subject: string; namedWork: boolean }) => boolean; yes: string; no: string;
   win: { title: string; rule: string }; lose: { title: string; rule: string } }[] = [
   { key: "short", has: (e) => e.words <= 120, yes: "Under 120 words", no: "Longer",
-    win: { title: "Short emails get answered more.", rule: "Keep first emails under 120 words." },
-    lose: { title: "Longer emails get answered more.", rule: "First emails may run past 120 words when there is something real to say." } },
+    win: { title: "So far, your shorter emails got more answers.", rule: "Keep first emails under 120 words." },
+    lose: { title: "So far, your longer emails got more answers.", rule: "First emails may run past 120 words when there is something real to say." } },
   { key: "question_subject", has: (e) => /\?\s*$/.test(e.subject), yes: "Question as subject", no: "Other subjects",
-    win: { title: "A question as the subject gets more answers.", rule: "Make the subject of first emails a short, specific question." },
-    lose: { title: "Plain subjects get more answers.", rule: "Give first emails a plain, specific subject, not a question." } },
+    win: { title: "So far, a question as the subject got more answers.", rule: "Make the subject of first emails a short, specific question." },
+    lose: { title: "So far, plain subjects got more answers.", rule: "Give first emails a plain, specific subject, not a question." } },
   { key: "named_work", has: (e) => e.namedWork, yes: "Named their work", no: "Didn't",
-    win: { title: "Naming their work gets more answers.", rule: "In first emails, name one specific piece of the person's work." },
-    lose: { title: "Getting to the point gets more answers.", rule: "In first emails, get to the ask quickly instead of describing their work." } },
+    win: { title: "So far, naming their work went with more answers.", rule: "In first emails, name one specific piece of the person's work." },
+    lose: { title: "So far, getting to the point went with more answers.", rule: "In first emails, get to the ask quickly instead of describing their work." } },
 ];
 
 /**
@@ -70,8 +71,11 @@ export async function replyInsight(sql: Db, workspaceId: string): Promise<ReplyI
     if (Math.abs(diff) < 0.2) continue;
     const say = diff > 0 ? t.win : t.lose;
     if (taken.has(say.rule.toLowerCase())) continue;
-    if (!best || Math.abs(diff) > best.gap) best = { key: t.key, title: say.title, rule: say.rule, a: diff > 0 ? a : b, b: diff > 0 ? b : a, gap: Math.abs(diff) };
+    if (!best || Math.abs(diff) > best.gap) best = { key: t.key, title: say.title, rule: say.rule, a: diff > 0 ? a : b, b: diff > 0 ? b : a, gap: Math.abs(diff), caveat: "" };
   }
   if (!best) return null;
-  return { key: best.key, title: best.title, rule: best.rule, a: best.a, b: best.b };
+  const total = best.a.sent + best.b.sent;
+  // Observed, not proven: the groups went to different people at different times. With few emails it may be chance.
+  const caveat = total < 40 ? `Only ${total} emails, and they went to different people, so this may be chance.` : "They went to different people, so this shows what went together, not what caused it.";
+  return { key: best.key, title: best.title, rule: best.rule, a: best.a, b: best.b, caveat };
 }

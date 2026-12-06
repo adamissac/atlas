@@ -195,9 +195,11 @@ export async function warmPaths(sql: Db, workspaceId: string, contactId: string)
     where a.workspace_id = ${workspaceId} and c.workspace_id = ${workspaceId} and a.contact_id <> ${contactId} and c.merged_into is null`;
   if (!people.length) return [];
   const byEmail = new Map(people.filter((p) => !own.has(p.email_normalized)).map((p) => [p.email_normalized, p]));
+  // Auto-replies and bounces are not someone writing back.
   const mail = await sql<{ thread_id: string; direction: string; from_email: string; to_emails: string[]; cc_emails: string[]; sent_at: Date }[]>`
     select thread_id, direction, from_email, to_emails, cc_emails, sent_at from email_messages
-    where workspace_id = ${workspaceId} and is_draft = false order by sent_at desc limit 5000`;
+    where workspace_id = ${workspaceId} and is_draft = false and coalesce(classification, '') not in ('automatic_response', 'delivery_failure')
+    order by sent_at desc limit 5000`;
   const stats = new Map<string, { wrote: number; heard: number; last: Date }>();
   const threadsOf = new Map<string, Set<string>>(); // thread → everyone on it
   for (const m of mail) {

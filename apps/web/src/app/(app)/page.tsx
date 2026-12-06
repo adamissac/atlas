@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_YES, workerStatus } from "@atlas/core";
+import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
 import { insightAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
@@ -31,10 +31,10 @@ export default async function HomePage() {
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
     replyInsight(sql, s.workspaceId),
-    // Briefs from the last week, for conversations where they said yes.
+    // Briefs from the last week, where their latest reply still says yes to a call or interview (a later "sorry, can't" wins).
     sql<{ thread_id: string; name: string }[]>`select b.thread_id, coalesce(c.full_name, 'They') as name from meeting_briefs b left join contacts c on c.id = b.contact_id
       where b.workspace_id = ${s.workspaceId} and b.created_at > now() - interval '7 days'
-        and exists (select 1 from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql(SAID_YES)})
+        and (select m.classification from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql([...SAID_YES, ...SAID_NO])} order by m.sent_at desc limit 1) in ${sql(SAID_YES)}
       order by b.created_at desc limit 3`,
   ]);
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
@@ -100,6 +100,7 @@ export default async function HomePage() {
         <Card className="mt-3 p-4 text-[13px]">
           <p className="font-medium">{insight.title}</p>
           <p className="mt-1 text-muted">{insight.a.label}: {insight.a.answered} of {insight.a.sent} answered. {insight.b.label}: {insight.b.answered} of {insight.b.sent}.</p>
+          <p className="mt-1 text-xs text-muted">{insight.caveat}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <ActionButton action={insightAction} hidden={{ key: insight.key, op: "take" }} variant="primary">Do this from now on</ActionButton>
             <ActionButton action={insightAction} hidden={{ key: insight.key, op: "dismiss" }} variant="ghost">Not now</ActionButton>

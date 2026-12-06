@@ -263,7 +263,7 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
   // Someone the owner already knows who is linked to this person: one line, only when there is one, and not again once asked.
   const [intro] = await core.db()`select d.id, c.full_name from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
     where d.workspace_id = ${ws} and d.project_id = ${id} and d.kind = 'intro' and d.status not in ('rejected', 'superseded', 'failed') and v.body_text ilike ${"%" + r.contact_name + "%"} order by d.created_at desc limit 1`;
-  const known = intro || r.next_action?.startsWith("Intro asked of") ? undefined : (await core.warmPaths(core.db(), ws, r.contact_id))[0];
+  const known = intro || r.next_action?.startsWith("Intro ask") ? undefined : (await core.warmPaths(core.db(), ws, r.contact_id))[0];
   return (
     <div className="space-y-4">
       <Card>
@@ -278,11 +278,11 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
             </ActionForm>
           )}
           {intro && (
-            <p className="rounded-md bg-panel-2 px-3 py-2">You know {intro.full_name}, so Atlas also wrote asking them for an intro. <Link href={`/approvals?draft=${intro.id}`} className="text-accent underline">Review it</Link></p>
+            <p className="rounded-md bg-panel-2 px-3 py-2">Atlas wrote {intro.full_name} asking for an intro. <Link href={`/approvals?draft=${intro.id}`} className="text-accent underline">Review it</Link></p>
           )}
           {known && (
             <div className="flex flex-wrap items-center gap-2 rounded-md bg-panel-2 px-3 py-2">
-              <span><span className="font-medium">You know {known.name}</span>{known.why === "same_place" ? ` at ${known.organization ?? r.institution ?? "the same place"}` : `, who has emailed with ${r.contact_name.split(" ")[0]}`}. Ask them for an intro?</span>
+              <span>You've emailed back and forth with <span className="font-medium">{known.name}</span>{known.why === "same_place" ? `, also at ${known.organization ?? r.institution ?? "the same place"}` : `, who was on a thread with ${r.contact_name.split(" ")[0]}`}. They might know {r.contact_name.split(" ")[0]}. Ask for an intro?</span>
               <ActionButton action={introAction} hidden={{ projectId: id, contactId: r.contact_id, connectorId: known.contactId }} variant="secondary">Write it</ActionButton>
             </div>
           )}
