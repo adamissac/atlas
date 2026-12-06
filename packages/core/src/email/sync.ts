@@ -6,6 +6,7 @@ import { getEmailAccount, markAccountError, providerFor } from "./accounts";
 import { CLASSIFICATION_LABEL, classifyMessage, POSITIVE } from "./classify";
 import type { EmailProvider, ProviderMessage } from "./types";
 import { ProviderError } from "./types";
+import { enqueue } from "../workflow/queue";
 
 /**
  * Mailbox synchronization. Privacy rule: Atlas stores only messages that are project-relevant —
@@ -217,6 +218,9 @@ async function associate(sql: Db, workspaceId: string, threadId: string, m: Prov
   return [];
 }
 
+/** Replies that mean "yes, let's talk". */
+export const SAID_YES = ["meeting_invitation", "interview_invitation", "positive_response", "interested"];
+
 async function onInbound(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
   const sender = normalizeEmail(m.from);
   const contact = (await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${sender}`)[0];
@@ -228,6 +232,8 @@ async function onInbound(sql: Db, workspaceId: string, threadId: string, m: Prov
         where project_id = ${p} and contact_id = ${contact.contact_id}`;
     }
     await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'Reply received' where contact_id = ${contact.contact_id} and status = 'pending'`;
+    // They said yes: get a short brief ready before the call. Written on the worker; one per conversation.
+    if (SAID_YES.includes(cls)) await enqueue(sql, { workspaceId, projectId: projectIds[0] ?? null, type: "brief.prepare", payload: { threadId }, idempotencyKey: `brief:${threadId}`, priority: 20, maxAttempts: 3 });
   }
   if (cls === "delivery_failure") {
     const bounced = m.bodyText.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)?.map(normalizeEmail) ?? [];

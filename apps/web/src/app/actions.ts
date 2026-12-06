@@ -406,6 +406,38 @@ export async function giveEmailAction(_: ActionState, fd: FormData) {
     return done(`Saved. Atlas writes ${name}'s email the next time this project runs`);
   });
 }
+/** Ask someone the owner knows for an intro: Atlas writes the email; it waits for approval like any other. */
+export async function introAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const targetId = s(fd, "contactId"), connectorId = s(fd, "connectorId"), projectId = s(fd, "projectId");
+    const [ok] = await db()`select 1 from project_contacts pc join projects p on p.id = pc.project_id where pc.project_id = ${projectId} and pc.contact_id = ${targetId} and p.workspace_id = ${ctx.workspaceId}`;
+    if (!ok || !(await core.warmPaths(db(), ctx.workspaceId, targetId)).some((w) => w.contactId === connectorId)) throw new Error("Atlas no longer sees a link between these two people.");
+    await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId, type: "intro.draft", payload: { targetId, connectorId }, idempotencyKey: `intro:${targetId}:${connectorId}:${new Date().toISOString().slice(0, 10)}`, priority: 10, maxAttempts: 2 });
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "contact.intro_requested", entity: "contact", entityId: targetId });
+    return done("Writing it. It shows in Inbox for your OK");
+  });
+}
+/** Make (or remake) the short brief for one conversation. */
+export async function briefAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const threadId = s(fd, "threadId");
+    const [t] = await db()`select id from email_threads where id = ${threadId} and workspace_id = ${ctx.workspaceId}`;
+    if (!t) throw new Error("Conversation not found");
+    await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "brief.prepare", payload: { threadId }, idempotencyKey: `brief:${threadId}:${Date.now()}`, priority: 10, maxAttempts: 2 });
+    return done("Writing your brief. It appears here in a minute");
+  });
+}
+/** The "what gets answers" card: take its rule, or wave it off. Either way it is not shown again. */
+export async function insightAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const insight = await core.replyInsight(db(), ctx.workspaceId);
+    if (!insight || insight.key !== s(fd, "key")) throw new Error("That suggestion has changed. Reload the page.");
+    const id = await core.remember(db(), ctx.workspaceId, { kind: "preference", text: insight.rule, source: "reply_numbers" });
+    if (s(fd, "op") === "dismiss") await db()`update profile_facts set enabled = false where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: s(fd, "op") === "dismiss" ? "memory.suggestion_dismissed" : "memory.suggestion_taken", entity: "profile_fact", entityId: id });
+    return done(s(fd, "op") === "dismiss" ? "OK" : "Saved. Atlas writes that way from now on");
+  });
+}
 export async function mergeContactsAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.mergeContacts(db(), ctx.workspaceId, s(fd, "into"), s(fd, "from"));

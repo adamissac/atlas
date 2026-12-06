@@ -45,6 +45,8 @@ export * from "./workflow/goal-loop";
 export * from "./workflow/handlers";
 export * from "./workflow/assistant";
 export * from "./workflow/learn";
+export * from "./workflow/intro";
+export * from "./workflow/brief";
 export * from "./workflow/run";
 export * from "./domain/policy";
 export * from "./ai/gate";

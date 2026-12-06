@@ -171,9 +171,22 @@ export const MemoryExtractSchemaJson = obj({
 });
 export const MemoryExtractZ = z.object({ items: z.array(z.object({ kind: z.enum(["fact", "preference"]), text: z.string().min(3).max(500) })).max(60) });
 
+/** A short brief for a call the recipient said yes to. Sources are picked by number from the list Atlas gives; the model adds no links. */
+export const MeetingBriefSchemaJson = obj({
+  who: { ...str, description: "who they are and what they work on now, at most two short sentences" },
+  connect: { type: "array", items: str, description: "one or two concrete links between the user's own facts and their work" },
+  questions: { type: "array", items: str, description: "three short, specific questions the user could ask them" },
+  sources: { type: "array", items: num, description: "numbers of the SOURCES the brief rests on" },
+});
+export const MeetingBriefZ = z.object({
+  who: z.string().min(3).max(500), connect: z.array(z.string().min(3).max(300)).max(2),
+  questions: z.array(z.string().min(3).max(300)).min(1).max(3), sources: z.array(z.number().int()).max(10),
+});
+export type MeetingBrief = { who: string; connect: string[]; questions: string[]; sources: { title: string; url: string }[] };
+
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
-  "add_note", "set_next_action", "remind_me", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+  "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
   actions: {

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
-import { assignThreadAction, createReplyDraftAction, emailAccountAction, markThreadReadAction } from "@/app/actions";
+import { assignThreadAction, createReplyDraftAction, emailAccountAction, briefAction, markThreadReadAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { OpenAsk } from "@/components/open-ask";
 import { Shown } from "@/components/selection";
@@ -94,18 +94,35 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
   const sql = core.db();
   const [t] = await sql`select t.*, a.email as account_email from email_threads t join email_accounts a on a.id = t.account_id where t.id = ${id} and t.workspace_id = ${ws}`;
   if (!t) return <Card><Empty title="Conversation not found" /></Card>;
-  const [messages, links] = await Promise.all([
+  const [messages, links, brief] = await Promise.all([
     sql`select * from email_messages where thread_id = ${id} order by sent_at`,
     sql`select l.*, p.title from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = ${id}`,
+    core.getBrief(sql, ws, id),
   ]);
   const linked = new Set(links.map((l) => l.project_id));
   const hasInbound = messages.some((m) => m.direction === "inbound");
   return (
     <div className="space-y-4">
+      {brief && (
+        <Card>
+          <details open className="group">
+            <summary className="cursor-pointer list-none px-4 py-3 text-[13px] font-semibold">Your brief</summary>
+            <div className="space-y-3 border-t border-line px-4 py-3 text-[13px]">
+              <p>{brief.who}</p>
+              {brief.connect.length > 0 && <div><div className="text-xs text-muted">How you connect</div><ul className="mt-1 list-disc space-y-1 pl-4">{brief.connect.map((c) => <li key={c}>{c}</li>)}</ul></div>}
+              <div><div className="text-xs text-muted">Ask them</div><ul className="mt-1 list-disc space-y-1 pl-4">{brief.questions.map((q) => <li key={q}>{q}</li>)}</ul></div>
+              {brief.sources.length > 0 && <p className="text-xs text-muted">{brief.sources.map((x, i) => <span key={x.url}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noreferrer" className="underline hover:text-accent">{x.title}</a></span>)}</p>}
+            </div>
+          </details>
+        </Card>
+      )}
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div><div className="text-[15px] font-semibold">{t.subject || "(no subject)"}</div><div className="text-xs text-muted">{messages.length} message{messages.length === 1 ? "" : "s"}</div></div>
-          {messages.some((m) => m.is_unread) && <ActionButton action={markThreadReadAction} hidden={{ threadId: id }} variant="ghost">Mark read</ActionButton>}
+          <div className="flex gap-2">
+            {!brief && hasInbound && linked.size > 0 && <ActionButton action={briefAction} hidden={{ threadId: id }} variant="ghost">Brief me</ActionButton>}
+            {messages.some((m) => m.is_unread) && <ActionButton action={markThreadReadAction} hidden={{ threadId: id }} variant="ghost">Mark read</ActionButton>}
+          </div>
         </div>
         {!messages.length && <p className="px-4 py-6 text-xs text-muted">Sent. The message shows up here after the next sync.</p>}
         <div className="divide-y divide-line">

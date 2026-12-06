@@ -37,7 +37,7 @@ export function validateDraftContent(input: {
   referenceTitles: string[];
   targetLength?: string;
   duplicate?: DuplicateCheck;
-  kind: "initial" | "follow_up" | "reply";
+  kind: "initial" | "follow_up" | "reply" | "intro";
   /** Profile facts the AI says it used. Omit for emails a person wrote. */
   senderFacts?: string[];
   /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
@@ -134,7 +134,7 @@ export class DuplicateDraftError extends Error {}
 export async function createDraft(
   sql: Sql,
   d: {
-    workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply";
+    workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply" | "intro";
     to: string; subject: string; body: string; attachments: { version_id: string; filename: string; mime_type: string; sha256: string }[];
     validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null;
   },

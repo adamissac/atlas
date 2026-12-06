@@ -13,6 +13,8 @@ import { syncAccount } from "../email/sync";
 import { enqueue, RetryLater, type Job } from "./queue";
 import { answerAssistant } from "./assistant";
 import { extractMemory, learnFromEdit } from "./learn";
+import { draftIntro } from "./intro";
+import { prepareBrief } from "./brief";
 import { interpretProject } from "../domain/interpret";
 import { runProjectStep, type StepDeps } from "./goal-loop";
 
@@ -68,6 +70,12 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
     }
     case "agent.chat":
       return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps);
+    case "intro.draft":
+      await draftIntro(sql, job.workspace_id, job.project_id!, job.payload.targetId as string, job.payload.connectorId as string, deps);
+      return;
+    case "brief.prepare":
+      await prepareBrief(sql, job.workspace_id, job.payload.threadId as string, deps);
+      return;
     case "project.interpret":
       return interpretProject(sql, job.workspace_id, job.project_id!, deps);
     default:
