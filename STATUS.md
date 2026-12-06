@@ -2,6 +2,15 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-06 (cloud session): **Correction to HANDOFF.md.** The Supabase project `ppzzydsceaimsivnzwyq` is empty (0
+  workspaces, migrations only up to 0006) and the Vercel site has no `DATABASE_URL` (every request fails with "DATABASE_URL is
+  not set" since 2026-12-03). The owner's real data is on the Mac's local Postgres, which the worker migrates on start. So
+  `./atlas cloud` was never finished; the hosted site does not work until it is. Intros are now also queued automatically
+  during a project run (next to the direct email; both wait for approval).
+- 2026-12-06 (cloud session): Three new things, each one line or card where the owner already is: "You know X. Ask them
+  for an intro?" on a person; a "what gets answers" card on Home from real reply counts; a short brief when someone says yes.
+  Migration 0011 (additive: `intro` draft kind, `meeting_briefs`). 182 tests and 22 e2e stages pass. Branch
+  `claude/brave-heisenberg-lkm53e`; not merged until 0011 is on the live database.
 - 2026-12-06 (cloud session): Independent review of the code after `09de838` done; two fixes (a reminder date that is not a
   real day is refused in plain words; the email diff no longer builds a huge table for very long emails), and a rejection
   stands even if offering its reason as a rule fails. 173 tests, lint, typecheck and `pnpm e2e` pass. PR #4 merged into

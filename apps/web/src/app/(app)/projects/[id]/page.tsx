@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { answerQuestionAction, bulkResultStatusAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -256,6 +256,10 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
 async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.TrackerRow }) {
   const claims = await core.db()`select id, claim, source_url, verification_status from research_claims where project_id = ${id} and contact_id = ${r.contact_id} and workspace_id = ${ws} order by retrieved_at limit 12`;
   const st = standing(r);
+  // Someone the owner already knows who is linked to this person: one line, only when there is one, and not again once asked.
+  const [intro] = await core.db()`select d.id, c.full_name from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
+    where d.workspace_id = ${ws} and d.project_id = ${id} and d.kind = 'intro' and d.status not in ('rejected', 'superseded', 'failed') and v.body_text ilike ${"%" + r.contact_name + "%"} order by d.created_at desc limit 1`;
+  const known = intro || r.next_action?.startsWith("Intro asked of") ? undefined : (await core.warmPaths(core.db(), ws, r.contact_id))[0];
   return (
     <div className="space-y-4">
       <Card>
@@ -268,6 +272,15 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
               <div className="min-w-0 flex-1 basis-48"><Input name="email" type="email" placeholder="their@email" aria-label="Their email address" required /></div>
               <Submit variant="secondary">Use this address</Submit>
             </ActionForm>
+          )}
+          {intro && (
+            <p className="rounded-md bg-panel-2 px-3 py-2">You know {intro.full_name}, so Atlas also wrote asking them for an intro. <Link href={`/approvals?draft=${intro.id}`} className="text-accent underline">Review it</Link></p>
+          )}
+          {known && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md bg-panel-2 px-3 py-2">
+              <span><span className="font-medium">You know {known.name}</span>{known.why === "same_place" ? ` at ${known.organization ?? r.institution ?? "the same place"}` : `, who has emailed with ${r.contact_name.split(" ")[0]}`}. Ask them for an intro?</span>
+              <ActionButton action={introAction} hidden={{ projectId: id, contactId: r.contact_id, connectorId: known.contactId }} variant="secondary">Write it</ActionButton>
+            </div>
           )}
           {r.alignment && <div><div className="text-xs text-muted">Why this person</div><p className="mt-1">{r.alignment}</p></div>}
           {claims.length > 0 && (

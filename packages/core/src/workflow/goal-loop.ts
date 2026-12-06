@@ -3,7 +3,7 @@ import { getProvider } from "../ai/registry";
 import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
 import { CandidateZ, EmailSchemaJson, EmailZ, FindingSourceZ, FindingsSchemaJson, FindingsZ, FindingZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../ai/types";
-import { linkProjectContact, upsertContact } from "../domain/contacts";
+import { linkProjectContact, upsertContact, warmPaths } from "../domain/contacts";
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
@@ -345,6 +345,13 @@ async function processCandidate(
 
   // ── PERSONALIZE ──
   if (project.execution_config.mode === "research_only") return setStage("skipped", {}, "Research-only project");
+  // Someone the owner already knows is linked to this person: the intro ask is written too, without being asked for.
+  // It waits for approval like every email. Even with no published address, an intro is a way in.
+  const known = (await warmPaths(sql, run.workspace_id, contactId))[0];
+  if (known) {
+    await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "intro.draft", payload: { targetId: contactId, connectorId: known.contactId },
+      idempotencyKey: `intro:${contactId}:${known.contactId}`, priority: 40, maxAttempts: 2 });
+  }
   if (!cand.email || v.email.status !== "verified") return setStage("skipped", {}, `No verified email (${v.email.detail})`);
   const label = (a: { provider: string; email: string }) => (a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`);
   const ready = o.accounts.filter((a) => a.status === "connected");

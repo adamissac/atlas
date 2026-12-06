@@ -115,6 +115,14 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 |---|---|---|
 | One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships, an apartment search, investor outreach (people found; no emails, because no investor published an address; you can now supply one you know). Recruiter project created from "like this but for recruiters" |
 
+## New in 2026-12-06 (cloud session; simulated mail and AI only, nothing checked on real mail yet)
+
+| Item | State | Evidence / gap |
+|---|---|---|
+| Someone you know (warm intro) | Part | A person shows "You know Dana Lee at Stanford. Ask them for an intro?" when the owner has mail both ways with someone at the same place (address domain or organization) or on a thread with them. While a project runs, Atlas writes that intro ask by itself, next to the direct email (both wait for approval); the person page links to it. "Write it" does the same by hand, and so does Ask Atlas. Only sees mail Atlas keeps; no LinkedIn or coauthor data |
+| What gets answers | Part | Home shows one finding (length, question subject, naming their work) only with 10+ first emails a week old, 5+ per side and a 20-point gap, in plain counts. "Do this from now on" saves the rule. Needs real sent mail to mean anything |
+| Brief when they say yes | Part | A yes reply (meeting, interview, positive) gets a brief: who, how you connect, three questions, links only from Atlas's own research. Shown on Home and above the conversation; "Brief me" on any linked conversation. No calendar times (Gmail is connected without calendar access) |
+
 ## Also found and fixed during the real runs
 
 - With the Codex CLI sign-in on a Mac that has its own MCP servers in `~/.codex/config.toml`, every research step was stopped as a

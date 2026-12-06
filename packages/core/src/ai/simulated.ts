@@ -116,6 +116,16 @@ export class SimulatedProvider implements AIProvider {
         tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
         assumptions: ["Simulated assumption"], question: null,
       };
+    } else if (req.schemaName === "intro_email") {
+      const to = req.input.match(/greet them by first name \((.+?)\)/)?.[1] ?? "there";
+      const target = req.input.match(/introduce the user to (.+?)(?: at |\.\n)/)?.[1] ?? "them";
+      output = {
+        subject: `Intro to ${target}?`,
+        body: `Hi ${to},\n\nI hope the semester is going well. I am hoping to learn more about ${target}'s work, since it lines up with a project I have been working on. Would you be open to introducing us? I can send you a two-line blurb to forward so it takes no time.\n\nThanks either way,`,
+        personalization_points: [], profile_facts_used: [], rationale: "Simulated intro ask for tests.",
+      };
+    } else if (req.schemaName === "meeting_brief") {
+      output = { who: "Simulated: works on training optimization (test data).", connect: ["Simulated link to your optimizer benchmarks"], questions: ["What are you working on now?", "What would help most this summer?", "Who else should I talk to?"], sources: [1, 99] };
     } else if (req.schemaName === "memory_extract") {
       output = { items: /sophomore/i.test(req.input) ? [{ kind: "fact", text: "Sophomore studying computer science" }, { kind: "preference", text: "Prefers short emails" }] : [] };
     } else if (req.schemaName === "edit_lesson") {
@@ -135,6 +145,7 @@ export class SimulatedProvider implements AIProvider {
         : /no follow.?up/i.test(last) ? [act("no_follow_up")]
         : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
         : /^remind me (\d{4}-\d{2}-\d{2})/i.test(last) ? [act("remind_me", last.match(/\d{4}-\d{2}-\d{2}/)![0])]
+        : /\bintro\b/i.test(last) ? [act("ask_for_intro")]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];
       output = { reply: `Simulated reply to: ${last}`, actions };

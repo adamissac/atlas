@@ -12,6 +12,8 @@ import { getCurrentPrompt, getProject, listProjects, type ProjectRow } from "../
 import { SECURITY_POLICY } from "../domain/prompt";
 import { keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
+import { warmPaths } from "../domain/contacts";
+import { replyInsight } from "../domain/stats";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
 import { pauseProject, startProject } from "./runs";
@@ -93,6 +95,8 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
       const claims = await sql`select claim, source_url, verification_status from research_claims where contact_id = ${c.contactId} order by retrieved_at desc limit 12`;
       const sent = await sql`select subject, sent_at from sent_messages where contact_id = ${c.contactId} order by sent_at desc limit 6`;
       selected.push(`PERSON ${p.full_name} (contact ${p.id}), ${[p.role, p.department, p.organization].filter(Boolean).join(", ")}\nInterests: ${(p.research_interests ?? []).join(", ")}\nWhat Atlas found:\n${claims.map((x) => `- ${x.claim} (${x.verification_status}; ${x.source_url})`).join("\n") || "(nothing recorded)"}\nEmails sent to them: ${sent.map((s) => `${day(s.sent_at)} “${s.subject}”`).join("; ") || "none"}`);
+      const known = await warmPaths(sql, workspaceId, p.id);
+      selected.push(`PEOPLE THE USER KNOWS WHO ARE LINKED TO ${p.full_name} (mail both ways; for ask_for_intro)\n${known.map((k) => `- ${k.name} (contact ${k.contactId}) ${k.why === "same_place" ? `at the same place${k.organization ? `, ${k.organization}` : ""}` : "was on a thread with them"}; ${k.messages} emails, last ${day(k.lastAt)}`).join("\n") || "(nobody)"}`);
     }
   }
   if (c.threadId) {
@@ -130,6 +134,9 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     ];
     out.push(`## FOUND BY SEARCHING FOR: ${terms.join(", ")}\n${hits.join("\n") || "(nothing matched)"}`);
   }
+
+  const insight = await replyInsight(sql, workspaceId);
+  out.push(`## WHAT GETS ANSWERS (from the user's sent first emails; counts only)\n${insight ? `${insight.title} ${insight.a.label}: ${insight.a.answered} of ${insight.a.sent} answered. ${insight.b.label}: ${insight.b.answered} of ${insight.b.sent}. Rule it suggests: ${insight.rule}` : "Not enough sent emails yet to tell, or no clear pattern. Say so; do not guess."}`);
 
   const memory = await retrieveMemory(sql, workspaceId, { projectId: m.project_id, focus: m.content, facts: 10, examples: 0 });
   out.push(`## WHAT ATLAS REMEMBERS ABOUT THE USER\n${[...memory.rules.map((r) => `- ${r.kind}${r.project_id ? " (this project)" : ""}: ${r.value}`), ...memory.facts.map((f) => `- ${f.label}: ${clip(f.value, 200)}`)].join("\n") || "(nothing saved yet)"}`);
@@ -175,6 +182,7 @@ Doing things
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
   remind_me: put a person back in front of the user on a date ("remind me about her next friday"). target_id = contact id. text = the date as YYYY-MM-DD, worked out from TODAY.
+  ask_for_intro: write an email asking someone the user knows to introduce them to a person in a project. target_id = the person they want to meet (contact id). text = the contact id of the person they know, from PEOPLE THE USER KNOWS. The email waits for their OK.
   follow_up_later: push a planned follow-up to a person back. target_id = contact id. text = number of days (default 7).
   no_follow_up: call off the planned follow-up to a person. target_id = contact id.
   mark_result: mark one finding or opportunity. target_id = result id. text = one of: interested, applied, dismissed, new.
@@ -257,6 +265,23 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         run: async () => {
           for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
+        },
+      };
+    }
+    case "ask_for_intro": {
+      const cid = target(ctx.contactId, "person");
+      const links = await sql`select pc.project_id, c.full_name from project_contacts pc join contacts c on c.id = pc.contact_id
+        where pc.contact_id = ${cid} and c.workspace_id = ${workspaceId} ${projectId ? sql`and pc.project_id = ${projectId}` : sql``}`;
+      if (links.length !== 1) throw new Error(links.length ? "That person is in more than one project. Open the project first." : "That person isn't in this project.");
+      const { project_id: pid, full_name: name } = links[0];
+      const known = await warmPaths(sql, workspaceId, cid);
+      const via = known.find((k) => k.contactId === text) ?? (known.length === 1 && !id(text) ? known[0] : undefined);
+      if (!via) throw new Error(known.length ? "Atlas wasn't sure who to ask. Say their name." : `Atlas doesn't see anyone you know who is linked to ${name}.`);
+      return {
+        summary: `Write ${via.name} asking for an intro to ${name}`,
+        run: async () => {
+          await enqueue(sql, { workspaceId, projectId: pid, type: "intro.draft", payload: { targetId: cid, connectorId: via.contactId }, idempotencyKey: `intro:${cid}:${via.contactId}:${new Date().toISOString().slice(0, 10)}`, priority: 10, maxAttempts: 2 });
+          return { result: "Writing it. It waits for your OK in Inbox.", link: `/projects/${pid}?tab=results&item=${cid}` };
         },
       };
     }

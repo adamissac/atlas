@@ -31,6 +31,10 @@ process.on("exit", stop);
 let step = "";
 const say = (s) => { step = s; console.log(`· ${s}`); };
 const ok = (cond, what) => { if (!cond) throw new Error(`FAILED at "${step}": ${what}`); };
+/** Test data straight into the e2e database (fictional people and mail; the page under test reads it like real data). */
+const q = (statement) => execFileSync("psql", [BASE, "-qAtc", statement]).toString().trim();
+const ME = "you@simulated.test";
+const WS = "select id from workspaces limit 1", ACCT = "select id from email_accounts limit 1";
 
 async function main() {
   for (let i = 0; i < 90; i++) { try { if ((await fetch(`${URL_}/api/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 1000)); }
@@ -92,6 +96,7 @@ async function main() {
   await main.locator("textarea").fill("email profs about robot grasping n be nice");
   await main.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(/\/projects\/[0-9a-f-]{36}/);
+  const outreach = page.url().match(/projects\/([0-9a-f-]{36})/)[1];
   await main.getByText("You asked: email profs about robot grasping n be nice").first().waitFor();
   await main.getByText("Simulated reading of").first().waitFor(); // the worker read it and the page refreshed itself
   ok(await main.getByText("Not started").isVisible(), "a new project must not start by itself");
@@ -189,6 +194,66 @@ async function main() {
   await main.locator('input[name="ids"]').nth(1).check();
   await main.getByRole("button", { name: "Mark ticked" }).click();
   await main.getByText("2 marked dismissed").first().waitFor();
+
+  say("someone you know: one line on the person, and the intro ask waits for approval");
+  q(`do $$ declare w uuid; a uuid; c uuid; t uuid; begin
+    w := (${WS}); a := (${ACCT});
+    insert into contacts (workspace_id, full_name, normalized_name) values (w, 'Kim Known', 'kim known') returning id into c;
+    insert into contact_email_addresses (workspace_id, contact_id, email, email_normalized, verified) values (w, c, 'kim@example.edu', 'kim@example.edu', true);
+    insert into email_threads (workspace_id, account_id, provider_thread_id, subject) values (w, a, 'e2e-kim', 'Lunch') returning id into t;
+    insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, direction, from_email, to_emails, subject, body_text, sent_at)
+      values (w, a, t, 'e2e-kim-1', 'outbound', '${ME}', array['kim@example.edu'], 'Lunch', 'Lunch next week?', now() - interval '30 days'),
+             (w, a, t, 'e2e-kim-2', 'inbound', 'kim@example.edu', array['${ME}'], 'Re: Lunch', 'Sure, Tuesday works.', now() - interval '29 days');
+  end $$`);
+  await page.goto(`${URL_}/projects/${outreach}?tab=results`);
+  await main.locator("table tbody tr a").first().click();
+  await main.getByText("You know Kim Known").first().waitFor();
+  await main.getByRole("button", { name: "Write it" }).click();
+  await main.getByText(/Writing it/).first().waitFor();
+  for (let i = 0; i < 30 && !(await page.getByText("Kim Known").count()); i++) { await page.waitForTimeout(1500); await page.goto(`${URL_}/approvals`); }
+  ok((await main.getByText("Kim Known").count()) > 0, "the intro ask to Kim should wait in Emails to approve");
+
+  say("they said yes: Home says so and the brief is in the conversation");
+  const them = q(`select a.email from project_contacts pc join contact_email_addresses a on a.contact_id = pc.contact_id where pc.project_id = '${outreach}' order by a.email limit 1`);
+  q(`do $$ declare w uuid; a uuid; t uuid; begin
+    w := (${WS}); a := (${ACCT});
+    insert into email_threads (workspace_id, account_id, provider_thread_id, subject) values (w, a, 'e2e-yes', 'Re: research') returning id into t;
+    insert into thread_project_links (thread_id, project_id, source) values (t, '${outreach}', 'manual');
+    insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, direction, from_email, to_emails, subject, body_text, sent_at, classification)
+      values (w, a, t, 'e2e-yes-1', 'inbound', '${them}', array['${ME}'], 'Re: research', 'Happy to help. Let''s set up a call next week.', now(), 'meeting_invitation');
+    insert into workflow_jobs (workspace_id, project_id, type, payload) values (w, '${outreach}', 'brief.prepare', jsonb_build_object('threadId', t));
+  end $$`);
+  for (let i = 0; i < 30 && !(await main.getByText(/said yes\. Your brief is ready/).count()); i++) { await page.waitForTimeout(1500); await page.goto(URL_); }
+  await main.getByText(/said yes\. Your brief is ready/).first().click();
+  await main.getByText("Your brief").first().waitFor();
+  await main.getByText("Ask them").first().waitFor();
+
+  say("what gets answers: one card with plain counts, and its rule goes to Memory");
+  q(`do $$ declare w uuid; a uuid; d uuid; t uuid; i int; e text; begin
+    w := (${WS}); a := (${ACCT});
+    for i in 1..12 loop
+      e := 'ans' || i || '@uni.example';
+      insert into email_drafts (workspace_id, project_id, kind, status, recipient_email_normalized) values (w, '${outreach}', 'initial', 'sent', e) returning id into d;
+      insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, generated_by)
+        values (d, 1, e, 'Question', repeat('word ', case when i <= 6 then 80 else 200 end), 'e2e-' || i, '{"passed": true, "checks": []}', 'ai');
+      insert into sent_messages (workspace_id, project_id, draft_id, email_account_id, to_email_normalized, subject, provider_message_id, provider_thread_id, source, sent_at)
+        values (w, '${outreach}', d, a, e, 'Question', 'e2e-s' || i, 'e2e-t' || i, 'atlas', now() - interval '10 days');
+      if i in (1, 2, 3, 4, 7) then
+        insert into email_threads (workspace_id, account_id, provider_thread_id, subject) values (w, a, 'e2e-t' || i, 'Question') returning id into t;
+        insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, direction, from_email, to_emails, subject, body_text, sent_at, classification)
+          values (w, a, t, 'e2e-r' || i, 'inbound', e, array['${ME}'], 'Re: Question', 'Thanks, happy to talk.', now() - interval '9 days', 'positive_response');
+      end if;
+    end loop;
+  end $$`);
+  await page.goto(URL_);
+  await main.getByText("Short emails get answered more.").first().waitFor();
+  await main.getByText("Under 120 words: 4 of 6 answered. Longer: 1 of 6.").first().waitFor();
+  await main.getByRole("button", { name: "Do this from now on" }).click();
+  await main.getByText("Short emails get answered more.").first().waitFor({ state: "detached" }); // taken: the card leaves
+  await page.reload();
+  ok((await main.getByText("Short emails get answered more.").count()) === 0, "a suggestion already taken should not come back");
+  await page.goto(`${URL_}/profile`);
+  await main.getByText("Keep first emails under 120 words.").first().waitFor();
 
   say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
   await page.setViewportSize({ width: 375, height: 812 });

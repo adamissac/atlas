@@ -24,3 +24,54 @@ export async function overviewStats(sql: Db, workspaceId: string) {
     (select count(*)::int from notifications where workspace_id = ${workspaceId} and read_at is null) as unread_notifications`;
   return s as Record<string, number>;
 }
+
+type Side = { label: string; answered: number; sent: number };
+export type ReplyInsight = { key: string; title: string; a: Side; b: Side; rule: string };
+
+/** What can be read off a first email, each with the words to say it either way round. */
+const TRAITS: { key: string; has: (e: { words: number; subject: string; namedWork: boolean }) => boolean; yes: string; no: string;
+  win: { title: string; rule: string }; lose: { title: string; rule: string } }[] = [
+  { key: "short", has: (e) => e.words <= 120, yes: "Under 120 words", no: "Longer",
+    win: { title: "Short emails get answered more.", rule: "Keep first emails under 120 words." },
+    lose: { title: "Longer emails get answered more.", rule: "First emails may run past 120 words when there is something real to say." } },
+  { key: "question_subject", has: (e) => /\?\s*$/.test(e.subject), yes: "Question as subject", no: "Other subjects",
+    win: { title: "A question as the subject gets more answers.", rule: "Make the subject of first emails a short, specific question." },
+    lose: { title: "Plain subjects get more answers.", rule: "Give first emails a plain, specific subject, not a question." } },
+  { key: "named_work", has: (e) => e.namedWork, yes: "Named their work", no: "Didn't",
+    win: { title: "Naming their work gets more answers.", rule: "In first emails, name one specific piece of the person's work." },
+    lose: { title: "Getting to the point gets more answers.", rule: "In first emails, get to the ask quickly instead of describing their work." } },
+];
+
+/**
+ * One pattern in which of the owner's first emails got answers, only if the numbers really show one: at least 10 emails sent
+ * a week or more ago, at least 5 on each side, and a gap of 20 points or more. Counts only; no guessing. A pattern the owner
+ * already took or waved off (its rule is in Memory, on or off) is not shown again.
+ */
+export async function replyInsight(sql: Db, workspaceId: string): Promise<ReplyInsight | null> {
+  const rows = await sql<{ subject: string; body_text: string; validation: { checks?: { name: string; status: string }[] } | null; answered: boolean }[]>`
+    select v.subject, v.body_text, v.validation,
+      exists (select 1 from email_messages m join email_threads t on t.id = m.thread_id
+        where m.workspace_id = ${workspaceId} and t.account_id = s.email_account_id and t.provider_thread_id = s.provider_thread_id
+          and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')) as answered
+    from sent_messages s join email_drafts d on d.id = s.draft_id join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+    where s.workspace_id = ${workspaceId} and s.source = 'atlas' and d.kind = 'initial' and s.sent_at < now() - interval '7 days'`;
+  if (rows.length < 10) return null;
+  const emails = rows.map((r) => ({
+    words: r.body_text.trim().split(/\s+/).filter(Boolean).length, subject: r.subject, answered: r.answered,
+    namedWork: !!r.validation?.checks?.some((c) => c.name === "Research reference" && c.status === "pass"),
+  }));
+  const taken = new Set((await sql`select lower(value) as v from profile_facts where workspace_id = ${workspaceId} and kind = 'preference'`).map((r) => r.v as string));
+  let best: (ReplyInsight & { gap: number }) | null = null;
+  for (const t of TRAITS) {
+    const side = (yes: boolean, label: string): Side => { const g = emails.filter((e) => t.has(e) === yes); return { label, sent: g.length, answered: g.filter((e) => e.answered).length }; };
+    const a = side(true, t.yes), b = side(false, t.no);
+    if (a.sent < 5 || b.sent < 5) continue;
+    const diff = a.answered / a.sent - b.answered / b.sent;
+    if (Math.abs(diff) < 0.2) continue;
+    const say = diff > 0 ? t.win : t.lose;
+    if (taken.has(say.rule.toLowerCase())) continue;
+    if (!best || Math.abs(diff) > best.gap) best = { key: t.key, title: say.title, rule: say.rule, a: diff > 0 ? a : b, b: diff > 0 ? b : a, gap: Math.abs(diff) };
+  }
+  if (!best) return null;
+  return { key: best.key, title: best.title, rule: best.rule, a: best.a, b: best.b };
+}

@@ -164,3 +164,70 @@ export async function giveContactEmail(sql: Sql, workspaceId: string, projectId:
     return link.full_name as string;
   });
 }
+
+/** Mail services anyone can sign up for: sharing one says nothing about knowing the same people. */
+const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "mail.com", "yandex.com", "zoho.com", "fastmail.com", "qq.com", "163.com"]);
+
+/** "cs.stanford.edu" and "stanford.edu" are the same place. Keeps the last two labels (three for "ox.ac.uk"-style names). */
+export function orgDomain(email: string) {
+  const host = normalizeEmail(email).split("@")[1] ?? "";
+  const parts = host.split(".").filter(Boolean);
+  const keep = parts.length >= 3 && /^(ac|co|edu|gov|org|com|net)$/.test(parts.at(-2)!) && parts.at(-1)!.length === 2 ? 3 : 2;
+  return parts.slice(-keep).join(".");
+}
+
+export type WarmPath = { contactId: string; name: string; email: string; organization: string | null; messages: number; lastAt: Date; why: "same_place" | "same_thread" };
+
+/**
+ * People the owner already knows who are linked to this person: they work at the same place, or were on a thread with them.
+ * "Knows" means mail went both ways (the owner wrote to them and they wrote back). Reads only the mail Atlas keeps.
+ * At most two, the ones with the most mail first.
+ */
+export async function warmPaths(sql: Db, workspaceId: string, contactId: string): Promise<WarmPath[]> {
+  const [t] = await sql`select c.id, c.organization_id from contacts c where c.id = ${contactId} and c.workspace_id = ${workspaceId}`;
+  if (!t) return [];
+  const targetEmails = new Set((await sql`select email_normalized from contact_email_addresses where workspace_id = ${workspaceId} and contact_id = ${contactId}`).map((r) => r.email_normalized as string));
+  const domains = new Set([...targetEmails].map(orgDomain).filter((d) => d && !FREE_MAIL.has(d)));
+  const own = new Set((await sql`select email from email_accounts where workspace_id = ${workspaceId}`).map((r) => normalizeEmail(r.email)));
+  const people = await sql<{ contact_id: string; email_normalized: string; email: string; full_name: string; organization_id: string | null; organization: string | null }[]>`
+    select a.contact_id, a.email_normalized, a.email, c.full_name, c.organization_id, o.name as organization
+    from contact_email_addresses a join contacts c on c.id = a.contact_id left join organizations o on o.id = c.organization_id
+    where a.workspace_id = ${workspaceId} and c.workspace_id = ${workspaceId} and a.contact_id <> ${contactId} and c.merged_into is null`;
+  if (!people.length) return [];
+  const byEmail = new Map(people.filter((p) => !own.has(p.email_normalized)).map((p) => [p.email_normalized, p]));
+  const mail = await sql<{ thread_id: string; direction: string; from_email: string; to_emails: string[]; cc_emails: string[]; sent_at: Date }[]>`
+    select thread_id, direction, from_email, to_emails, cc_emails, sent_at from email_messages
+    where workspace_id = ${workspaceId} and is_draft = false order by sent_at desc limit 5000`;
+  const stats = new Map<string, { wrote: number; heard: number; last: Date }>();
+  const threadsOf = new Map<string, Set<string>>(); // thread → everyone on it
+  for (const m of mail) {
+    const to = [...(m.to_emails ?? []), ...(m.cc_emails ?? [])].map(normalizeEmail);
+    const from = normalizeEmail(m.from_email);
+    const on = threadsOf.get(m.thread_id) ?? new Set<string>();
+    [from, ...to].forEach((e) => on.add(e));
+    threadsOf.set(m.thread_id, on);
+    const touch = (e: string, k: "wrote" | "heard") => {
+      if (!byEmail.has(e)) return;
+      const s = stats.get(e) ?? { wrote: 0, heard: 0, last: m.sent_at };
+      s[k]++;
+      if (m.sent_at > s.last) s.last = m.sent_at;
+      stats.set(e, s);
+    };
+    if (m.direction === "outbound") to.forEach((e) => touch(e, "wrote"));
+    else touch(from, "heard");
+  }
+  const sharedThread = new Set<string>();
+  for (const on of threadsOf.values()) if ([...on].some((e) => targetEmails.has(e))) on.forEach((e) => sharedThread.add(e));
+  const out = new Map<string, WarmPath>();
+  for (const [email, s] of stats) {
+    if (!s.wrote || !s.heard) continue; // both ways, or it isn't knowing someone
+    const p = byEmail.get(email)!;
+    const samePlace = (!!t.organization_id && p.organization_id === t.organization_id) || domains.has(orgDomain(email));
+    const why = samePlace ? "same_place" : sharedThread.has(email) ? "same_thread" : null;
+    if (!why) continue;
+    const prev = out.get(p.contact_id);
+    const messages = s.wrote + s.heard + (prev?.messages ?? 0);
+    out.set(p.contact_id, { contactId: p.contact_id, name: p.full_name, email: prev?.email ?? p.email, organization: p.organization, messages, lastAt: prev && prev.lastAt > s.last ? prev.lastAt : s.last, why: prev?.why === "same_place" ? "same_place" : why });
+  }
+  return [...out.values()].sort((a, b) => b.messages - a.messages).slice(0, 2);
+}

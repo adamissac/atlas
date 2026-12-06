@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, workerStatus } from "@atlas/core";
+import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_YES, workerStatus } from "@atlas/core";
+import { insightAction } from "@/app/actions";
+import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
 import { OpenAsk } from "@/components/open-ask";
 import { Badge, Card, Dot, type Tone } from "@/components/ui";
@@ -16,7 +18,7 @@ const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "emai
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
@@ -28,6 +30,12 @@ export default async function HomePage() {
         where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' and exists (select 1 from agent_messages g where g.id = a.message_id and g.archived_at is null) group by 1, 2 limit 4) x) as proposals`,
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
+    replyInsight(sql, s.workspaceId),
+    // Briefs from the last week, for conversations where they said yes.
+    sql<{ thread_id: string; name: string }[]>`select b.thread_id, coalesce(c.full_name, 'They') as name from meeting_briefs b left join contacts c on c.id = b.contact_id
+      where b.workspace_id = ${s.workspaceId} and b.created_at > now() - interval '7 days'
+        and exists (select 1 from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql(SAID_YES)})
+      order by b.created_at desc limit 3`,
   ]);
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
@@ -35,6 +43,7 @@ export default async function HomePage() {
   const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
   if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
   if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "new reply", "new replies")}`, href: "/inbox?filter=unassigned", go: "Open inbox" });
+  for (const b of briefs) todo.push({ tone: "accent", text: `${b.name} said yes. Your brief is ready`, href: `/inbox?thread=${b.thread_id}`, go: "Open" });
   for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
     todo.push({ tone: "accent", text: `Reminder: ${r.full_name}${r.next_action ? `. ${r.next_action}` : ""}`, href: `/projects/${r.project_id}?tab=results&item=${r.contact_id}`, go: "Open" });
   }
@@ -86,6 +95,17 @@ export default async function HomePage() {
           </ul>
         )}
       </Card>
+
+      {insight && (
+        <Card className="mt-3 p-4 text-[13px]">
+          <p className="font-medium">{insight.title}</p>
+          <p className="mt-1 text-muted">{insight.a.label}: {insight.a.answered} of {insight.a.sent} answered. {insight.b.label}: {insight.b.answered} of {insight.b.sent}.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton action={insightAction} hidden={{ key: insight.key, op: "take" }} variant="primary">Do this from now on</ActionButton>
+            <ActionButton action={insightAction} hidden={{ key: insight.key, op: "dismiss" }} variant="ghost">Not now</ActionButton>
+          </div>
+        </Card>
+      )}
 
       {projects.length > 0 && (
         <>
