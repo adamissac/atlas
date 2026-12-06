@@ -6,7 +6,8 @@ import { getAgentDocumentContext, getRequiredAttachments, importDocumentFacts, s
 import { assembleContext } from "../src/domain/prompt";
 import { confirmMemory, memoryKey, remember } from "../src/domain/memory";
 import { createProjectFromBrief, interpretProject, readUnderstanding, requestStart, wantsResumeAttached, wantsStart } from "../src/domain/interpret";
-import { addDraftVersion, createDraft, type Validation } from "../src/domain/drafts";
+import { addDraftVersion, createDraft, validateDraftContent, type Validation } from "../src/domain/drafts";
+import { checkStatements } from "../src/domain/quality";
 import { getProject } from "../src/domain/projects";
 import { SimulatedProvider } from "../src/ai/simulated";
 import type { AIProvider } from "../src/ai/types";
@@ -366,5 +367,37 @@ describe("P0-9 newer memory replaces older memory about the same thing", () => {
     expect(await active("I'm a %")).toEqual(["I'm a sophomore"]);
     await confirmMemory(sql, ws, [p]);
     expect(await active("I'm a %")).toEqual(["I'm a senior"]);
+  });
+});
+
+describe("P0-8/11 the email's own sentences are checked against the record", () => {
+  const me = ["GPA: 3.6", "Built a three-joint robot arm and wrote its inverse kinematics controller", "BS Computer Science, Example University, sophomore", "Test Student"];
+  const src = ["The study found that sparse attention did not improve accuracy on long documents.", "Published 2023: Sparse Attention at Scale. 12 datasets were used."];
+  const check = (body: string) => checkStatements(body, { aboutUser: me, sources: src });
+
+  it("a GPA the record doesn't have blocks approval", () => {
+    expect(check("I have a 3.9 GPA and love robots.").fail).toHaveLength(1);
+    expect(check("I have a 3.6 GPA and love robots.").fail).toHaveLength(0);
+  });
+  it("invented experience is pointed out; real experience is not", () => {
+    expect(check("I interned at Google last summer working on search ranking.").warn.join()).toMatch(/not found in your record/);
+    expect(check("I built a three-joint robot arm with an inverse kinematics controller.").warn).toHaveLength(0);
+  });
+  it("a reversed finding is pointed out", () => {
+    expect(check("Your study showed sparse attention improved accuracy on long documents.").warn.join()).toMatch(/opposite/);
+    expect(check("Your study found sparse attention did not improve accuracy on long documents.").warn).toHaveLength(0);
+  });
+  it("a number about their work must be in the sources; the ask's '15 minutes' is not a claim", () => {
+    expect(check("Your 2023 paper used 40 datasets.").warn.join()).toMatch(/40/);
+    expect(check("Your 2023 paper used 12 datasets.").warn).toHaveLength(0);
+    expect(check("Would you have 15 minutes for a call next week? Thanks!").fail.concat(check("Would you have 15 minutes for a call next week?").warn)).toHaveLength(0);
+  });
+  it("in draft validation the check fails the draft, and is skipped for a reply the user wrote", () => {
+    const base = { to: "a@uni.example", subject: "Robots", verifiedEmails: ["a@uni.example"], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], knownAboutUser: me, researchSources: src };
+    const v = validateDraftContent({ ...base, kind: "initial", body: "Dear Professor Doe, I have a 3.9 GPA in computer science and I built a three-joint robot arm. I would love to hear about openings in your lab this summer. ".repeat(2) });
+    expect(v.checks.find((c) => c.name === "Facts in the email")?.status).toBe("fail");
+    expect(v.passed).toBe(false);
+    const r = validateDraftContent({ ...base, kind: "reply", body: "Thanks! My GPA is 3.9, happy to share more." });
+    expect(r.checks.find((c) => c.name === "Facts in the email")).toBeUndefined();
   });
 });

@@ -66,6 +66,8 @@ ${last.map((m) => `${m.direction === "outbound" ? "User" : connectorFirst}: ${st
   const validation = validateDraftContent({
     to: path.email, subject: g.subject, body, verifiedEmails: [path.email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [],
     referenceTitles: [], targetLength: "60-110 words", kind: "intro", neverMention: ctx.used.never,
+    knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...last.map((m) => String(m.body_text ?? ""))],
+    researchSources: [`${target.role ?? ""} ${target.department ?? ""} ${target.organization ?? ""}`, fit?.alignment ?? "", ...why.map((w) => String(w.claim))],
   });
   const { draftId } = await createDraft(sql, {
     workspaceId, projectId, contactId: connectorId, kind: "intro", to: path.email, subject: g.subject, body, attachments: [], validation,

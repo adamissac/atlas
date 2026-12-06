@@ -118,7 +118,7 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
     attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
-    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents],
+    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, current.body_text], researchSources: claims.map((c) => c.claim),
   });
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
 }
@@ -185,7 +185,8 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
     const { email, ctx } = await generateEmail(sql, workspaceId, f.project_id, `Write a brief, polite follow-up (60-110 words) to an unanswered email sent on ${new Date(thread[0]?.sent_at ?? f.created_at).toDateString()}. Do not repeat the original verbatim; add one new, genuinely relevant point if available, otherwise keep it short. Original email:\n${thread[0]?.body_text ?? ""}`, deps);
     const original = await getDraft(sql, workspaceId, f.original_draft_id);
     const body = p.email_config.signature ? `${email.body.trim()}\n\n${p.email_config.signature}` : email.body.trim();
-    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never });
+    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never,
+      knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, p.email_config.signature ?? "", ...thread.map((t) => String(t.body_text ?? ""))], researchSources: thread.map((t) => String(t.body_text ?? "")) });
     const { draftId } = await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
     await sql`update follow_up_tasks set status = 'drafted' where id = ${f.id}`;
     if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") continue;

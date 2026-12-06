@@ -1,4 +1,4 @@
-import { exclusionHits, similarity, support } from "./quality";
+import { checkStatements, exclusionHits, similarity, support } from "./quality";
 import { assertOutreachAllowed } from "./policy";
 import { enqueue } from "../workflow/queue";
 import { newRfcMessageId } from "../email/mime";
@@ -42,6 +42,8 @@ export function validateDraftContent(input: {
   senderFacts?: string[];
   /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
   knownAboutUser?: string[];
+  /** What the recipient-facing statements can rest on: verified research claims and their source text. */
+  researchSources?: string[];
   /** The user asked for this length themselves ("make it shorter"), so the project's usual length is not a reason to flag it. */
   lengthIsUsersCall?: boolean;
   /** The user's "never mention" rules in force for this email. */
@@ -92,6 +94,14 @@ export function validateDraftContent(input: {
     if (!n) add("About you", "warn", "Says nothing specific about you. Add your résumé, links and a few facts in Library › Memory, then ask for a rewrite.");
     else if (loose.length) add("About you", "warn", `Check this against your record, Atlas couldn't find it there: ${loose.map((f) => `“${f.slice(0, 90)}”`).join("; ")}`);
     else add("About you", "pass", `Uses ${n} fact${n === 1 ? "" : "s"} from your memory or résumé.`);
+  }
+
+  // The email's own sentences against the record, for anything Atlas wrote (a person's own words are theirs to vouch for).
+  if (input.knownAboutUser && input.kind !== "reply") {
+    const st = checkStatements(`${input.subject}. ${input.body}`, { aboutUser: input.knownAboutUser, sources: input.researchSources ?? [] });
+    if (st.fail.length) add("Facts in the email", "fail", `Says something about you that isn't in your record. Fix it or remove it: ${st.fail.join("; ")}`);
+    else if (st.warn.length) add("Facts in the email", "warn", `Check before approving: ${st.warn.join("; ")}`);
+    else add("Facts in the email", "pass", "Every number and claim about you or their work matches your record or the sources.");
   }
 
   const broken = exclusionHits(`${input.subject}\n${input.body}`, input.neverMention ?? []);

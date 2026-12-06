@@ -439,7 +439,7 @@ async function processCandidate(
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
     attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
-    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents], neverMention: wctx.used.never, userExamples: wctx.used.examples,
+    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, project.email_config.signature ?? ""], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples,
     otherDrafts: await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
       where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`,
   });
