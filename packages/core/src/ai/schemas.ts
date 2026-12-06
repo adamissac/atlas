@@ -148,6 +148,7 @@ export const BriefSchemaJson = obj({
   exclude: { ...nstr, description: "what to leave out" },
   how_many: { type: ["number", "null"], description: "how many results the user asked for, if they said" },
   tone: { ...nstr, description: "how emails should sound, if the user said (e.g. 'very warm and friendly')" },
+  email_length: { ...nstr, description: "only if the user said how long emails should be: a word range such as '60-110 words' for short, '150-220 words' for normal; otherwise null" },
   instructions: { ...str, description: "clear working instructions for the research/writing agent, written from the user's request and the matching past project if they referred to one" },
   based_on_project_id: { ...nstr, description: "id of the past project this one copies from, if the user referred to earlier work" },
   assumptions: { type: "array", items: str, description: "things you decided that the user did not say, each in a few plain words" },
@@ -156,13 +157,23 @@ export const BriefSchemaJson = obj({
 export const BriefZ = z.object({
   title: z.string().min(1).max(200), workflow: z.enum(["outreach", "research", "opportunities"]), objective: z.string().min(1).max(5000),
   looking_for: z.string().nullable(), where: z.string().nullable(), topics: z.string().nullable(), exclude: z.string().nullable(),
-  how_many: z.number().nullable(), tone: z.string().nullable(), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
+  how_many: z.number().nullable(), tone: z.string().nullable(), email_length: z.string().max(100).nullable().optional(), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
   assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
 });
 
+/** What an edit before approval says about how the user writes: one rule, or nothing. */
+export const LessonSchemaJson = obj({ preference: { ...nstr, description: "one short general writing rule, or null if the edit was specific to this email" }, why: str });
+export const LessonZ = z.object({ preference: z.string().max(300).nullable(), why: z.string() });
+
+/** Lasting things about the user found in text they pasted (a chat, their ChatGPT memories, notes). */
+export const MemoryExtractSchemaJson = obj({
+  items: { type: "array", items: obj({ kind: { type: "string", enum: ["fact", "preference"] }, text: { ...str, description: "one lasting thing about the user, in a short plain sentence" } }) },
+});
+export const MemoryExtractZ = z.object({ items: z.array(z.object({ kind: z.enum(["fact", "preference"]), text: z.string().min(3).max(500) })).max(60) });
+
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
 export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
-  "add_note", "set_next_action", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+  "add_note", "set_next_action", "remind_me", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
   actions: {

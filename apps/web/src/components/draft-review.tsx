@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, ExternalLink, Paperclip, X } from "lucide-react";
-import { db, getDraft, listEmailAccounts } from "@atlas/core";
+import { db, getDraft, listEmailAccounts, wordDiff } from "@atlas/core";
 import { approveDraftAction, saveExampleAction, editDraftAction, regenerateDraftAction, rejectDraftAction, resolveSendAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Badge, Card, cn, Input, Notice, Textarea } from "./ui";
@@ -48,6 +48,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
         <Badge tone={d.draft.status === "pending_approval" ? "accent" : statusTone(d.draft.status)}>{d.draft.status === "pending_approval" ? "Needs your OK" : label(d.draft.status)}</Badge>
       </div>
 
+      {d.draft.status === "rejected" && <p className="border-b border-line px-4 py-3 text-xs text-muted">You rejected this email. If you gave a reason, Atlas asks in Ask Atlas whether to follow it for the rest of the project.</p>}
       <div className="space-y-3 px-4 py-4">
         <div className="text-[13px] font-medium">{d.current.subject}</div>
         <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{d.current.body_text}</pre>
@@ -144,6 +145,17 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
               </li>
             ))}
           </ul>
+        </Fold>
+      )}
+
+      {d.versions.length > 1 && (
+        <Fold title={`What changed from version ${d.versions[1].version} (${d.current.generated_by === "ai" ? "Atlas rewrote it" : "you edited it"})`}>
+          <p className="text-[13px] leading-relaxed whitespace-pre-wrap">
+            {wordDiff(d.versions[1].body_text, d.current.body_text).map((part, i) =>
+              part.kind === "same" ? <span key={i}>{part.text}</span>
+                : part.kind === "added" ? <ins key={i} className="rounded-sm bg-ok/15 no-underline">{part.text}</ins>
+                : <del key={i} className="text-muted">{part.text}</del>)}
+          </p>
         </Fold>
       )}
 

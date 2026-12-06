@@ -22,7 +22,7 @@ export interface MemoryItem {
 /** Saves one thing to remember. Saying the same thing again updates the existing item instead of adding a twin. */
 export async function remember(
   sql: Db, workspaceId: string,
-  m: { kind: MemoryKind; text: string; label?: string; projectId?: string | null; section?: ProfileSection; source?: string; status?: "confirmed" | "pending_review" },
+  m: { kind: MemoryKind; text: string; label?: string; projectId?: string | null; section?: ProfileSection; source?: string; status?: "confirmed" | "pending_review"; isPrivate?: boolean },
 ) {
   const value = m.text.trim().slice(0, 8000);
   if (!value) throw new Error("Nothing to remember.");
@@ -31,11 +31,13 @@ export async function remember(
   const [same] = await sql`select id from profile_facts where workspace_id = ${workspaceId} and kind = ${m.kind} and project_id is not distinct from ${projectId}
     and lower(value) = lower(${value}) limit 1`;
   if (same) {
-    await sql`update profile_facts set enabled = true, status = ${m.status ?? "confirmed"}, updated_at = now() where id = ${same.id}`;
+    // Saying it again confirms and re-enables it. A copy that still needs checking never downgrades the one already in use.
+    if ((m.status ?? "confirmed") === "confirmed") await sql`update profile_facts set enabled = true, status = 'confirmed', updated_at = now() where id = ${same.id}`;
+    if (m.isPrivate) await sql`update profile_facts set is_private = true where id = ${same.id}`; // asked to keep it private: honoured even for a copy
     return same.id as string;
   }
-  const [r] = await sql`insert into profile_facts (workspace_id, kind, section, label, value, project_id, provenance, status)
-    values (${workspaceId}, ${m.kind}, ${m.section ?? "other"}, ${label}, ${value}, ${projectId}, ${m.source ?? "manual"}, ${m.status ?? "confirmed"}) returning id`;
+  const [r] = await sql`insert into profile_facts (workspace_id, kind, section, label, value, project_id, provenance, status, is_private)
+    values (${workspaceId}, ${m.kind}, ${m.section ?? "other"}, ${label}, ${value}, ${projectId}, ${m.source ?? "manual"}, ${m.status ?? "confirmed"}, ${m.isPrivate ?? false}) returning id`;
   return r.id as string;
 }
 
@@ -62,7 +64,7 @@ export async function retrieveMemory(sql: Db, workspaceId: string, o: { projectI
     order by f.section, f.sort_order, f.created_at`;
   const rules = rows.filter((r) => ["preference", "instruction", "exclusion"].includes(r.kind)).sort((a, b) => +b.updated_at - +a.updated_at);
   const all = rows.filter((r) => r.kind === "fact");
-  const limit = o.facts ?? 14;
+  const limit = o.facts ?? (query ? 14 : all.length); // with nothing to rank against, every fact goes: the caller is told it is the whole profile
   const always = all.filter((f) => f.section === "links" || f.section === "personal").concat(all.filter((f) => f.section === "education").slice(0, 2));
   const rest = all.filter((f) => !always.includes(f));
   const ranked = query ? [...rest].sort((a, b) => b.rank - a.rank) : rest;

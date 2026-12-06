@@ -44,8 +44,10 @@ export function Shell({ children, productName, workspace, status }: { children: 
       if (e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); }
       if (e.key.toLowerCase() === "j") { e.preventDefault(); toggleAsk(); }
     };
+    const onAsk = () => toggleAsk(true); // any page can ask for the panel: window.dispatchEvent(new Event("atlas:ask"))
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("atlas:ask", onAsk);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("atlas:ask", onAsk); };
   }, []);
   const toggleTheme = () => {
     const next = !dark;

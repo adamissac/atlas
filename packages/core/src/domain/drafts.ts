@@ -46,6 +46,8 @@ export function validateDraftContent(input: {
   lengthIsUsersCall?: boolean;
   /** The user's "never mention" rules in force for this email. */
   neverMention?: string[];
+  /** Emails the user approved as examples of their voice. With two or more, a draft far longer than they write is pointed out. */
+  userExamples?: string[];
   /** Other recent emails in the same project, to catch a copy with the name swapped. */
   otherDrafts?: { to: string; body: string }[];
 }): Validation {
@@ -95,6 +97,13 @@ export function validateDraftContent(input: {
   const broken = exclusionHits(`${input.subject}\n${input.body}`, input.neverMention ?? []);
   if (broken.length) add("Never mention", "fail", `Mentions something you said to leave out: ${broken.map((b) => `“${b.slice(0, 80)}”`).join("; ")}`);
   else if (input.neverMention?.length) add("Never mention", "pass", "Leaves out everything you said to leave out.");
+
+  const samples = (input.userExamples ?? []).map((e) => e.trim().split(/\s+/).length).filter((n) => n >= 20);
+  if (samples.length >= 2 && !input.lengthIsUsersCall) {
+    const usual = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+    if (words > usual * 1.6) add("Like your examples", "warn", `${words} words. The emails you saved as examples run about ${usual}. Ask for a shorter one, or leave it.`);
+    else add("Like your examples", "pass", `About as long as the emails you saved as examples (${usual} words).`);
+  }
 
   const twin = (input.otherDrafts ?? []).map((o) => ({ to: o.to, s: similarity(input.body, o.body) })).sort((a, b) => b.s - a.s)[0];
   if (twin && twin.s >= 0.6) add("Not a copy", "warn", `Nearly the same text as the email to ${twin.to}. A personal email should differ in more than the name.`);

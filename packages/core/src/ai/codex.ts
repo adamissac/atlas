@@ -56,7 +56,9 @@ export const CODEX_LOCKDOWN = {
 export function userMcpServersOff(home = process.env.CODEX_HOME || join(homedir(), ".codex")): Record<string, { enabled: false }> {
   try {
     const text = readFileSync(join(home, "config.toml"), "utf8");
-    const names = [...text.matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]);
+    // Bare names, and quoted names made of the same characters. A quoted name with spaces or dots is left alone: if the model
+    // reaches for that server the turn is stopped by the tool guard, as before.
+    const names = [...text.matchAll(/^\[mcp_servers\.(?:([A-Za-z0-9_-]+)|"([A-Za-z0-9_-]+)")\]/gm)].map((m) => m[1] ?? m[2]);
     return Object.fromEntries(names.map((n) => [n, { enabled: false as const }]));
   } catch {
     return {}; // no config file: nothing to switch off

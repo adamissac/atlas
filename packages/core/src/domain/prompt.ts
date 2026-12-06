@@ -27,7 +27,7 @@ export const EMAIL_RULES = `HOW TO WRITE THE EMAIL
 - Never paste a web address for the recipient's own paper, lab or profile into the email; name the work in words.
 - Links: if the USER PROFILE has links (GitHub, LinkedIn, website, portfolio), include at most two that support what you mention, as plain URLs. Never invent or guess a link.
 - If the profile and documents hold nothing relevant to this recipient, say less about the user. Do not fill the gap with invented or generic claims.
-- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used.`;
+- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used. Facts the user gave in their own request (WHAT THE USER ASKED FOR) count as user facts: list them too.`;
 
 const DOC_LIMIT = 12_000;
 const TOTAL_DOC_LIMIT = 30_000;
@@ -40,7 +40,7 @@ export interface AssembledContext {
   sections: { title: string; body: string }[];
   text: string;
   /** What about the user went into this context, for checking a draft against it afterwards. */
-  used: { facts: string[]; rules: string[]; never: string[]; documents: string[] };
+  used: { facts: string[]; rules: string[]; never: string[]; documents: string[]; examples: string[] };
 }
 
 export async function assembleContext(sql: Db, workspaceId: string, projectId: string, extra: { focus?: string } = {}): Promise<AssembledContext> {
@@ -61,7 +61,7 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   const profileLines = [
     profile.full_name && `Name: ${profile.full_name}`,
     profile.headline && `Headline: ${profile.headline}`,
-    ...memory.facts.map((f) => `[${f.section}] ${f.label}: ${f.value}`),
+    ...memory.facts.map((f) => (f.value.replace(/\s+/g, " ").startsWith(f.label) ? `[${f.section}] ${f.value}` : `[${f.section}] ${f.label}: ${f.value}`)),
   ].filter(Boolean);
   const overrides = Object.entries(pc ?? {}).filter(([k, v]) => k !== "exclude" && String(v ?? "").trim());
   if (overrides.length) profileLines.push(...overrides.map(([k, v]) => `[project-specific] ${k.replace(/_/g, " ")}: ${v}`));
@@ -99,8 +99,9 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
       : `Mode: collect sourced results only (no people records, no emails)`,
   });
   const text = sections.map((s) => `## ${s.title}\n${s.body}`).join("\n\n");
+  // "documents" also holds the request itself: what the user said there is theirs, and a draft may rest on it.
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => `${f.label}: ${f.value}`), rules: memory.rules.map((r) => r.value), never, documents: docs.map((d) => d.text ?? "").filter(Boolean) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
   };
 }

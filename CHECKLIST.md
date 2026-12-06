@@ -1,18 +1,25 @@
 # Implementation checklist for PRODUCT_CONTRACT.md
 
-Updated 2026-12-03. One line per contract item: **Done** (works and was checked), **Part** (works with a named gap), **No** (not built).
+Updated 2026-12-03 (overnight pass, branch `overnight/assistant-first`, not yet on `remediation`). One line per contract item: **Done** (works and was checked), **Part** (works with a named gap), **No** (not built).
 "Checked" means automated tests, plus a real run where it says so. Real runs used the preview database with fictional owner data,
 the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox that cannot send. No real email was sent.
 
 ## How it was checked
 
-- `pnpm test`: 144 tests (23 new in `packages/core/test/assistant.test.ts`, 1 new for the Codex MCP fix). `pnpm typecheck`, `pnpm lint` clean.
-- Browser, 1440 px and 375 px: Home request box → project → "What Atlas understood"; project list and detail; Ask Atlas panel.
+- `pnpm test`: 172 tests (48 in `packages/core/test/assistant.test.ts`). `pnpm typecheck`, `pnpm lint` clean.
+- Two independent reviews by a separate agent: 20 findings, then 19 follow-ups. All fixed except three small ones listed in
+  `OVERNIGHT_PROGRESS.md` under "Known and left".
+- Browser, 1440 px and 375 px, dark and light: Home request box → project → "What Atlas understood" → answer its question; people list
+  and person detail; draft edit, diff and approve; Ask Atlas (answers, yes/no cards, earlier chats); Memory; Instructions.
+  Also automated: `pnpm e2e` drives Chrome through the main paths on fictional data (not yet part of CI).
 - Real AI, rough requests: "find more profs like the ones we did before and be hella nice" became a project that copied the earlier
   project's schools and topics, set the tone to "very warm and friendly", and listed its three assumptions.
-- Real AI, Ask Atlas (`scripts/eval-assistant.mts`), 9 questions: 8 right on the first run (follow-up ranking, why this person, remember,
-  who replied, what happened, create a project "like this but for recruiters", find an email, pause). The ninth (add a note) hit a SQL
-  bug, now fixed, not re-run with the real AI.
+- Real AI, Ask Atlas (`scripts/eval-assistant.mts`): follow-up ranking, why this person, remember (saved in the owner's words), never
+  mention for one project, who replied, what happened, create a project "like this but for recruiters", find an email, pause, add a
+  note, rewrite the selected email, a web question answered with sources, "his email" with nobody selected (asked which), and
+  "do that for all future emails" (proposed for a yes, not saved).
+- Real AI, other project kinds: a customer-discovery research run (4 real clinics with quoted evidence) and an internships run
+  (3 verified postings). A request that left out what the startup does got exactly one question back.
 - Real AI, end to end (`scripts/eval-writing.mts`): two real professors found and verified; two different emails, each built on the
   one relevant fact about the owner (a robot arm project) and none of the unrelated ones. Read by Claude, not yet by the owner.
 
@@ -23,19 +30,19 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Home: request box, needs-you list, projects, recent results | Done | No statistics or provider names on Home |
 | Navigation: Home, Projects, Inbox, Library, Settings | Done | Approvals is a tab of Inbox; `/approvals` still works |
 | Library: people, files, memory | Done | Tabs over the existing pages; no second store |
-| New project from one sentence or pasted notes, with files | Done | URL or screenshot as the request itself: No |
+| New project from one sentence or pasted notes, with files | Done | A link in the request is opened and read. A screenshot as the request: No |
 | Optional fields editable, plain-language understanding shown | Done | Project Overview; edit in Instructions |
 | Save incomplete; readiness only at start | Done | From PR #3, plus a start guard |
-| Title, type, plan and targets inferred; question only if needed | Done | AI reading as a job; a rules-based first guess shows at once |
+| Title, type, plan and targets inferred; question only if needed | Done | AI reading as a job; a rules-based first guess shows at once. The one question has an answer box on the project page |
 | Raw request kept apart from the derived plan | Done | `projects.brief` and `projects.understanding` |
 | Ask Atlas on every signed-in page, ⌘J, phone full screen | Done | Desktop resize: No |
 | General chat before any project, scoped context shown | Done | "Looking at: …" line |
-| Streaming or honest waiting states, retry | Part | No streaming (answers come from the job queue). Shows working, waiting for Mac, failed with "Ask again" |
-| Chat history list, search, rename, archive, edit, regenerate | No | One conversation per project plus one general conversation |
+| Streaming or honest waiting states, retry | Part | No streaming (answers come from the job queue). Shows the real step (e.g. the web search in progress), waiting for Mac, and "Ask again" only when nobody is answering |
+| Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh; earlier chats are listed, searchable by content, open read-only, and can be renamed or deleted. No editing or regenerating a message |
 | One box for asking, editing and acting; no intent dropdown | Done | The old "Ask / Tell it what to do" switch is removed |
 | Project header with status and one next action | Done | |
 | Project tabs: Overview, results, Instructions | Done | Old tab links land on the right tab |
-| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state. No sorting, text search, bulk select or keyboard navigation |
+| Tracker filters, compact rows, stable URLs, phone layout | Part | Filters by state (bounced and declined separate), search, three orders. Findings and opportunities can be ticked and marked together. No bulk actions on people, no keyboard navigation |
 | Real status and counts, no filler | Done | |
 
 ## Memory and personalization
@@ -45,17 +52,17 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Editable memory of facts, preferences, links, exclusions | Done | Library › Memory |
 | Kinds: fact, preference, example, instruction, exclusion, project-only | Done | "Assumption" is not a stored kind; assumptions live in each project's understanding |
 | Source, date, confirmed or not, scope | Part | No confidence value, no document version pinned |
-| Import résumé, paste notes; nothing taken from ChatGPT | Done | Pasted lines wait for confirmation. No parser for ChatGPT export files |
+| Import résumé, paste notes; nothing taken from ChatGPT automatically | Done | "Bring it in from ChatGPT": paste saved memories or a chat, or pick chats from the export file (read in the browser), and Atlas extracts facts and preferences to check. Not tried with a real export |
 | User chooses what becomes memory | Done | |
 | "Remember this", "for this project only", "don't mention that" | Done | Tests and real run |
 | Inspect, edit, pause, delete, export; removed items stop being used | Done | |
 | Project rule beats general, newer beats older | Part | Stated to the AI in that order; conflicts are not detected by code |
-| Style from approved examples | Part | Save an approved email as an example; later emails get the two closest. No automatic style extraction |
+| Style from approved examples | Part | Save an approved email as an example; later emails get the two closest, and a draft much longer than the examples is pointed out. No automatic style extraction |
 | Task-relevant facts and passages, not the whole résumé | Done | Postgres full-text ranking; résumé passages by word overlap. No embeddings |
-| Learn from accept, edit, reject as proposals | Part | Ask Atlas proposes when it infers a preference. Edits to drafts are not compared |
-| Typos, shorthand, "him", "this" | Done | Real runs. Two-candidate ambiguity case not tested |
+| Learn from accept, edit, reject as proposals | Done | Ask Atlas proposes when it infers a preference; an email edited before approval is compared and a habit is proposed; a rejection reason is offered as a rule for that project |
+| Typos, shorthand, "him", "this" | Done | Real runs, including the ambiguous case (it asked one question and did nothing) |
 | No invented facts about the user | Part | Prompt rules, plus a check that flags a used fact not found in memory or résumé. A warning, not a block |
-| "Never mention" enforced | Done | A draft that breaks a rule fails validation and cannot be approved |
+| "Never mention" enforced | Done | A draft that breaks a rule fails validation and cannot be approved; applies to AI drafts, rewrites, replies and the owner's own edits |
 | See what was used | Part | Each draft lists "About them" and "About you". Not a full context dump |
 
 ## Research and writing
@@ -64,13 +71,13 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 |---|---|---|
 | Research with sources before drafting | Done | Existing loop |
 | Identity, affiliation, email verified on the page | Done | Existing |
-| Paper summary checked against the page | Done | New: an unconfirmed summary is withheld from the writer. Word-overlap check, not a reading of the paper |
+| Paper summary and interests checked against the page | Done | An unconfirmed summary or interest is withheld from the writer. Word-overlap check, not a reading of the paper |
 | Fit explained from real experiences; strong vs weak | Done | Real run |
 | Different recipients get different facts; not a name swap | Done | Retrieval test, and a "Not a copy" check on near-identical drafts |
 | Follow-ups and replies may be short | Done | |
 | One ask, no flattery, no inflated claims | Part | Prompt rules and existing tone checks |
 | Chat rewrites keep what was not mentioned | Done | Real run |
-| Revision diff | No | Version list only |
+| Revision diff | Done | Word-level, against the previous version |
 | Similarity check | Done | |
 | Blinded human review against approved examples | No | Emails were read by Claude. The owner has not rated any yet |
 | Approval, duplicate prevention, suppression, outbox kept | Done | Untouched |
@@ -84,11 +91,11 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Filter by state | Done | Declined and bounced are not separate filters |
 | Global search | Part | ⌘K as before; Ask Atlas searches people, mail and drafts by the words in the question |
 | Inbox: relevant conversations, unassigned queue | Done | Reply now comes before project assignment |
-| Follow-ups: snooze, dismiss | No | |
-| Notes, next step | Done | Inline, and from Ask Atlas. No owner or deadline fields, no bulk edit |
+| Follow-ups: snooze, dismiss | Done | On each person, and from Ask Atlas |
+| Notes, next step, reminder date | Done | Inline, and from Ask Atlas. No owner field, no bulk edit |
 | Never claim an action that did not happen | Done | Replies show only what the backend recorded: done, proposed or failed |
-| Assistant actions | Done | remember, never mention, project instruction, rewrite one email, rewrite all unsent (asks first), note, next step, pause, start (asks first), new project, draft a reply |
-| Assistant: research a person, compare opportunities, set a reminder | No | It answers from stored records; it does not start new web research from chat |
+| Assistant actions | Done | remember, never mention, project instruction, rewrite one email, rewrite all unsent (asks first), note, next step, follow up later, no follow-up, mark a result, pause, start (asks first), new project, draft a reply |
+| Assistant: research a person, compare opportunities, set a reminder | Part | It looks a person or company up on the web and cites pages, and compares from stored results. It does not add them to a project from chat. Reminders: a date on a person, set on the page or by asking, shown on Home when due |
 | "What happened", "who hasn't replied", "find the email" | Done | Real run |
 | Cross-workspace safety | Done | Every id re-checked against the workspace; test included |
 
@@ -100,13 +107,13 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | "Attach if useful" option removed | Done | It never attached anything |
 | Unused code | Done | `knip` now reports only the two eval scripts and test helpers |
 | Historical docs | Done | Moved to `docs/history/`, kept |
-| Template overwrite warning, server-side unsaved drafts | No | Unsaved form entries are now keyed to the workspace and cleared at sign-out |
+| Template overwrite warning, server-side unsaved drafts | Part | A template asks before replacing typed text. Unsaved form entries stay in the browser, keyed to the workspace and cleared at sign-out |
 
 ## Broader uses
 
 | Item | State | Note |
 |---|---|---|
-| One engine for any kind of contact or listing | Part | Prompts no longer assume a university. Real-AI check: recruiter project created from "like this but for recruiters". No full real run for founders, investors or apartments |
+| One engine for any kind of contact or listing | Part | Real runs: professor outreach, customer-discovery research, internships, an apartment search, investor outreach (people found; no emails, because no investor published an address; you can now supply one you know). Recruiter project created from "like this but for recruiters" |
 
 ## Also found and fixed during the real runs
 
@@ -114,3 +121,16 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
   security block. Atlas now switches those servers off for its own runs.
 - The rewrite pasted the recipient's paper URL into the email. Now forbidden in the writing rules.
 - "Outlook is not connected" was a warning on every email. It is now part of the duplicate check's detail.
+
+## Safety of Ask Atlas (added after two independent reviews)
+
+| Rule | State |
+|---|---|
+| Nothing the assistant can do sends or approves an email | Done |
+| Every id the model names is checked against the workspace; an id that is not an id is refused | Done |
+| Something to remember is saved at once only if the owner's own message contains it | Done |
+| With mail, a file, web pages or a recent reply line in front of the model, every action waits for a yes, and stays so for the rest of that conversation | Done |
+| No web access in a turn that holds mail or a file | Done |
+| Outside a project: ChatGPT plan only, never a paid key | Done |
+| A file marked private in any project never reaches the model | Done |
+| A question is answered once, even if the job is retried | Done |

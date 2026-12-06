@@ -230,7 +230,7 @@ describe("Codex CLI sign-in on a machine with its own MCP servers", () => {
     const { userMcpServersOff } = await import("../src/ai/codex");
     const home = mkdtempSync(join(tmpdir(), "codex-home-"));
     expect(userMcpServersOff(home)).toEqual({});
-    writeFileSync(join(home, "config.toml"), 'model = "x"\n[mcp_servers.node_repl]\ncommand = "node"\n[mcp_servers.node_repl.env]\nA = "1"\n[mcp_servers.computer-use]\ncommand = "cu"\n[features]\nx = true\n');
-    expect(userMcpServersOff(home)).toEqual({ node_repl: { enabled: false }, "computer-use": { enabled: false } });
+    writeFileSync(join(home, "config.toml"), 'model = "x"\n[mcp_servers.node_repl]\ncommand = "node"\n[mcp_servers.node_repl.env]\nA = "1"\n[mcp_servers.computer-use]\ncommand = "cu"\n[mcp_servers."quoted_one"]\ncommand = "q"\n[features]\nx = true\n');
+    expect(userMcpServersOff(home)).toEqual({ node_repl: { enabled: false }, "computer-use": { enabled: false }, quoted_one: { enabled: false } });
   });
 });

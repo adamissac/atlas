@@ -2,21 +2,33 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUp, Check, RotateCcw, X } from "lucide-react";
+import { ArrowUp, Check, History, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { askAtlasAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
 
 type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
-type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; actions: Act[] };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
 type Project = { id: string; title: string };
+type Earlier = { at: string; ended: string; messages: number; first: string | null; title: string | null };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Turns [name](/path) into a link. Only paths inside Atlas become links; anything else stays text. */
+/**
+ * Turns [name](/path) into a link inside Atlas and [name](https://…) into a link that opens in a new tab with its site shown,
+ * so the label cannot hide where it goes. The path is resolved first: anything that leaves Atlas's pages (another host, /api/…,
+ * "/a/../api/…") stays plain text.
+ */
 function rich(text: string): ReactNode[] {
-  return text.split(/(\[[^\]\n]+\]\(\/[^)\s]*\))/g).map((part, i) => {
-    const m = part.match(/^\[([^\]]+)\]\((\/[^)\s]*)\)$/);
-    return m ? <Link key={i} href={m[2]} className="text-accent underline underline-offset-2">{m[1]}</Link> : <Fragment key={i}>{part}</Fragment>;
+  return text.split(/(\[[^\]\n]+\]\((?:\/|https:\/\/)[^)\s]*\))/g).map((part, i) => {
+    const m = part.match(/^\[([^\]]+)\]\(((?:\/|https:\/\/)[^)\s]*)\)$/);
+    if (!m || !URL.canParse(m[2], "https://atlas.invalid")) return <Fragment key={i}>{part}</Fragment>;
+    const u = new URL(m[2], "https://atlas.invalid");
+    if (u.host === "atlas.invalid") {
+      if (!m[2].startsWith("/") || u.pathname === "/api" || u.pathname.startsWith("/api/")) return <Fragment key={i}>{m[1]}</Fragment>;
+      return <Link key={i} href={u.pathname + u.search} className="text-accent underline underline-offset-2">{m[1]}</Link>;
+    }
+    return <a key={i} href={u.href} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">{m[1]} <span className="text-muted">({u.host})</span></a>;
   });
 }
 
@@ -24,14 +36,22 @@ function rich(text: string): ReactNode[] {
 function useContext(projects: Project[]) {
   const path = usePathname();
   const q = useSearchParams();
+  // What the page shows without saying so in the address (the first email or conversation of a list).
+  const [shown, setShown] = useState<ShownSelection>({});
+  useEffect(() => {
+    const read = () => setShown((window as unknown as { __atlasShown?: ShownSelection }).__atlasShown ?? {});
+    read();
+    window.addEventListener("atlas:shown", read);
+    return () => window.removeEventListener("atlas:shown", read);
+  }, []);
   const pick = (k: string) => { const v = q.get(k) ?? ""; return UUID.test(v) ? v : undefined; };
   const inProject = path.match(/^\/projects\/([0-9a-f-]{36})/)?.[1];
   const ctx = {
     path: path + (q.toString() ? `?${q}` : ""),
     projectId: inProject,
     contactId: inProject ? pick("item") : path === "/contacts" ? pick("contact") : undefined,
-    draftId: pick("draft"),
-    threadId: path === "/inbox" ? pick("thread") : undefined,
+    draftId: pick("draft") ?? shown.draftId,
+    threadId: path === "/inbox" ? pick("thread") ?? shown.threadId : undefined,
     documentId: path === "/files" ? pick("doc") : undefined,
   };
   const project = projects.find((p) => p.id === inProject);
@@ -43,11 +63,16 @@ function useContext(projects: Project[]) {
 export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: () => void }) {
   const router = useRouter();
   const { ctx, label, project, thing } = useContext(projects);
-  // A selected email or conversation belongs to a project the address bar doesn't name; the server tells us which.
-  const [resolved, setResolved] = useState<{ path: string; projectId: string | null } | null>(null);
-  const threadProject = ctx.projectId ?? (resolved?.path === ctx.path ? resolved.projectId : null) ?? null;
+  // Which conversation this is follows from what is selected; the server works it out and tells us the project.
+  const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
+  const [threadProject, setThreadProject] = useState<string | null>(ctx.projectId ?? null);
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [earlier, setEarlier] = useState<Earlier[]>([]);
+  // "list" shows the earlier chats; a string shows that one, read-only.
+  const [past, setPast] = useState<null | "list" | string>(null);
+  const [find, setFind] = useState("");
   const [macOnline, setMacOnline] = useState(true);
+  const [aiReady, setAiReady] = useState(true);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,18 +81,27 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const r = await fetch(`/api/assistant${threadProject ? `?project=${threadProject}` : ""}`, { cache: "no-store", signal });
+      const query = new URLSearchParams(where);
+      if (past && past !== "list") query.set("past", past);
+      if (past === "list" && find.trim()) query.set("find", find.trim());
+      const r = await fetch(`/api/assistant?${query}`, { cache: "no-store", signal });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
       setMessages(j.messages);
+      setEarlier(j.earlier ?? []);
+      setThreadProject(j.projectId);
       setMacOnline(j.macOnline);
+      setAiReady(j.aiReady);
       setError("");
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
     }
-  }, [threadProject]);
+  }, [where, past, find]);
 
-  const waiting = !!messages?.some((m) => m.role === "user" && m.status === "new");
+  // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
+  const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
+  const stuck = (m: Message) => pending(m) && m.stale;
+  const waiting = !past && !!messages?.some((m) => pending(m) && !stuck(m)); // an earlier chat is only read, never waited on
   const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
   useEffect(() => {
     setMessages(null);
@@ -88,6 +122,8 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     if (answered > seen.current && seen.current > 0) router.refresh();
     seen.current = answered;
   }, [answered, router]);
+  // Moving to another page or selection is another conversation: leave the earlier-chats view and don't mistake its messages for new answers.
+  useEffect(() => { setPast(null); setFind(""); seen.current = 0; }, [where]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages?.length, waiting]);
   useEffect(() => { input.current?.focus(); }, []);
 
@@ -100,8 +136,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     setBusy(false);
     if (r.error) return setError(r.error);
     setText("");
-    if (!ctx.projectId && r.projectId) setResolved({ path: ctx.path, projectId: r.projectId });
-    else await load();
+    await load();
   }
   async function answer(a: Act, accept: boolean) {
     const r = await resolveAtlasAction(a.id, accept);
@@ -121,13 +156,34 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
         </div>
+        {(earlier.length > 0 || find) && !past && <button type="button" onClick={() => setPast("list")} aria-label="Earlier chats" title="Earlier chats" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><History size={16} /></button>}
+        {past && <button type="button" onClick={() => setPast(null)} className="h-9 rounded-md px-2 text-xs text-accent hover:bg-panel-2">Back to this chat</button>}
+        {!!messages?.length && !waiting && !past && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
         <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
       </div>
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
-        {messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}
-        {messages?.length === 0 && (
+        {past === "list" && <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search earlier chats" aria-label="Search earlier chats" className={inputCls} />}
+        {past === "list" && (
+          <ul className="space-y-2">
+            {earlier.map((c) => (
+              <li key={c.at} className="flex items-start gap-2 rounded-md border border-line p-3 text-[13px]">
+                <button type="button" onClick={() => setPast(c.at)} className="min-w-0 flex-1 text-left hover:text-accent">
+                  <span className="line-clamp-2">{c.title ?? c.first ?? "(no question)"}</span>
+                  <span className="mt-1 block text-xs text-muted">{new Date(c.ended).toLocaleDateString([], { month: "short", day: "numeric" })} · {c.messages} messages</span>
+                </button>
+                <button type="button" aria-label="Rename this chat" title="Rename this chat" className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"
+                  onClick={async () => { const t = window.prompt("Name this chat", c.title ?? c.first ?? ""); if (t !== null) { await renameChatAction(threadProject, c.at, t); await load(); } }}><Pencil size={14} /></button>
+                <button type="button" aria-label="Delete this chat" title="Delete this chat" className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-err"
+                  onClick={async () => { if (window.confirm("Delete this chat for good? What Atlas did in it stays done.")) { await deleteChatAction(threadProject, c.at); await load(); } }}><Trash2 size={14} /></button>
+              </li>
+            ))}
+            {!earlier.length && <li className="text-[13px] text-muted">{find.trim() ? "No earlier chat mentions that" : "No earlier chats"}</li>}
+          </ul>
+        )}
+        {past !== "list" && messages === null && !error && <p className="text-[13px] text-muted">Loading…</p>}
+        {past !== "list" && !past && messages?.length === 0 && (
           <div className="space-y-3 text-[13px] text-muted">
             <p>Ask or tell me anything, the way you&apos;d text it. I can see what you&apos;re looking at.</p>
             <div className="flex flex-col items-start gap-2">
@@ -135,16 +191,16 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             </div>
           </div>
         )}
-        {messages?.map((m) => (
+        {past !== "list" && messages?.map((m) => (
           <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
-            {m.role === "user" && m.status === "failed" && (
+            {m.role === "user" && !past && (m.status === "failed" || stuck(m)) && (
               <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
             )}
             {m.actions.map((a) => (
               <div key={a.id} className="mt-2 rounded-md border border-line p-3">
                 <div className="font-medium">{a.summary}</div>
-                {a.status === "proposed" ? (
+                {a.status === "proposed" && !past ? (
                   <div className="mt-2 flex gap-2">
                     <Button variant="primary" onClick={() => answer(a, true)}>Yes, do it</Button>
                     <Button variant="ghost" onClick={() => answer(a, false)}>No</Button>
@@ -159,19 +215,20 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ))}
           </div>
         ))}
-        {waiting && <p className="text-xs text-muted">{macOnline ? "Atlas is working on it…" : "Waiting for your Mac. The AI runs there, so the answer comes when it is on."}</p>}
-        {!waiting && working && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
+        {waiting && <p className="text-xs text-muted">{!aiReady ? <>No AI is connected, so Atlas can&apos;t answer yet. <Link href="/integrations" className="text-accent underline">Connect one</Link></> : !macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
+        {!waiting && working && !past && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
         {error && <p role="alert" className="text-xs text-err">{error}</p>}
         <div ref={bottom} />
       </div>
 
-      <div className="shrink-0 border-t border-line p-3">
+      {past && <p className="shrink-0 border-t border-line p-3 text-xs text-muted">An earlier chat, kept for reference. Atlas no longer reads it.</p>}
+      <div className={cn("shrink-0 border-t border-line p-3", past && "hidden")}>
         <div className="flex items-end gap-2 rounded-lg border border-line bg-panel p-2 focus-within:border-accent">
           <textarea
             ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"
             className={`${inputCls} resize-none border-0 bg-transparent p-1 focus:border-0`}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } if (e.key === "Escape") onClose(); }}
           />
           <button type="button" onClick={send} disabled={busy || !text.trim()} aria-label="Send" className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-fg disabled:opacity-40"><ArrowUp size={16} /></button>
         </div>

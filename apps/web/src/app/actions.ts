@@ -94,6 +94,14 @@ export async function createProjectAction(input: core.ProjectInput & { start?: b
 }
 
 /** The user's own tracking state for a Research / Opportunities result. */
+export async function bulkResultStatusAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const status = z.enum(["new", "interested", "applied", "dismissed"]).parse(s(fd, "status"));
+    const n = await core.markResults(db(), ctx.workspaceId, fd.getAll("ids").map(String), status);
+    if (!n) throw new Error("Tick at least one result first.");
+    return done(`${n} marked ${status}`);
+  });
+}
 export async function resultStatusAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const status = z.enum(["new", "interested", "applied", "dismissed"]).parse(s(fd, "status"));
@@ -137,7 +145,7 @@ export async function runControlAction(_: ActionState, fd: FormData) {
     else if (op === "archive") { await core.pauseProject(db(), ctx.workspaceId, id).catch(() => {}); await db()`update projects set status = 'archived' where id = ${id} and workspace_id = ${ctx.workspaceId}`; }
     else if (op === "unarchive") await db()`update projects set status = 'paused' where id = ${id} and workspace_id = ${ctx.workspaceId} and status = 'archived'`;
     else throw new Error("Unknown operation");
-    return done(op === "start" ? "Agent started — the worker will pick it up" : `Project ${op}d`);
+    return done(op === "start" ? "Started" : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
   });
 }
 
@@ -173,12 +181,27 @@ export async function createFromBriefAction(brief: string, documentIds: string[]
   }
 }
 
-export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; projectId?: string | null; error?: string }> {
+export async function answerQuestionAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    await core.answerProjectQuestion(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "answer"));
+    return done("Thanks. Atlas is reading it again");
+  });
+}
+
+/** Chats the owner picked from their own ChatGPT export. Each is read for lasting facts and preferences, which wait in Memory to be checked. */
+export async function importChatsAction(texts: string[]): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  const chats = (Array.isArray(texts) ? texts : []).filter((t) => typeof t === "string" && t.trim().length >= 40).slice(0, 5);
+  if (!chats.length) return { error: "Tick at least one chat." };
+  for (const t of chats) await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "memory.extract", payload: { text: t.slice(0, 60_000) }, priority: 30, maxAttempts: 2 });
+  revalidatePath("/profile");
+  return {};
+}
+
+export async function askAtlasAction(text: string, context: core.AssistantContext): Promise<{ id?: string; error?: string }> {
   const ctx = await requireSession();
   try {
-    const id = await core.postAssistantMessage(db(), ctx.workspaceId, text, context);
-    const [m] = await db()`select project_id from agent_messages where id = ${id}`;
-    return { id, projectId: m.project_id };
+    return { id: await core.postAssistantMessage(db(), ctx.workspaceId, text, context) };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -191,10 +214,33 @@ export async function resolveAtlasAction(actionId: string, accept: boolean): Pro
   return r ? { status: r.status, error: r.status === "failed" ? r.result ?? "That didn't work." : undefined } : { status: "already answered" };
 }
 
+export async function newChatAction(projectId: string | null): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.startFreshConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null);
+  revalidatePath("/", "layout");
+  return {};
+}
+
+export async function deleteChatAction(projectId: string | null, at: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.deletePastConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null, at);
+  return {};
+}
+
+export async function renameChatAction(projectId: string | null, at: string, title: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  await core.renamePastConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null, at, String(title ?? ""));
+  return {};
+}
+
 /** Ask again after a failed answer (AI limit, Mac asleep). The message keeps its place in the conversation. */
 export async function retryAtlasAction(messageId: string): Promise<{ error?: string }> {
   const ctx = await requireSession();
-  const [m] = await db()`update agent_messages set status = 'new' where id = ${messageId} and workspace_id = ${ctx.workspaceId} and role = 'user' and status = 'failed' returning id, project_id`;
+  // Failed, or stuck: marked as waiting while no job is queued or running for it (the worker died mid-answer). A question that
+  // is being answered right now is left alone, so a second click cannot produce a second answer.
+  const [m] = await db()`update agent_messages g set status = 'new' where g.id = ${messageId} and g.workspace_id = ${ctx.workspaceId} and g.role = 'user'
+    and (g.status = 'failed' or (g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat'
+      and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running')))) returning id, project_id`;
   if (!m) return { error: "Nothing to retry." };
   await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: m.project_id, type: "agent.chat", payload: { messageId: m.id }, priority: 5, maxAttempts: 3 });
   return {};
@@ -212,20 +258,42 @@ export async function memoryAction(_: ActionState, fd: FormData) {
       await core.remember(db(), ctx.workspaceId, { kind, text: s(fd, "text"), projectId, label: s(fd, "label") || undefined });
       return done("Saved to memory");
     }
+    if (op === "extract") {
+      const text = String(fd.get("text") ?? "").trim();
+      if (text.length < 40) throw new Error("Paste a bit more: a chat, your saved memories, or notes.");
+      if (text.length > 60_000) throw new Error("That is too much at once. Paste up to about 60,000 characters (one long chat), then the next.");
+      await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "memory.extract", payload: { text }, priority: 30, maxAttempts: 2 });
+      return done("Atlas is reading it on your Mac. What it finds appears here under “to check” in a minute");
+    }
     if (op === "bulk") {
       const lines = s(fd, "text").split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l.length >= 3).slice(0, 60);
       if (!lines.length) throw new Error("Write at least one line.");
       for (const l of lines) {
-        const idNew = await core.remember(db(), ctx.workspaceId, { kind: "fact", text: l.slice(0, 2000), source: "pasted", status: "pending_review" });
-        if (fd.get("is_private") === "on") await db()`update profile_facts set is_private = true where id = ${idNew}`;
+        await core.remember(db(), ctx.workspaceId, { kind: "fact", text: l.slice(0, 2000), source: "pasted", status: "pending_review", isPrivate: fd.get("is_private") === "on" });
       }
       return done(`${lines.length} added. Check them above, then confirm`);
     }
     if (op === "toggle") await db()`update profile_facts set enabled = not enabled, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
-    else if (op === "edit") await db()`update profile_facts set value = ${s(fd, "text")}, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    else if (op === "edit") {
+      // A name Atlas made from the old text is remade from the new text, so the old wording does not live on as the item's name.
+      const text = s(fd, "text");
+      if (!text) throw new Error("Write something, or delete the item.");
+      await db()`update profile_facts set value = ${text}, updated_at = now(),
+        label = case when label = left(regexp_replace(value, '\\s+', ' ', 'g'), 80) then left(regexp_replace(${text}, '\\s+', ' ', 'g'), 80) else label end
+        where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    }
     else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else throw new Error("Unknown operation");
     return done("Saved");
+  });
+}
+
+export async function followUpAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const op = s(fd, "op") === "cancel" ? "cancel" : "snooze";
+    const ok = await core.adjustFollowUp(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "contactId"), op);
+    if (!ok) throw new Error("There is no follow-up waiting for this person.");
+    return done(op === "cancel" ? "No follow-up will be written" : "Moved back a week");
   });
 }
 
@@ -241,13 +309,21 @@ export async function saveExampleAction(_: ActionState, fd: FormData) {
 // ───────────── drafts & outreach ─────────────
 export async function approveDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    await core.approveDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), Number(s(fd, "version")));
+    const draftId = s(fd, "draftId");
+    await core.approveDraft(db(), ctx.workspaceId, ctx.userId, draftId, Number(s(fd, "version")));
+    // If the owner rewrote Atlas's draft first, ask (once per version) whether that is how they always want it.
+    const [v] = await db()`select d.project_id, v.generated_by, v.version, exists (select 1 from draft_versions o where o.draft_id = d.id and o.generated_by = 'ai' and o.version < v.version) as had_ai
+      from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${draftId} and d.workspace_id = ${ctx.workspaceId}`;
+    if (v?.generated_by === "user" && v.had_ai) await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: v.project_id, type: "draft.learn", payload: { draftId }, idempotencyKey: `learn:${draftId}:${v.version}`, priority: 80, maxAttempts: 2 });
     return done("Approved");
   });
 }
 export async function rejectDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.rejectDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "reason"));
+    // A reason is worth keeping: offer it (never apply it) as a rule for the rest of the project.
+    const asked = await core.proposeFromRejection(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "reason")).catch(() => false); // the rejection already stands
+    if (asked) return done("Rejected. Atlas asks in Ask Atlas whether to follow your reason from now on");
     return done("Rejected");
   });
 }
@@ -263,30 +339,31 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
       to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
       requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
       targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
+      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
       duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
     });
-    const v = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
-    return done(`Saved version ${v}${validation.passed ? "" : " — validation issues need attention"}`);
+    await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
+    return done(validation.passed ? "Saved. It needs your OK again" : "Saved, but something in it needs fixing before it can be approved (see the checks)");
   });
 }
 export async function regenerateDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
     await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: s(fd, "instructions") }, priority: 5 });
-    return done("Regeneration queued");
+    return done("Rewriting. The new version appears here in a moment");
   });
 }
 export async function sendDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     if (s(fd, "confirm") !== "yes") throw new Error("Confirm that you want to send this email.");
     await core.requestSend(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "accountId"));
-    return done("Queued for sending — the worker sends it and records the provider message ID");
+    return done("Sending. It shows as Sent once Gmail confirms it");
   });
 }
 export async function saveProviderDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const r = await core.requestProviderDraft(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "accountId"));
-    return done(r ? "Queued: saving to your mailbox drafts" : "This version was already saved to that mailbox");
+    return done(r ? "Saving to your Gmail drafts" : "This version is already in your Gmail drafts");
   });
 }
 export async function createReplyDraftAction(_: ActionState, fd: FormData) {
@@ -294,14 +371,15 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     const threadId = s(fd, "threadId");
     const projectId = s(fd, "projectId");
     const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
-    if (!last) throw new Error("No inbound message to reply to");
-    if (!projectId) throw new Error("Assign this conversation to a project first");
+    if (!last) throw new Error("They haven't written yet, so there is nothing to reply to");
+    if (!projectId) throw new Error("Pick a project for this conversation first");
     const body = String(fd.get("body") ?? "").trim();
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
-    const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply" });
+    const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
+      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });
     const [c] = await db()`select contact_id from contact_email_addresses where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(last.from_email)}`;
     await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId });
-    return done("Reply saved to the approval queue");
+    return done("Saved. It waits for your OK in Inbox, Emails to approve");
   });
 }
 
@@ -321,6 +399,13 @@ export async function markEmailVerifiedAction(_: ActionState, fd: FormData) {
     return done("Email marked as verified by you");
   });
 }
+export async function giveEmailAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const name = await core.giveContactEmail(db(), ctx.workspaceId, s(fd, "projectId"), s(fd, "contactId"), s(fd, "email"));
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "contact.email_given_by_owner", entity: "contact", entityId: s(fd, "contactId") });
+    return done(`Saved. Atlas writes ${name}'s email the next time this project runs`);
+  });
+}
 export async function mergeContactsAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     await core.mergeContacts(db(), ctx.workspaceId, s(fd, "into"), s(fd, "from"));
@@ -329,7 +414,9 @@ export async function mergeContactsAction(_: ActionState, fd: FormData) {
 }
 export async function updateContactNoteAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, updated_at = now()
+    const remind = s(fd, "remindOn") || null;
+    if (remind && !core.isCalendarDate(remind)) throw new Error("That reminder date isn't a real day.");
+    await db()`update project_contacts pc set notes = ${s(fd, "notes") || null}, next_action = ${s(fd, "nextAction") || null}, remind_on = ${remind}, updated_at = now()
       from projects p where p.id = pc.project_id and p.workspace_id = ${ctx.workspaceId} and pc.project_id = ${s(fd, "projectId")} and pc.contact_id = ${s(fd, "contactId")}`;
     return done("Saved");
   });
@@ -376,9 +463,9 @@ export async function documentAction(_: ActionState, fd: FormData) {
     }
     if (op === "import_profile") {
       const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
-      if (!x?.text) throw new Error("No extracted text available for this file.");
+      if (!x?.text) throw new Error("Atlas couldn't read any text in this file.");
       const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
-      return done(`Found ${n} facts. Review them in your profile.`);
+      return done(`Found ${n} facts. Check them in Library, Memory`);
     }
     throw new Error("Unknown operation");
   });
@@ -443,7 +530,7 @@ export async function chatGPTAction(_: ActionState, fd: FormData) {
 export async function checkCodexAction() {
   return guarded(async (ctx) => {
     await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "provider.check", priority: 1 });
-    return done("Check queued — the worker verifies Codex on its machine");
+    return done("Checking on your Mac. Reload in a few seconds");
   });
 }
 export async function emailAccountAction(_: ActionState, fd: FormData) {
@@ -452,7 +539,7 @@ export async function emailAccountAction(_: ActionState, fd: FormData) {
     const op = s(fd, "op");
     if (op === "test") { const r = await core.testEmailAccount(db(), ctx.workspaceId, id); if (!r.ok) throw new Error(r.error); return done(`Verified: ${r.email}`); }
     if (op === "disconnect") { await core.disconnectEmailAccount(db(), ctx.workspaceId, id); return done("Disconnected and token revoked"); }
-    if (op === "sync") { await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "mail.sync", payload: { accountId: id }, priority: 5 }); return done("Sync queued"); }
+    if (op === "sync") { await core.enqueue(db(), { workspaceId: ctx.workspaceId, type: "mail.sync", payload: { accountId: id }, priority: 5 }); return done("Checking your mailbox now"); }
     if (op === "simulated") { await core.connectSimulatedAccount(db(), ctx.workspaceId); return done("Simulated mailbox connected (test data only)"); }
     throw new Error("Unknown operation");
   });

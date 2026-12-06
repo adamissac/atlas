@@ -26,7 +26,15 @@ All business logic lives in **`packages/core`** (`@atlas/core`), imported by bot
 ## Data model (supabase/migrations/0001_init.sql)
 
 - **Identity:** `workspaces`, `users`, `workspace_members`, `sessions`, `oauth_states`
-- **You:** `user_profiles`, `profile_facts` (`confirmed` | `pending_review`, `is_private`, provenance)
+- **You (memory):** `user_profiles`, `profile_facts`. One row per remembered thing: `kind` (fact, preference, instruction,
+  exclusion, example), `project_id` (null = everywhere), `enabled`, `is_private`, `status` (`confirmed` | `pending_review`),
+  provenance. `retrieveMemory` returns the rules in scope plus the facts and examples closest to the task (Postgres full text).
+- **Requests:** `projects.brief` is the owner's original words; `projects.understanding` is what Atlas made of them (summary,
+  assumptions, at most one question). `project.interpret` jobs fill it in; a rules-based first reading shows at once.
+- **Ask Atlas:** `agent_messages` (project conversation, or `project_id` null for the general one; `context` = what was on
+  screen) and `assistant_actions` (what the backend did, proposed or could not do for each reply). Flow in
+  `workflow/assistant.ts`: gather the records the question needs → one model turn returning a reply and typed actions →
+  the backend plans each action, then runs it or holds it for a yes.
 - **Files:** `documents` → `document_versions` (immutable, sha256, storage key) → `document_extractions`. `project_documents.usage` is `context` | `required_attachment` | `optional_attachment` | `internal`
 - **Projects:** `projects` (targets, personal context, email and execution config as validated JSON), `prompt_versions` (immutable), `prompt_templates`
 - **People:** `organizations`, `contacts` (global, mergeable), `contact_email_addresses` (unique per workspace on the normalized address, with `verified` + `source_url`), `contact_suppressions`, `project_contacts`

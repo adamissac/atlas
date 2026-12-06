@@ -8,11 +8,11 @@ export class RetryLater extends Error {
 
 /** Durable PostgreSQL job queue with leases (FOR UPDATE SKIP LOCKED) and retry backoff. */
 
-export type JobType = "project.interpret" | "project.step" | "outbox.process" | "mail.sync" | "mail.backfill" | "draft.regenerate" | "draft.retire" | "followups.scan" | "agent.chat" | "provider.check";
+export type JobType = "memory.extract" | "project.interpret" | "project.step" | "outbox.process" | "mail.sync" | "mail.backfill" | "draft.regenerate" | "draft.learn" | "draft.retire" | "followups.scan" | "agent.chat" | "provider.check";
 
 /** Jobs that call an AI provider. A worker without a usable AI provider does not claim them. */
-export const AI_JOB_TYPES: JobType[] = ["project.interpret", "project.step", "draft.regenerate", "agent.chat", "followups.scan"];
-export const ALL_JOB_TYPES: JobType[] = ["project.interpret", "project.step", "outbox.process", "mail.sync", "mail.backfill", "draft.regenerate", "draft.retire", "followups.scan", "agent.chat", "provider.check"];
+export const AI_JOB_TYPES: JobType[] = ["memory.extract", "project.interpret", "project.step", "draft.regenerate", "draft.learn", "agent.chat", "followups.scan"];
+export const ALL_JOB_TYPES: JobType[] = ["memory.extract", "project.interpret", "project.step", "outbox.process", "mail.sync", "mail.backfill", "draft.regenerate", "draft.learn", "draft.retire", "followups.scan", "agent.chat", "provider.check"];
 
 export interface Job {
   id: string; workspace_id: string; project_id: string | null; type: JobType; payload: Record<string, unknown>;

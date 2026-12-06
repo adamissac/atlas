@@ -113,9 +113,13 @@ export class SimulatedProvider implements AIProvider {
       output = {
         title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
         objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
-        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
+        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
         assumptions: ["Simulated assumption"], question: null,
       };
+    } else if (req.schemaName === "memory_extract") {
+      output = { items: /sophomore/i.test(req.input) ? [{ kind: "fact", text: "Sophomore studying computer science" }, { kind: "preference", text: "Prefers short emails" }] : [] };
+    } else if (req.schemaName === "edit_lesson") {
+      output = /SPECIFIC/.test(req.input) ? { preference: null, why: "specific" } : { preference: "Keep emails under 120 words", why: "simulated" };
     } else if (req.schemaName === "assistant_turn") {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
@@ -128,6 +132,9 @@ export class SimulatedProvider implements AIProvider {
         : /^pause/i.test(last) ? [act("pause_project")]
         : /^(resume|start)/i.test(last) ? [act("resume_project")]
         : /create a project|new project/i.test(last) ? [act("create_project", last)]
+        : /no follow.?up/i.test(last) ? [act("no_follow_up")]
+        : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
+        : /^remind me (\d{4}-\d{2}-\d{2})/i.test(last) ? [act("remind_me", last.match(/\d{4}-\d{2}-\d{2}/)![0])]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];
       output = { reply: `Simulated reply to: ${last}`, actions };
@@ -135,6 +142,6 @@ export class SimulatedProvider implements AIProvider {
       output = { reply: "Simulated agent reply.", actions: [] };
     }
     if (f === "bad_output") output = { nonsense: true };
-    return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: 1, durationMs: 1 };
+    return { output, rawText: JSON.stringify(output), sessionId: session, model: "simulated", usage: null, usageSource: "unavailable", toolCalls: req.schemaName === "assistant_turn" ? 0 : 1, durationMs: 1 };
   }
 }

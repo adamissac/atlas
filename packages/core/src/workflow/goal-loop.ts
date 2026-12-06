@@ -23,9 +23,9 @@ import { stopRun } from "./runs";
  * the model's own statements never count as verification.
  */
 export interface Verifier {
-  person(c: { fullName: string; organization: string; profileUrl: string; email?: string | null }): Promise<VerificationResult>;
+  person(c: { fullName: string; organization: string; profileUrl: string; email?: string | null; interests?: string[] }): Promise<VerificationResult>;
   email(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult>;
-  publication(p: { title: string; url: string }, authorName: string): Promise<VerificationResult>;
+  publication(p: { title: string; url: string; summary?: string }, authorName: string): Promise<VerificationResult>;
   /** Research / Opportunities results: the quoted evidence must be on the cited page. */
   finding?(f: { url: string; title: string; evidence: string }): Promise<VerificationResult>;
 }
@@ -312,7 +312,7 @@ async function processCandidate(
 
   // ── VERIFY (once; stored, so a retry skips straight to drafting) ──
   if (!v || !contactId) {
-    const person = await o.verifier.person({ fullName: cand.full_name, organization: cand.organization, profileUrl: cand.profile_url, email: cand.email });
+    const person = await o.verifier.person({ fullName: cand.full_name, organization: cand.organization, profileUrl: cand.profile_url, email: cand.email, interests: cand.research_interests });
     // A page that didn't load says nothing about the person: fail the candidate so a later step retries it.
     if (person.unreachable) throw new Error(person.detail);
     const email = cand.email ? await o.verifier.email(cand.email, cand.email_source_url, cand.profile_url) : { status: "unverified" as const, detail: "No published address found." };
@@ -366,7 +366,10 @@ async function processCandidate(
   const research = [
     `RECIPIENT_NAME: ${cand.full_name}`,
     `Role: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")} (identity verified on ${new URL(cand.profile_url).hostname})`,
-    `What they work on (from their profile): ${cand.research_interests.join(", ")}`,
+    // Only interests Atlas found on their own page are given to the writer as fact (a verifier that does not check, as in tests, passes all).
+    (v.person.interestsOnPage ?? cand.research_interests).length
+      ? `What they work on (found on their own page): ${(v.person.interestsOnPage ?? cand.research_interests).join(", ")}`
+      : "What they work on: could not be confirmed on their page. Do not state their interests; rely on the verified work below.",
     verifiedPubs.length
       ? `VERIFIED WORK (papers, posts, products or talks; Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  ${p.summarySupported === false ? "Summary: NOT CONFIRMED on the page. Name the paper only; do not describe what it found or how." : `Summary (its content was found on the page): ${p.summary}`}`).join("\n")}`
       : "No specific paper, post or product of theirs could be verified. Do NOT name or describe one; refer to their area of work instead.",
@@ -391,7 +394,7 @@ async function processCandidate(
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
     attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
-    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents], neverMention: wctx.used.never,
+    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents], neverMention: wctx.used.never, userExamples: wctx.used.examples,
     otherDrafts: await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
       where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`,
   });
@@ -453,6 +456,7 @@ ${recent.map((r) => `- ${r.title} (${r.url ?? ""})`).join("\n") || "(none)"}
 Sources already explored or queued:
 ${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
 For every result give the exact page URL and a short VERBATIM quote from that page as evidence: Atlas opens the page and checks the quote.
+In the summary, say what the page states, then (marked as your reading) why it matters for the objective, then what is still unknown. Do not repeat the web address in the summary.
 Never invent results, deadlines or URLs. In sources_to_explore, list other sources worth searching later. Set "exhausted": true only if nothing further exists.`;
 
   let out: ExecuteResult;

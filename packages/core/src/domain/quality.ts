@@ -4,24 +4,67 @@ const STOP = new Set(("a an and are as at be been but by can could did do does d
   "pls please so some than that the their them then there these they this to too u up ur us was we were what when which who why will with would you your yall im ive id " +
   "about also any each more most much other should such very").split(" "));
 /** Words that say what to do with a thing, not what the thing is ("never mention my GPA" is about "gpa"). */
-const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing email emails never ever again anymore stop avoid future project".split(" "));
+const VERBS = new Set("mention mentions mentioning say saying talk talking include including bring use using write writing never ever again anymore stop avoid neither either nor anything something everything stuff thing things fact facts being having related regarding details info information".split(" "));
+/** "…in this project", "…in future emails": where a rule applies, not what it is about. */
+const SCOPE = /\b(in|from|for|on)\s+(this|the|these|those|future|all|any|my|our)?\s*(project|projects|emails?|messages?|drafts?|outreach)\b/gi;
 
 export function words(text: string): string[] {
-  return text.toLowerCase().replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+  // Apostrophes go first, so "don't" is one word ("dont", a stop word) and not "don" plus "t".
+  return text.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
 }
 /** Content words, in order, without repeats. */
 export function keywords(text: string, max = 24): string[] {
   return [...new Set(words(text).filter((w) => w.length >= 3 && !STOP.has(w)))].slice(0, max);
 }
-const stem = (w: string) => w.replace(/(ing|ed|es|s)$/, "");
+/** Light stemming so a rule about "courses", "classes" or "my divorce" also catches "course", "class" and "divorced". Never shortens below three letters. */
+const stem = (w: string) => {
+  let s = w;
+  for (const end of ["ing", "ed"]) if (s.endsWith(end) && s.length - end.length >= 3) { s = s.slice(0, -end.length); break; }
+  if (/(ss|x|ch|sh)es$/.test(s)) s = s.slice(0, -2);
+  else if (s.endsWith("s") && !s.endsWith("ss") && s.length > 3) s = s.slice(0, -1);
+  if (s.endsWith("e") && s.length > 3) s = s.slice(0, -1);
+  return s;
+};
 
-/** Which "never mention" rules a text breaks. A rule is broken when all of its subject words appear. */
-export function exclusionHits(body: string, exclusions: string[]): string[] {
-  const have = new Set(words(body).map(stem));
-  return exclusions.filter((x) => {
-    const subject = keywords(x).filter((w) => !VERBS.has(w)).slice(0, 4);
-    return subject.length > 0 && subject.every((w) => have.has(stem(w)));
+/** Sentences, without breaking at an abbreviation ("Ph.D. advisor", "U.S. citizenship") or at a line that merely wraps. */
+function sentences(text: string): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\n\s*\n/)) {
+    let from = 0;
+    for (const m of para.matchAll(/(\S+)[.!?]+["”’)]*\s+(?=["“(]?[A-Z])/g)) {
+      const word = m[1];
+      if (word.includes(".") || word.replace(/[^A-Za-z]/g, "").length <= 3) continue; // an abbreviation or initial, not the end of a sentence
+      out.push(para.slice(from, m.index! + m[0].length));
+      from = m.index! + m[0].length;
+    }
+    out.push(para.slice(from));
+  }
+  return out.filter((t) => t.trim());
+}
+
+/** The things one "never mention" rule names. Usually one. "my GPA or my SAT score" is two; "that I work at Ernst and Young" is one. */
+function ruleSubjects(rule: string): string[][] {
+  const subject = (t: string) => {
+    const all = keywords(t.replace(SCOPE, " ")).filter((w) => !VERBS.has(w));
+    const named = all.filter((w) => !/^[\d.]+$/.test(w)); // "my 2.9 GPA" is about the GPA, whatever number the email gives
+    return (named.length ? named : all).slice(0, 6).map(stem);
+  };
+  const lists = rule.split(/[,;/&]|\bor\b|\bnor\b/i).flatMap((part) => {
+    // "and" joins a list only when both sides look alike ("GPA and SAT"); otherwise it is part of a name or phrase.
+    const sides = part.split(/\band\b/i).map(subject);
+    return sides.length > 1 && sides.every((x) => x.length > 0 && x.length === sides[0].length) ? sides : [subject(part)];
   });
+  return lists.filter((x) => x.length > 0);
+}
+
+/**
+ * Which "never mention" rules a text breaks. A rule is broken when every subject word of one of the things it names appears
+ * in the same sentence. One sentence, so "my current job" is not triggered by "current" in one paragraph and "job" in another.
+ * It errs toward flagging: a blocked email takes one edit to fix, a leaked one cannot be taken back.
+ */
+export function exclusionHits(body: string, exclusions: string[]): string[] {
+  const have = sentences(body).map((t) => new Set(words(t).map(stem)));
+  return exclusions.filter((rule) => ruleSubjects(rule).some((subject) => have.some((sentence) => subject.every((w) => sentence.has(w)))));
 }
 
 /** Share of a claim's content words found in the best-matching source text (0..1). */
@@ -65,4 +108,26 @@ export function relevantPassages(text: string, focus: string, budget = 4000): st
     used += r.p.length;
   }
   return [head, ...keep.sort((a, b) => a.i - b.i).map((r) => r.p)].join("\n\n");
+}
+
+/** Word-level difference between two texts (longest common subsequence). Emails are a few hundred words, so the table is small. */
+export function wordDiff(before: string, after: string): { kind: "same" | "added" | "removed"; text: string }[] {
+  const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
+  const n = a.length, m = b.length;
+  // The table has n×m cells. Past about four million (two texts of ~1,400 words each) it costs too much memory and time
+  // for a page view, so the change is shown whole.
+  if (n * m > 4_000_000) return [...(before ? [{ kind: "removed" as const, text: before }] : []), ...(after ? [{ kind: "added" as const, text: after }] : [])];
+  const lcs = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const out: { kind: "same" | "added" | "removed"; text: string }[] = [];
+  const push = (kind: "same" | "added" | "removed", text: string) => { const last = out.at(-1); if (last?.kind === kind) last.text += text; else out.push({ kind, text }); };
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { push("same", a[i]); i++; j++; }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) push("removed", a[i++]);
+    else push("added", b[j++]);
+  }
+  while (i < n) push("removed", a[i++]);
+  while (j < m) push("added", b[j++]);
+  return out;
 }

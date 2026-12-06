@@ -34,6 +34,7 @@ Guidance for AI coding agents working in this repository.
 pnpm typecheck        # must stay clean
 pnpm test             # vitest; needs Postgres at TEST_DATABASE_URL (default postgres://postgres@localhost:5432/atlas_test)
 pnpm build            # next build
+pnpm e2e              # browser check of the main paths (simulated AI, local database atlas_e2e via E2E_DATABASE_URL, your Chrome)
 pnpm lint             # oxlint
 ./atlas start|stop    # run web + worker locally (pnpm dev / pnpm worker:dev for reload)
 ```

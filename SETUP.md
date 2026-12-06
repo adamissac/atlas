@@ -42,7 +42,7 @@ Each person uses their own Google app, so nobody's mail goes through anyone else
 3. **Google Auth Platform → Get started:** app name "Atlas", your email, audience **External**. Leave publishing status as **Testing**.
 4. **Audience → Test users:** add your own Gmail address.
 5. **Clients → Create client →** type **Desktop app** → **Download JSON**.
-6. In Atlas: **Integrations → Gmail →** choose that file → **Save client** → **Connect Gmail**, and approve every permission on Google's screen.
+6. In Atlas: **Settings › Connections › Gmail ›** choose that file → **Save client** → **Connect Gmail**, and approve every permission on Google's screen.
 
 The client is stored encrypted in your Atlas database; there's nothing to put in `.env`. A Desktop app client uses a `http://127.0.0.1` redirect, so there is no redirect URL to register. (A **Web application** client also works if it lists `http://localhost:3000/api/oauth/google/callback`; `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` in `.env` still work as a fallback.)
 
@@ -52,7 +52,7 @@ Notes:
 
 ## 3. ChatGPT (default AI, uses your own ChatGPT plan)
 
-Open Atlas at **http://127.0.0.1:3000** (or localhost), go to **Integrations → ChatGPT → Continue with ChatGPT**, sign in to your ChatGPT account (Plus or Pro) in the browser and allow Atlas to use your plan. You come back to Atlas signed in, with your account shown.
+Open Atlas at **http://127.0.0.1:3000** (or localhost), go to **Settings › Connections › ChatGPT › Continue with ChatGPT**, sign in to your ChatGPT account (Plus or Pro) in the browser and allow Atlas to use your plan. You come back to Atlas signed in, with your account shown.
 
 - This is OpenAI's *Sign in with ChatGPT* for open-source apps that run locally. Each Atlas installation registers itself the first time; nobody else's account, key or configuration is involved.
 - Research runs through the Codex engine bundled with Atlas, using your sign-in. Atlas keeps the tokens encrypted in its own database and renews them on its own.
@@ -63,7 +63,7 @@ Already use the Codex CLI? If you never click Continue with ChatGPT, Atlas uses 
 
 ## 4. OpenAI API (optional, paid)
 
-**Integrations → OpenAI API →** paste a key from https://platform.openai.com/api-keys. Atlas verifies it (lists models) and stores it encrypted. A project uses it only if you choose "OpenAI API" as its provider **and** set a spending budget. Workspace-wide daily and monthly caps are in **Settings**.
+**Settings › Connections › OpenAI API ›** paste a key from https://platform.openai.com/api-keys. Atlas verifies it (lists models) and stores it encrypted. A project uses it only if you choose "OpenAI API" as its provider **and** set a spending budget. Workspace-wide daily and monthly caps are in **Settings**.
 
 ## 5. Supabase (optional hosted database and storage)
 

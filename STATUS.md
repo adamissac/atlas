@@ -2,10 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
-- 2026-12-05 (Mac session): **Newer work is NOT on this branch.** It is on branch `overnight/assistant-first`, draft PR #4
-  (https://github.com/adamissac/atlas/pull/4), not merged. Check that branch out and read its `HANDOFF.md` first: what is done,
-  what still needs doing in order, and how to test without touching live data. The live database already has that branch's
-  migrations 0009 and 0010 (additive; this branch's code runs fine with them).
+- 2026-12-06 (cloud session): Independent review of the code after `09de838` done; two fixes (a reminder date that is not a
+  real day is refused in plain words; the email diff no longer builds a huge table for very long emails), and a rejection
+  stands even if offering its reason as a rule fails. 173 tests, lint, typecheck and `pnpm e2e` pass. PR #4 merged into
+  `remediation`, so the hosted site now runs the overnight work. `HANDOFF.md` lists what is left (all of it needs the owner).
+- 2026-12-05 (Mac session): Overnight pass on branch `overnight/assistant-first`, PR #4. Live database already has
+  migrations 0009 and 0010.
 
 - 2026-12-03 (Mac session): Assistant-first pass per PRODUCT_CONTRACT.md (branch `assistant-first-impl`, merged to remediation).
   PR #3's changes are folded in (permissive briefs, start guard, pending-change fix); its side panel is replaced by Ask Atlas.

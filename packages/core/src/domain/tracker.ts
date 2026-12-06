@@ -15,12 +15,12 @@ export type TrackerKey = (typeof TRACKER_COLUMNS)[number][0];
 
 /** One person in a project with everything that happened with them. The project page, the exports and Ask Atlas all read this. */
 export type TrackerRow = {
-  contact_id: string; contact_name: string; institution: string | null; department: string | null; role: string | null; email: string | null; email_verified: boolean | null;
+  contact_id: string; contact_name: string; institution: string | null; department: string | null; role: string | null; email: string | null; email_verified: boolean | null; email_source: string | null;
   research_interests: string | null; publication: string | null; publication_url: string | null; research_summary: string | null; alignment_score: number | null; alignment: string | null;
   verification_status: string | null; eligibility: string | null; remote: string | null; opportunity: string | null; outreach_status: string; updated_at: Date;
   draft_id: string | null; draft_status: string | null; thread_id: string | null; draft_date: Date | null; sent_date: Date | null; subject: string | null; email_body: string | null;
   attachments: string | null; email_account: string | null; provider_message_id: string | null; provider_thread_id: string | null; response_status: string | null;
-  follow_up_date: Date | null; next_action: string | null; notes: string | null; thread_link: string | null;
+  follow_up_date: Date | null; next_action: string | null; notes: string | null; remind_on: string | null; thread_link: string | null;
 };
 
 export async function trackerRows(sql: Db, workspaceId: string, projectId: string): Promise<TrackerRow[]> {
@@ -28,6 +28,7 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     select c.id as contact_id, c.full_name as contact_name, o.name as institution, c.department, c.role,
       (select a.email from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email,
       (select bool_or(a.verified) from contact_email_addresses a where a.contact_id = c.id) as email_verified,
+      (select a.source_url from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email_source,
       array_to_string(c.research_interests, '; ') as research_interests,
       pub.title as publication, pub.url as publication_url, person.summary as research_summary, pc.relevance_score as alignment_score,
       person.verification_status, pc.eligibility, pc.remote_availability as remote, pc.opportunity_type as opportunity, pc.status as outreach_status,
@@ -38,7 +39,7 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
       ea.email as email_account, s.provider_message_id, s.provider_thread_id,
       (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
-      pc.next_action, pc.notes
+      pc.next_action, pc.notes, pc.remind_on::text as remind_on
     from project_contacts pc
     join contacts c on c.id = pc.contact_id
     left join organizations o on o.id = c.organization_id
@@ -51,6 +52,24 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     where pc.project_id = ${projectId} and c.workspace_id = ${workspaceId}
     order by pc.relevance_score desc nulls last, c.full_name`;
   return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }));
+}
+
+/** Push a pending follow-up back, or call it off. Returns false when there was no pending follow-up for that person in that project. */
+export async function adjustFollowUp(sql: Db, workspaceId: string, projectId: string, contactId: string, op: "snooze" | "cancel", days = 7) {
+  const rows = op === "snooze"
+    ? await sql`update follow_up_tasks set due_at = greatest(due_at, now()) + ${`${Math.min(90, Math.max(1, Math.round(days)))} days`}::interval
+        where workspace_id = ${workspaceId} and project_id = ${projectId} and contact_id = ${contactId} and status = 'pending' returning id`
+    : await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'You chose not to follow up'
+        where workspace_id = ${workspaceId} and project_id = ${projectId} and contact_id = ${contactId} and status = 'pending' returning id`;
+  return rows.length > 0;
+}
+
+/** Marks several results of one workspace at once. Ids that are not this workspace's results are simply not touched. Returns how many changed. */
+export async function markResults(sql: Db, workspaceId: string, ids: string[], status: "new" | "interested" | "applied" | "dismissed") {
+  const clean = [...new Set(ids)].filter((i) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(i)).slice(0, 500);
+  if (!clean.length) return 0;
+  const rows = await sql`update research_items set user_status = ${status} where workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') and id in ${sql(clean)} returning id`;
+  return rows.length;
 }
 
 const cell = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? "" : String(v));

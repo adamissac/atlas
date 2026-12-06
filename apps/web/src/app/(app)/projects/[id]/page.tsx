@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
-import { deleteProjectAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
+import { answerQuestionAction, bulkResultStatusAction, deleteProjectAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftReview } from "@/components/draft-review";
@@ -20,7 +20,7 @@ const OLD: Record<string, string> = {
 };
 const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
-export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string; q?: string; sort?: string }> }) {
   const s = await requireSession();
   const { id } = await params;
   const sp = await searchParams;
@@ -61,7 +61,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         { key: "instructions", label: "Instructions" },
       ]} />
       {tab === "overview" && <Overview ws={s.workspaceId} p={p} counts={counts} run={run} />}
-      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
+      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
       {tab === "instructions" && <InstructionsTab ws={s.workspaceId} p={p} />}
     </>
   );
@@ -86,8 +86,8 @@ type Counts = Record<string, number>;
 /** What Atlas made of the request, the one thing to do next, the numbers that matter for this kind of project, and what happened lately. */
 async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow; counts: Counts; run?: Record<string, any> }) {
   const sql = core.db();
-  const [events, coverage, accounts, conns] = await Promise.all([
-    core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws),
+  const [events, coverage, accounts, conns, worker] = await Promise.all([
+    core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws), core.workerStatus(sql),
   ]);
   const u = core.readUnderstanding(p);
   const outreach = p.workflow === "outreach";
@@ -99,8 +99,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
   // The one next thing, most blocking first.
   const next: { tone: Tone; text: string; href?: string; go?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
-    : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from" : "Connect Gmail so Atlas can draft emails. Or it can research only", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
-    : u?.question ? { tone: "accent", text: `Atlas asks: ${u.question}`, href: `/projects/${p.id}?tab=instructions`, go: "Answer in Instructions" }
+    : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
     : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email waits" : "emails wait"} for your OK`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
@@ -115,14 +114,27 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
         {next.href && <ButtonLink href={next.href} variant="secondary">{next.go}</ButtonLink>}
       </Card>
 
+      {u?.question && !run && (
+        <Card className="p-4">
+          <div className="text-[13px] font-medium">Atlas has one question before it starts</div>
+          <p className="mt-1 text-[13px]">{u.question}</p>
+          <ActionForm action={answerQuestionAction} hidden={{ projectId: p.id }} resetOnSuccess className="mt-3 flex gap-2">
+            <div className="min-w-0 flex-1"><Input name="answer" placeholder="Answer in a few words" aria-label="Your answer" required /></div>
+            <Submit>Answer</Submit>
+          </ActionForm>
+          <p className="mt-2 text-xs text-muted">Or press Start and Atlas goes with its best guess.</p>
+        </Card>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <Card>
             <CardHeader title={p.brief ? "What Atlas understood" : "Goal"} action={<Link href={`/projects/${p.id}?tab=instructions`} className="text-xs text-muted hover:text-fg">Edit</Link>} />
             <div className="space-y-3 p-4 text-[13px]">
-              {p.brief && <p className="border-l-2 border-line pl-3 text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
+              {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
               <p>{(u?.by === "ai" ? u.summary : p.objective) || <span className="text-muted">No goal yet. Say what you want in Instructions, or ask Atlas.</span>}</p>
-              {reading && <p className="text-xs text-muted">Atlas is reading your request…</p>}
+              {reading && worker.macOnline && <p className="text-xs text-muted">Atlas is reading your request…</p>}
+              {u?.by === "rules" && !u.note && !worker.macOnline && p.execution_config.provider === "codex_local" && <p className="text-xs text-muted">This is a first guess. Atlas reads the request properly when your Mac is on (the AI runs there).</p>}
               {u?.note && <p className="text-xs text-warn">{u.note}</p>}
               {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
                 <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
@@ -166,26 +178,36 @@ function standing(r: core.TrackerRow): { key: string; text: string; tone: Tone }
   if (r.draft_status === "pending_approval") return { key: "review", text: "Needs your OK", tone: "accent" };
   if (r.draft_status === "approved") return { key: "review", text: "Ready to send", tone: "ok" };
   if (r.draft_status === "failed" || r.draft_status === "uncertain") return { key: "review", text: r.draft_status === "failed" ? "Send failed" : "Checking the send", tone: "warn" };
-  if (r.response_status) return { key: "replied", text: `Replied: ${label(r.response_status).toLowerCase()}`, tone: "ok" };
+  if (r.response_status === "delivery_failure") return { key: "bounced", text: "Bounced: address didn't work", tone: "err" };
+  if (r.response_status === "rejection") return { key: "declined", text: "Declined", tone: "neutral" };
+  if (r.response_status && r.response_status !== "automatic_response") return { key: "replied", text: `Replied: ${label(r.response_status).toLowerCase()}`, tone: "ok" };
   if (r.sent_date && r.follow_up_date && new Date(r.follow_up_date) <= new Date()) return { key: "followup", text: "Follow-up due", tone: "warn" };
   if (r.sent_date) return { key: "waiting", text: "Waiting for reply", tone: "neutral" };
   if (r.outreach_status === "existing_relationship") return { key: "skipped", text: "Already in touch", tone: "neutral" };
   if (r.outreach_status === "qualified") return { key: "found", text: "Good match, no email yet", tone: "neutral" };
   return { key: "skipped", text: label(r.outreach_status), tone: "neutral" };
 }
-const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["skipped", "Skipped"]];
+const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["declined", "Declined"], ["bounced", "Bounced"], ["skipped", "Skipped"]];
+/** Rare states get a filter only when someone is in them. */
+const RARE = new Set(["declined", "bounced"]);
 
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
-async function PeopleAndEmails({ ws, id, item, show = "" }: { ws: string; id: string; item?: string; show?: string }) {
+async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string }) {
   const all = await core.trackerRows(core.db(), ws, id);
   if (!all.length) return <Card><Empty title="No one yet">People Atlas finds and checks show up here, each with the email it wrote for you to approve.</Empty></Card>;
-  const rows = all.filter((r) => !show || standing(r).key === show);
-  const href = (o: { item?: string; show?: string }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, item: o.item }).filter(([, v]) => v) as [string, string][])}`;
+  const needle = q.trim().toLowerCase();
+  const rows = all
+    .filter((r) => !show || standing(r).key === show)
+    .filter((r) => !needle || [r.contact_name, r.institution, r.email, r.subject, r.next_action, r.notes, r.alignment].some((v) => v?.toLowerCase().includes(needle)));
+  // Best match first unless asked otherwise.
+  if (sort === "name") rows.sort((a, b) => a.contact_name.localeCompare(b.contact_name));
+  if (sort === "recent") rows.sort((a, b) => +new Date(b.sent_date ?? b.updated_at) - +new Date(a.sent_date ?? a.updated_at));
+  const href = (o: { item?: string; show?: string; sort?: string }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, q, sort: o.sort ?? sort, item: o.item }).filter(([, v]) => v) as [string, string][])}`;
   const picked = item ? all.find((r) => r.contact_id === item) : undefined;
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <Segments items={SHOW.map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
+        <Segments items={SHOW.filter(([k]) => !RARE.has(k) || k === show || all.some((r) => standing(r).key === k)).map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
         <div className="flex gap-3 pt-2 text-xs">
           <a href={`/api/projects/${id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
           <a href={`/api/projects/${id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
@@ -197,7 +219,13 @@ async function PeopleAndEmails({ ws, id, item, show = "" }: { ws: string; id: st
         cols="lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
         list={
           <Card>
-            {!rows.length ? <Empty title="Nobody here">No one is in this state right now.</Empty> : (
+            <form action={`/projects/${id}`} className="flex flex-wrap gap-2 border-b border-line p-2">
+              <input type="hidden" name="tab" value="results" />{show && <input type="hidden" name="show" value={show} />}
+              <div className="min-w-0 flex-1 basis-full sm:basis-40"><Input name="q" defaultValue={q} placeholder="Search people, schools, notes" aria-label="Search this list" /></div>
+              <Select name="sort" defaultValue={sort} aria-label="Order" className="min-w-0 flex-1 sm:w-36 sm:flex-none"><option value="">Best match</option><option value="recent">Most recent</option><option value="name">Name</option></Select>
+              <Submit variant="secondary">Go</Submit>
+            </form>
+            {!rows.length ? <Empty title="Nobody here">{needle ? `Nothing matches “${q}”.` : "No one is in this state right now."}</Empty> : (
               <Table>
                 <thead><tr>{["Person", "Match", "Where it stands", "Last", "Next"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i >= 3) && wideOnly, i >= 3 && picked && "lg:hidden")}>{h}</th>)}</tr></thead>
                 <tbody>
@@ -233,7 +261,14 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
       <Card>
         <CardHeader title={r.contact_name} sub={[r.role, r.department, r.institution].filter(Boolean).join(" · ")} action={<Badge tone={st.tone}>{st.text}</Badge>} />
         <div className="space-y-3 p-4 text-[13px]">
-          <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (r.email_verified ? " · found on an official page" : " · not confirmed")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
+          <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (!r.email_verified ? " · not confirmed" : r.email_source ? " · found on an official page" : " · given by you")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
+          {!r.email && (
+            <ActionForm action={giveEmailAction} hidden={{ projectId: id, contactId: r.contact_id }} className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">Atlas found no published address and never guesses one. Know it yourself?</span>
+              <div className="min-w-0 flex-1 basis-48"><Input name="email" type="email" placeholder="their@email" aria-label="Their email address" required /></div>
+              <Submit variant="secondary">Use this address</Submit>
+            </ActionForm>
+          )}
           {r.alignment && <div><div className="text-xs text-muted">Why this person</div><p className="mt-1">{r.alignment}</p></div>}
           {claims.length > 0 && (
             <ul className="space-y-1 text-xs">
@@ -243,6 +278,13 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
               ))}
             </ul>
           )}
+          {r.follow_up_date && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{new Date(r.follow_up_date) <= new Date() ? "A follow-up is due now" : `A follow-up is planned for ${date(r.follow_up_date)}`}. Atlas drafts it for your OK and never sends it on its own.</span>
+              <ActionButton action={followUpAction} hidden={{ projectId: id, contactId: r.contact_id, op: "snooze" }} variant="ghost">Later (1 week)</ActionButton>
+              <ActionButton action={followUpAction} hidden={{ projectId: id, contactId: r.contact_id, op: "cancel" }} variant="ghost">Don&apos;t follow up</ActionButton>
+            </div>
+          )}
           {r.thread_id && <p className="text-xs"><Link href={`/inbox?thread=${r.thread_id}`} className="text-accent underline">Open the conversation</Link>{r.response_status ? ` (they replied: ${label(r.response_status).toLowerCase()})` : ""}</p>}
         </div>
       </Card>
@@ -251,6 +293,7 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
         <ActionForm action={updateContactNoteAction} hidden={{ projectId: id, contactId: r.contact_id }} className="space-y-2">
           <Input name="nextAction" defaultValue={r.next_action ?? ""} placeholder="Next step" aria-label="Next step" />
           <Input name="notes" defaultValue={r.notes ?? ""} placeholder="Notes" aria-label="Notes" />
+          <label className="flex items-center gap-2 text-xs text-muted">Remind me on <Input name="remindOn" type="date" defaultValue={r.remind_on ?? ""} className="w-44" aria-label="Remind me on" /></label>
           <Submit variant="secondary">Save</Submit>
         </ActionForm>
       </Card>
@@ -268,7 +311,12 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div className="space-y-2">
-      <div className="flex justify-end gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+        <ActionForm id="bulk-results" action={bulkResultStatusAction} resetOnSuccess className="mr-auto flex flex-wrap items-center gap-2">
+          <span className="text-muted">Tick results, then mark them</span>
+          <Select name="status" defaultValue="dismissed" className="w-32" aria-label="Mark ticked results as">{USER_STATUS.filter(([v]) => opp || v !== "applied").map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+          <Submit variant="secondary">Mark ticked</Submit>
+        </ActionForm>
         <a href={`/api/projects/${p.id}/export?format=csv`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />CSV</a>
         <a href={`/api/projects/${p.id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
       </div>
@@ -278,18 +326,16 @@ async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         return (
           <Card key={r.id} className={r.user_status === "dismissed" ? "p-4 opacity-50" : "p-4"}>
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <input type="checkbox" name="ids" value={r.id} form="bulk-results" aria-label={`Tick ${r.title}`} />
               <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:text-accent">{r.title}<ExternalLink size={11} /></a>
               {d.organization && <span className="text-xs text-muted">· {d.organization}</span>}
               {r.verification_status === "verified" ? <Badge tone="ok">Verified</Badge> : r.verification_status === "partially_verified" ? <Badge tone="warn">Partly verified</Badge> : <Badge tone="warn">Unverified</Badge>}
               {d.deadline && <Badge tone={past ? "err" : "neutral"}>{past ? "Closed " : "Due "}{d.deadline}</Badge>}
               {d.location && <span className="text-xs text-muted">{d.location}</span>}
-              {opp && (
-                <ActionForm action={resultStatusAction} hidden={{ itemId: r.id }} className="ml-auto flex items-center gap-1">
-                  <Select name="status" defaultValue={r.user_status ?? "new"} className="h-7 w-32 text-xs">{USER_STATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
-                  <Submit variant="secondary">Save</Submit>
-                </ActionForm>
-              )}
-              {!opp && <span className="ml-auto text-[11px] text-muted">{ago(r.created_at)}</span>}
+              <ActionForm action={resultStatusAction} hidden={{ itemId: r.id }} className="ml-auto flex items-center gap-1">
+                <Select name="status" defaultValue={r.user_status ?? "new"} className="w-32" aria-label="Your mark">{USER_STATUS.filter(([v]) => opp || v !== "applied").map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+                <Submit variant="secondary">Save</Submit>
+              </ActionForm>
             </div>
             {r.summary && <p className="mt-1.5 text-xs text-muted">{r.summary}</p>}
             {d.eligibility && <p className="mt-1 text-xs text-muted">Eligibility: {d.eligibility}</p>}

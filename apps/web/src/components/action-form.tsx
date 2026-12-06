@@ -8,15 +8,17 @@ import { Button, cn } from "./ui";
 type Action = (prev: ActionState, fd: FormData) => Promise<ActionState>;
 
 /** Form bound to a server action, with inline success/error feedback. */
-export function ActionForm({ action, children, className, hidden, resetOnSuccess, inlineStatus = true, confirm }: {
+export function ActionForm({ action, children, className, hidden, resetOnSuccess, inlineStatus = true, confirm, id }: {
   action: Action; children: ReactNode; className?: string; hidden?: Record<string, string | number | undefined | null>;
   resetOnSuccess?: boolean; inlineStatus?: boolean; confirm?: string;
+  /** Lets inputs elsewhere on the page belong to this form (their `form` attribute), e.g. a checkbox on each row of a list. */
+  id?: string;
 }) {
   const [state, formAction] = useActionState(action, null);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok && resetOnSuccess) ref.current?.reset(); }, [state, resetOnSuccess]);
   return (
-    <form ref={ref} action={formAction} className={className} onSubmit={(e) => { if (confirm && !window.confirm(confirm)) e.preventDefault(); }}>
+    <form ref={ref} id={id} action={formAction} className={className} onSubmit={(e) => { if (confirm && !window.confirm(confirm)) e.preventDefault(); }}>
       {Object.entries(hidden ?? {}).map(([k, v]) => v !== undefined && v !== null && <input key={k} type="hidden" name={k} value={String(v)} />)}
       {children}
       {inlineStatus && <Status state={state} />}

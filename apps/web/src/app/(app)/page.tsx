@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, workerStatus } from "@atlas/core";
 import { Composer } from "@/components/composer";
+import { OpenAsk } from "@/components/open-ask";
 import { Badge, Card, Dot, type Tone } from "@/components/ui";
 import { ago, label, statusTone } from "@/lib/format";
 import { requireSession } from "@/lib/session";
@@ -21,18 +22,26 @@ export default async function HomePage() {
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
       (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'pending_review') as unchecked,
       (select count(*)::int from follow_up_tasks where workspace_id = ${s.workspaceId} and status = 'pending' and due_at <= now()) as followups,
-      (select count(*)::int from assistant_actions where workspace_id = ${s.workspaceId} and status = 'proposed') as proposals`,
+      (select coalesce(json_agg(x), '[]'::json) from (select pc.project_id, pc.contact_id, c.full_name, pc.next_action from project_contacts pc join contacts c on c.id = pc.contact_id
+        where c.workspace_id = ${s.workspaceId} and pc.remind_on <= current_date order by pc.remind_on limit 5) x) as reminders,
+      (select coalesce(json_agg(x), '[]'::json) from (select a.project_id, p.title, count(*)::int as n from assistant_actions a left join projects p on p.id = a.project_id
+        where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' and exists (select 1 from agent_messages g where g.id = a.message_id and g.archived_at is null) group by 1, 2 limit 4) x) as proposals`,
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
   ]);
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
   // Everything that waits on the owner, most urgent first. Setup gaps come last and only while they still block something.
-  const todo: { tone: Tone; text: string; href: string; go: string }[] = [];
+  const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
   if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
   if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "new reply", "new replies")}`, href: "/inbox?filter=unassigned", go: "Open inbox" });
+  for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
+    todo.push({ tone: "accent", text: `Reminder: ${r.full_name}${r.next_action ? `. ${r.next_action}` : ""}`, href: `/projects/${r.project_id}?tab=results&item=${r.contact_id}`, go: "Open" });
+  }
   if (me.followups) todo.push({ tone: "accent", text: `${plural(me.followups, "follow-up", "follow-ups")} due`, href: "/approvals?view=sent", go: "View" });
-  if (me.proposals) todo.push({ tone: "accent", text: `Atlas is waiting for your yes or no on ${plural(me.proposals, "thing", "things")}`, href: "/", go: "Open Ask Atlas (⌘J)" });
+  for (const q of me.proposals as { project_id: string | null; title: string | null; n: number }[]) {
+    todo.push({ tone: "accent", text: `Atlas is waiting for your yes or no${q.title ? ` in “${q.title}”` : ""}`, href: q.project_id ? `/projects/${q.project_id}` : "/", go: "Answer", ask: true });
+  }
   if (me.unchecked) todo.push({ tone: "accent", text: `${plural(me.unchecked, "fact", "facts")} about you to check before Atlas uses ${me.unchecked === 1 ? "it" : "them"}`, href: "/profile", go: "Check" });
   if (!aiOk) todo.push({ tone: "warn", text: "AI isn't connected, so nothing can be researched or written", href: "/integrations", go: "Connect" });
   if (!accounts.length) todo.push({ tone: "warn", text: "Gmail isn't connected, so emails can't be drafted or sent", href: "/integrations", go: "Connect" });
@@ -58,12 +67,20 @@ export default async function HomePage() {
         ) : (
           <ul className="divide-y divide-line">
             {todo.map((t) => (
-              <li key={t.text}>
-                <Link href={t.href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
-                  <Dot tone={t.tone} />
-                  <span className="min-w-0 flex-1">{t.text}</span>
-                  <span className="flex shrink-0 items-center gap-1 text-accent">{t.go} <ChevronRight size={14} /></span>
-                </Link>
+              <li key={t.text + t.href}>
+                {t.ask ? (
+                  <OpenAsk href={t.href} className="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-[13px] hover:bg-panel-2">
+                    <Dot tone={t.tone} />
+                    <span className="min-w-0 flex-1">{t.text}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-accent">{t.go} <ChevronRight size={14} /></span>
+                  </OpenAsk>
+                ) : (
+                  <Link href={t.href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
+                    <Dot tone={t.tone} />
+                    <span className="min-w-0 flex-1">{t.text}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-accent">{t.go} <ChevronRight size={14} /></span>
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

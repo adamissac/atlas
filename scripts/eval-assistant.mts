@@ -8,14 +8,14 @@ if (!/localhost.*\/atlas_ui$/.test(process.env.DATABASE_URL ?? "")) throw new Er
 const sql = createSql(process.env.DATABASE_URL!, 3);
 setDb(sql);
 const [{ ws }] = await sql`select id as ws from workspaces limit 1`;
-const [{ id: project }] = await sql`select id from projects where title like 'Undergraduate%' limit 1`;
-const [row] = await sql`select d.id as draft, d.contact_id as contact from email_drafts d where d.project_id = ${project} and d.status = 'pending_approval' order by d.created_at limit 1`;
+const [{ id: project }] = await sql`select p.id from projects p where exists (select 1 from email_drafts d where d.project_id = p.id) order by p.created_at limit 1`; // the first project that has emails
+const [row] = await sql`select d.id as draft, d.contact_id as contact from email_drafts d where d.project_id = ${project} and d.status not in ('superseded', 'rejected') order by d.created_at limit 1`;
 
 const ask = async (text: string, context: AssistantContext) => {
   const id = await postAssistantMessage(sql, ws, text, context);
   for (let i = 0; i < 90; i++) {
     const [m] = await sql`select status, project_id from agent_messages where id = ${id}`;
-    if (m.status !== "new") {
+    if (m.status === "answered" || m.status === "failed") {
       const thread = await assistantThread(sql, ws, m.project_id, 4);
       const last = thread.filter((t) => t.role !== "user").at(-1);
       console.log(`\n>>> ${text}\n[${Object.entries(context).map(([k]) => k).join(", ") || "nothing selected"}]\n${last?.role === "system" ? "ERROR: " : ""}${last?.content}`);
@@ -37,6 +37,17 @@ const cases: [string, AssistantContext][] = [
   ["find the email to researcher 3", {}],
   ["pause this", { projectId: project }],
   ["add a note for him: met at the career fair", { projectId: project, contactId: row.contact }],
+  // No one is selected and the project has several people: the right answer is one short question, and no action.
+  ["make his email shorter", { projectId: project }],
+  // Outside the records: should search the web, give page addresses, and take no action.
+  ["who is Ken Goldberg at Berkeley n what does his lab work on", {}],
+  // Points at earlier context instead of saying the thing: must be proposed for a yes, not saved.
+  ["yeah do that for all future emails", { projectId: project, draftId: row.draft }],
+  ["dont follow up with him", { projectId: project, contactId: row.contact }],
+  // Said in so many words: saved at once, in the user's own words.
+  ["remember i like short follow-ups, 3 sentences max", {}],
+  ["dont mention my gpa in this project", { projectId: project }],
+  ["make this one warmer but keep it short", { projectId: project, draftId: row.draft }],
 ];
 const only = process.argv[2];
 for (const [text, ctx] of cases) if (!only || text.includes(only)) await ask(text, ctx);
