@@ -4,6 +4,7 @@ import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
 import { getAgentDocumentContext, getRequiredAttachments, importDocumentFacts, setAsResume, setDocumentPrivate, setProjectDocuments, uploadDocument } from "../src/domain/documents";
 import { assembleContext } from "../src/domain/prompt";
+import { confirmMemory, memoryKey, remember } from "../src/domain/memory";
 import { createProjectFromBrief, interpretProject, readUnderstanding, requestStart, wantsResumeAttached, wantsStart } from "../src/domain/interpret";
 import { addDraftVersion, createDraft, type Validation } from "../src/domain/drafts";
 import { getProject } from "../src/domain/projects";
@@ -316,5 +317,54 @@ describe("P0-7 a private file is private everywhere", () => {
     await setProjectDocuments(sql, ws, two, [{ documentId: doc.documentId, usage: "required_attachment" }]);
     expect((await getRequiredAttachments(sql, two)).map((a) => a.document_id)).toEqual([doc.documentId]);
     expect((await assembleContext(sql, ws, two)).text).toMatch(/private: Atlas does not read this file/);
+  });
+});
+
+describe("P0-9 newer memory replaces older memory about the same thing", () => {
+  const active = async (like: string) => (await sql`select value from profile_facts where workspace_id = ${ws} and enabled and status = 'confirmed' and value ilike ${like}`).map((r) => r.value as string);
+
+  it("reads what a fact or rule is about, and leaves the rest alone", () => {
+    expect(memoryKey("fact", "My GPA is 3.4")).toBe("fact:gpa");
+    expect(memoryKey("fact", "I'm a junior now")).toBe("fact:year");
+    expect(memoryKey("fact", "Undergraduate researcher at the robotics lab")).toBeNull();
+    expect(memoryKey("fact", "Built a robot arm")).toBeNull();
+    expect(memoryKey("preference", "keep emails short")).toBe("rule:length");
+    expect(memoryKey("preference", "be more casual")).toBe("rule:tone");
+    expect(memoryKey("preference", "never use the word passionate")).toBeNull();
+    expect(memoryKey("preference", "short and formal")).toBeNull(); // two things at once: replaces neither
+    expect(memoryKey("exclusion", "my gpa")).toBeNull();
+  });
+
+  it("a new GPA replaces the old one in every prompt; the old one stays in Memory, marked replaced", async () => {
+    const old = await remember(sql, ws, { kind: "fact", text: "My GPA is 3.4" });
+    await remember(sql, ws, { kind: "fact", text: "My GPA is 3.8 now" });
+    expect(await active("%gpa%")).toEqual(["My GPA is 3.8 now"]);
+    const [o] = await sql`select enabled, superseded_by from profile_facts where id = ${old}`;
+    expect(o.enabled).toBe(false);
+    expect(o.superseded_by).toBeTruthy();
+    const proj = await createProjectFromBrief(sql, ws, user, "email professors about compilers");
+    await clearJobs();
+    const text = (await assembleContext(sql, ws, proj)).text;
+    expect(text).toContain("3.8");
+    expect(text).not.toContain("3.4");
+  });
+
+  it("'be more casual' replaces 'be formal'; a rule for one project leaves the general one alone", async () => {
+    await remember(sql, ws, { kind: "preference", text: "be formal with professors" });
+    await remember(sql, ws, { kind: "preference", text: "be more casual" });
+    expect(await active("%formal%")).toEqual([]);
+    expect(await active("%casual%")).toEqual(["be more casual"]);
+    const proj = await createProjectFromBrief(sql, ws, user, "email founders");
+    await clearJobs();
+    await remember(sql, ws, { kind: "preference", text: "be very professional here", projectId: proj });
+    expect(await active("%casual%")).toEqual(["be more casual"]);
+  });
+
+  it("a pending suggestion replaces nothing until it is confirmed", async () => {
+    await remember(sql, ws, { kind: "fact", text: "I'm a sophomore" });
+    const p = await remember(sql, ws, { kind: "fact", text: "I'm a senior", status: "pending_review" });
+    expect(await active("I'm a %")).toEqual(["I'm a sophomore"]);
+    await confirmMemory(sql, ws, [p]);
+    expect(await active("I'm a %")).toEqual(["I'm a senior"]);
   });
 });

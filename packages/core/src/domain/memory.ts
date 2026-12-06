@@ -17,6 +17,65 @@ export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export interface MemoryItem {
   id: string; kind: MemoryKind; section: ProfileSection; label: string; value: string; project_id: string | null; project_title?: string | null;
   is_private: boolean; enabled: boolean; status: string; provenance: string; created_at: Date; updated_at: Date;
+  key: string | null; superseded_by: string | null; superseded_at: Date | null;
+}
+
+/**
+ * What a memory item is about, when that is one thing that can only have one current value: a GPA, a year of study,
+ * a school, a major, how long emails should be, how formal. A newer confirmed item with the same key replaces the
+ * older one (see supersede). Anything else (projects, skills, exclusions, examples) has no key and simply adds up.
+ * Deterministic on purpose: no AI decides what the owner meant to overwrite.
+ */
+// First-person statements or a label naming the thing, so "Undergraduate researcher at X" is not read as a year of study.
+const FACT_KEYS: [RegExp, string][] = [
+  [/\bgpa\b|grade point average/i, "gpa"],
+  [/^year\b|\b(i'?m|i am|currently|now)( a| an| in my)? (freshman|sophomore|junior|senior|(first|second|third|fourth|final)[- ]year|grad(uate)? student|phd student|masters? student|undergrad(uate)?)\b/i, "year"],
+  [/^major\b|\b(my major|majoring in|i study|i'?m studying)\b/i, "major"],
+  [/^graduat|\b(i graduate|i'?ll graduate|i'?m graduating|graduating in|class of)\b/i, "graduation"],
+  [/^location\b|\b(i live in|i'?m based in|i'?m moving to)\b/i, "location"],
+  [/^(current )?(job|employer|role)\b|\b(i work at|i'?m working at|i'?m interning at|i intern at|my current (job|role))\b/i, "job"],
+  [/^(school|university|college)\b|\b(i go to|i attend|i'?m a student at|my (school|university|college) is)\b/i, "school"],
+  [/^(phone|cell|mobile)\b|\bmy (phone|cell|mobile)( number)?\b/i, "phone"],
+];
+const RULE_KEYS: [RegExp, string][] = [
+  [/\b(short|shorter|longer|brief|briefer|concise|length|under \d+ words|\d+ words|one paragraph|(two|three|few) sentences)\b/i, "length"],
+  [/\b(formal|casual|informal|tone|professional|relaxed)\b/i, "tone"],
+  [/\b(sign[- ]?off|sign (it|them|emails?)|closing line)\b/i, "signoff"],
+  [/\bfollow[- ]?ups?\b.*\b(\d+|one|two|three|a)\s*(days?|weeks?)\b|\bwait\b.*\b(days?|weeks?)\b/i, "followup_wait"],
+  [/\b(greeting|start (it|them|emails?) with|open (it|them|emails?) with)\b/i, "greeting"],
+];
+export function memoryKey(kind: MemoryKind, text: string, label = ""): string | null {
+  const t = `${label} ${text}`;
+  if (kind === "fact") {
+    if (text.length > 300) return null; // a paragraph about a project is not one value
+    const k = FACT_KEYS.find(([re]) => re.test(label.trim()) || re.test(text.trim()));
+    return k ? `fact:${k[1]}` : null;
+  }
+  if (kind === "preference" || kind === "instruction") {
+    const hits = RULE_KEYS.filter(([re]) => re.test(t));
+    return hits.length === 1 ? `rule:${hits[0][1]}` : null; // about two things at once: keep both, replace neither
+  }
+  return null;
+}
+
+/**
+ * Switches off older confirmed items about the same thing in the same scope, newest wins. The replaced items stay
+ * in Memory, marked with what replaced them, so nothing is lost and the owner can turn one back on.
+ */
+export async function supersede(sql: Db, workspaceId: string, id: string) {
+  const [n] = await sql`select id, key, project_id, status from profile_facts where id = ${id} and workspace_id = ${workspaceId}`;
+  if (!n?.key || n.status !== "confirmed") return 0;
+  const r = await sql`update profile_facts set enabled = false, superseded_by = ${id}, superseded_at = now(), updated_at = now()
+    where workspace_id = ${workspaceId} and key = ${n.key} and project_id is not distinct from ${n.project_id} and id <> ${id} and enabled and status = 'confirmed' returning id`;
+  return r.length;
+}
+
+/** Confirm items waiting for review (one, or all), then let each replace what it supersedes, oldest first. */
+export async function confirmMemory(sql: Db, workspaceId: string, ids: string[] | "all") {
+  const rows = await sql`update profile_facts set status = 'confirmed', updated_at = now() where workspace_id = ${workspaceId} and status = 'pending_review'
+    ${ids === "all" ? sql`` : sql`and id = any(${ids}::uuid[])`} returning id, created_at`;
+  for (const r of [...rows].sort((a, b) => +a.created_at - +b.created_at)) await supersede(sql, workspaceId, r.id);
+  return rows.length;
 }
 
 /** Saves one thing to remember. Saying the same thing again updates the existing item instead of adding a twin. */
@@ -32,12 +91,16 @@ export async function remember(
     and lower(value) = lower(${value}) limit 1`;
   if (same) {
     // Saying it again confirms and re-enables it. A copy that still needs checking never downgrades the one already in use.
-    if ((m.status ?? "confirmed") === "confirmed") await sql`update profile_facts set enabled = true, status = 'confirmed', updated_at = now() where id = ${same.id}`;
+    if ((m.status ?? "confirmed") === "confirmed") {
+      await sql`update profile_facts set enabled = true, status = 'confirmed', superseded_by = null, superseded_at = null, updated_at = now() where id = ${same.id}`;
+      await supersede(sql, workspaceId, same.id); // said again: it is the newest word on the subject
+    }
     if (m.isPrivate) await sql`update profile_facts set is_private = true where id = ${same.id}`; // asked to keep it private: honoured even for a copy
     return same.id as string;
   }
-  const [r] = await sql`insert into profile_facts (workspace_id, kind, section, label, value, project_id, provenance, status, is_private)
-    values (${workspaceId}, ${m.kind}, ${m.section ?? "other"}, ${label}, ${value}, ${projectId}, ${m.source ?? "manual"}, ${m.status ?? "confirmed"}, ${m.isPrivate ?? false}) returning id`;
+  const [r] = await sql`insert into profile_facts (workspace_id, kind, section, label, value, project_id, provenance, status, is_private, key)
+    values (${workspaceId}, ${m.kind}, ${m.section ?? "other"}, ${label}, ${value}, ${projectId}, ${m.source ?? "manual"}, ${m.status ?? "confirmed"}, ${m.isPrivate ?? false}, ${memoryKey(m.kind, value, m.label ?? "")}) returning id`;
+  await supersede(sql, workspaceId, r.id);
   return r.id as string;
 }
 

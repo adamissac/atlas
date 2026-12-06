@@ -274,7 +274,10 @@ export async function memoryAction(_: ActionState, fd: FormData) {
       }
       return done(`${lines.length} added. Check them above, then confirm`);
     }
-    if (op === "toggle") await db()`update profile_facts set enabled = not enabled, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    if (op === "toggle") {
+      const [t] = await db()`update profile_facts set enabled = not enabled, superseded_by = null, superseded_at = null, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId} returning enabled`;
+      if (t?.enabled) await core.supersede(db(), ctx.workspaceId, id); // turned back on: it is the current one again, the newer one steps aside
+    }
     else if (op === "edit") {
       // A name Atlas made from the old text is remade from the new text, so the old wording does not live on as the item's name.
       const text = s(fd, "text");
@@ -525,8 +528,8 @@ export async function factAction(_: ActionState, fd: FormData) {
     const op = s(fd, "op");
     const id = s(fd, "factId");
     if (op === "add") await core.addFact(db(), ctx.workspaceId, { section: s(fd, "section") as core.ProfileSection, label: s(fd, "label"), value: s(fd, "value"), is_private: fd.get("is_private") === "on" });
-    else if (op === "confirm") await db()`update profile_facts set status = 'confirmed' where id = ${id} and workspace_id = ${ctx.workspaceId}`;
-    else if (op === "confirm_all") await db()`update profile_facts set status = 'confirmed' where workspace_id = ${ctx.workspaceId} and status = 'pending_review'`;
+    else if (op === "confirm") await core.confirmMemory(db(), ctx.workspaceId, [id]);
+    else if (op === "confirm_all") await core.confirmMemory(db(), ctx.workspaceId, "all");
     else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else if (op === "toggle_private") await db()`update profile_facts set is_private = not is_private where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else if (op === "edit") await db()`update profile_facts set label = ${s(fd, "label")}, value = ${String(fd.get("value") ?? "").trim()} where id = ${id} and workspace_id = ${ctx.workspaceId}`;

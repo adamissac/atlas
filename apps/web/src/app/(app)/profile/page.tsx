@@ -155,7 +155,7 @@ function Row({ m }: { m: core.MemoryItem }) {
           {long && <span className="min-w-0 flex-1 truncate text-muted">{m.value.replace(/\s+/g, " ").slice(0, 120)}</span>}
           {m.project_title && <Badge>Only in {m.project_title}</Badge>}
           {m.is_private && <Badge tone="warn">Private</Badge>}
-          {!m.enabled && <Badge>Paused</Badge>}
+          {!m.enabled && <Badge>{m.superseded_by ? "Replaced by a newer one" : "Paused"}</Badge>}
         </summary>
         <div className="mt-3 space-y-2">
           <ActionForm action={memoryAction} hidden={{ op: "edit", id: m.id }} className="space-y-2">
