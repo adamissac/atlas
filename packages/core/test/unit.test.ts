@@ -279,3 +279,27 @@ describe("what an email is for, and how it ends", () => {
     expect(signOff(body, "Sam Rivera").match(/Sam Rivera/g)).toHaveLength(1);
   });
 });
+
+describe("the email rubric catches structural mistakes", async () => {
+  const { checkEmail } = await import("../src/domain/email-rubric");
+  const s = {
+    id: "t", kind: "initial" as const, purpose: "research_position" as const, ask: "email her about undergrad research",
+    recipient: { name: "Dr. Example" }, paper: { title: "Hints Within Tutoring Systems", summary: "Compares 3 hint schedules." },
+    facts: ["Ran 12 user-study sessions"], never: ["GPA"], signature: "Jordan Lee", words: [40, 200] as [number, number],
+  };
+  const good = `Dear Dr. Example,\n\nI read “Hints Within Tutoring Systems” and wondered how the 3 hint schedules behave for students who rarely ask for help. Does the on-demand schedule still help them?\n\nI ran 12 user-study sessions in an HCI lab and would love to contribute to undergraduate research in your group. If there is no opening, any advice on how to get involved would mean a lot.\n\nThank you so much for your time!\n\nBest regards,\nJordan Lee`;
+  const failing = (e: string, sc = s) => checkEmail({ subject: "Question", body: e }, sc).filter((c) => !c.pass).map((c) => c.name);
+  it("a good email passes every check", () => expect(failing(good)).toEqual([]));
+  it("two signatures, invented numbers and a forbidden fact are caught", () => {
+    expect(failing(`${good}\n\nJordan Lee`)).toContain("Signature once, at the end");
+    expect(failing(good.replace("12 user-study", "40 user-study"))).toContain("No invented numbers");
+    expect(failing(good.replace("Thank you", "My GPA is high. Thank you"))).toContain("Leaves out what they said not to mention");
+  });
+  it("a conversation about a paper must not ask for a position", () => {
+    expect(failing(good, { ...s, purpose: "discussion" })).toContain("No job/position ask");
+  });
+  it("a thank-you without a paper must not drag one in", () => {
+    const r = { ...s, kind: "reply" as const, purpose: "" as const, paper: undefined, words: [5, 80] as [number, number] };
+    expect(failing("Thanks so much for the call today, and for taking time to talk about your paper.\n\nBest,\nJordan Lee", r)).toContain("No paper forced in");
+  });
+});
