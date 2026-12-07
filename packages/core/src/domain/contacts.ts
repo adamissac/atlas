@@ -188,7 +188,7 @@ export async function warmPaths(sql: Db, workspaceId: string, contactId: string)
   if (!t) return [];
   const targetEmails = new Set((await sql`select email_normalized from contact_email_addresses where workspace_id = ${workspaceId} and contact_id = ${contactId}`).map((r) => r.email_normalized as string));
   const domains = new Set([...targetEmails].map(orgDomain).filter((d) => d && !FREE_MAIL.has(d)));
-  const own = new Set((await sql`select email from email_accounts where workspace_id = ${workspaceId}`).map((r) => normalizeEmail(r.email)));
+  const own = new Set((await sql`select email from email_accounts where workspace_id = ${workspaceId}`).filter((r) => r.email).map((r) => normalizeEmail(r.email)));
   const people = await sql<{ contact_id: string; email_normalized: string; email: string; full_name: string; organization_id: string | null; organization: string | null }[]>`
     select a.contact_id, a.email_normalized, a.email, c.full_name, c.organization_id, o.name as organization
     from contact_email_addresses a join contacts c on c.id = a.contact_id left join organizations o on o.id = c.organization_id
@@ -203,7 +203,9 @@ export async function warmPaths(sql: Db, workspaceId: string, contactId: string)
   const stats = new Map<string, { wrote: number; heard: number; last: Date }>();
   const threadsOf = new Map<string, Set<string>>(); // thread → everyone on it
   for (const m of mail) {
-    const to = [...(m.to_emails ?? []), ...(m.cc_emails ?? [])].map(normalizeEmail);
+    // A message can lack a sender or carry an empty recipient (imported or odd mail): skip those, never fail on them.
+    const to = [...(m.to_emails ?? []), ...(m.cc_emails ?? [])].filter((e): e is string => typeof e === "string" && !!e.trim()).map(normalizeEmail);
+    if (!m.from_email?.trim()) continue;
     const from = normalizeEmail(m.from_email);
     const on = threadsOf.get(m.thread_id) ?? new Set<string>();
     [from, ...to].forEach((e) => on.add(e));

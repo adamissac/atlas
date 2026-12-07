@@ -1,4 +1,4 @@
-import { assistantThread, chatGPTStatus, config, db, listAIConnections, pastConversations, resolveContext, workerStatus } from "@atlas/core";
+import { assistantThread, chatGPTStatus, config, db, followProject, listAIConnections, pastConversations, resolveContext, workerStatus, type ProjectFollow } from "@atlas/core";
 import { apiSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -20,5 +20,11 @@ export async function GET(req: Request) {
   ]);
   // Why an answer may not be coming: no AI connected at all, or the Mac (where the ChatGPT plan runs) is off.
   const aiReady = config.simulatedProviders || chatGPTStatus(conns).status === "connected" || conns.some((x) => x.provider === "openai_api" && x.status === "connected");
-  return Response.json({ messages, earlier, projectId: c.projectId ?? null, macOnline: worker.macOnline, aiReady }, { headers });
+  // A project started from this chat is followed in it: its steps and the emails it wrote (newest two such projects).
+  const started = [...new Set(messages.flatMap((m) => (m.actions as { status: string; summary: string; link: string | null }[])
+    .filter((a) => a.status === "done" && /^(New project|Start work)/.test(a.summary))
+    .map((a) => a.link?.match(/^\/projects\/([0-9a-f-]{36})$/)?.[1]).filter((x): x is string => !!x)))].slice(-2);
+  const follows: Record<string, ProjectFollow> = {};
+  if (!past) for (const id of started) { const f = await followProject(sql, s.workspaceId, id); if (f) follows[id] = f; }
+  return Response.json({ messages, earlier, follows, projectId: c.projectId ?? null, macOnline: worker.macOnline, aiReady }, { headers });
 }

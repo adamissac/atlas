@@ -225,6 +225,19 @@ export async function resolveAtlasAction(actionId: string, accept: boolean): Pro
   return r ? { status: r.status, error: r.status === "failed" ? r.result ?? "That didn't work." : undefined } : { status: "already answered" };
 }
 
+/** Send / Skip under an email shown in the chat. Send approves exactly the version shown, then it goes out through the outbox. */
+export async function chatEmailAction(draftId: string, version: number, op: "send" | "skip"): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  try {
+    if (op === "send") await core.sendFromChat(db(), ctx.workspaceId, ctx.userId, String(draftId), Number(version));
+    else await core.skipFromChat(db(), ctx.workspaceId, ctx.userId, String(draftId));
+    revalidatePath("/", "layout");
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export async function newChatAction(projectId: string | null): Promise<{ error?: string }> {
   const ctx = await requireSession();
   await core.startFreshConversation(db(), ctx.workspaceId, projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? projectId : null);

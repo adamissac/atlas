@@ -1,3 +1,4 @@
+import { redact } from "../security/crypto";
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
 import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
@@ -406,7 +407,11 @@ async function processCandidate(
   if (project.execution_config.mode === "research_only") return setStage("skipped", {}, "Research-only project");
   // Someone the owner already knows is linked to this person: the intro ask is written too, without being asked for.
   // It waits for approval like every email. Even with no published address, an intro is a way in.
-  const known = (await warmPaths(sql, run.workspace_id, contactId))[0];
+  // Looking for an intro is extra: if it fails, the email to this person is still written.
+  const known = (await warmPaths(sql, run.workspace_id, contactId).catch(async (e) => {
+    await log("intro.skipped", `Couldn't look for someone you know there: ${redact((e as Error).message).slice(0, 200)}`, {}, "warning");
+    return [];
+  }))[0];
   if (known) {
     await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "intro.draft", payload: { targetId: contactId, connectorId: known.contactId },
       idempotencyKey: `intro:${contactId}:${known.contactId}`, priority: 40, maxAttempts: 2 });

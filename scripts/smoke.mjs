@@ -89,6 +89,25 @@ try {
     const worked = panel.getByText(/^Worked( for \d+(s|m \d+s))?$/).first();
     await worked.waitFor({ timeout: 20_000 }).catch(() => {});
     check("Ask Atlas shows what it did (Worked for …)", await worked.isVisible().catch(() => false), (await panel.innerText()).slice(-300));
+
+    // The chat does the work: one request starts a project, its steps show in the chat, then the emails it wrote, each with Send.
+    await box.fill("new project: find robotics professors and email them about research");
+    await panel.getByRole("button", { name: "Send" }).click();
+    const started = panel.getByText(/^Started “/).first();
+    await started.waitFor({ timeout: 60_000 }).catch(() => {});
+    check("Ask Atlas starts a project from one message", await started.isVisible().catch(() => false), (await panel.innerText()).slice(-300));
+    const send = panel.getByRole("button", { name: "Send", exact: true }).nth(1); // the first is the message box's own Send
+    await send.waitFor({ timeout: 180_000 }).catch(() => {});
+    check("its emails show up in the chat with Send", await send.isVisible().catch(() => false), (await panel.innerText()).slice(-400));
+    if (process.env.SMOKE_SHOT) await panel.screenshot({ path: process.env.SMOKE_SHOT }).catch(() => {});
+    check("the chat shows the project's steps and counts", /web search/.test(await panel.innerText()), (await panel.innerText()).slice(-300));
+    if (await send.isVisible().catch(() => false)) {
+      page.once("dialog", (d) => d.accept());
+      await send.click();
+      const going = panel.getByText(/Sending…/).first();
+      await going.waitFor({ timeout: 20_000 }).catch(() => {});
+      check("Send in the chat sends that email (through the outbox)", await going.isVisible().catch(() => false) || /sent/.test(await panel.innerText()), (await panel.innerText()).slice(-300));
+    }
   }
   check("no browser console errors", consoleErrors.length === 0, consoleErrors.slice(0, 3).join(" | "));
 } catch (e) {

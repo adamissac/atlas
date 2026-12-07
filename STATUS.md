@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **The chat does the work.** "find robotics profs and email them" in Ask Atlas now makes the
+  project and starts it (research only). The chat then follows it: live steps, web searches and results counts, and each
+  email it writes with Send / Edit / Skip. Send approves exactly the version shown and goes through the outbox (limits,
+  do-not-contact, duplicates, pause all apply); a changed version is refused. Also fixed: every outreach email crashed
+  ("reading 'trim'") when any stored mail lacked a sender, inside the who-do-you-know lookup; that lookup can no longer
+  stop an email being written. Browser rehearsal (simulated AI) covers start → emails in chat → Send.
 - 2026-12-07 (cloud session): **Research ran blind: the model had no web search.** Live run: 20 AI turns, 0 web searches,
   0 results; the model said it "couldn't access" the sources. Capturing Codex 0.173's request against a fake server: with
   its default model (gpt-6.2-sol) and every newer one, Atlas's turns carry no tools at all; with gpt-5.5 they carry

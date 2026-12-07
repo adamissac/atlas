@@ -12,6 +12,8 @@ import { simulatedMailbox } from "../src/email/simulated";
 import { syncAccount } from "../src/email/sync";
 import { ProviderError, type EmailProvider } from "../src/email/types";
 import { answerAssistant, assistantThread, postAssistantMessage } from "../src/workflow/assistant";
+import { followProject, sendFromChat, skipFromChat } from "../src/workflow/follow";
+import { emitEvent } from "../src/domain/events";
 import { freshDb } from "./helpers";
 
 let sql: Sql;
@@ -84,5 +86,44 @@ describe("Ask Atlas records what it did", () => {
     expect(steps[0]).toMatch(/Reading your projects/);
     expect(steps).toContain("Thinking with the simulated AI");
     expect(steps.at(-1)).toBe("Done");
+  });
+});
+
+describe("a project started in the chat is followed in the chat", () => {
+  it("shows its steps and emails; Send sends only the version shown, through the outbox; Skip rejects", async () => {
+    const p = await createProject(sql, ws, user, { title: "Chat", master_prompt: "x", email_config: { account_id: account, follow_up_days: 7, daily_send_limit: 50 } as never, execution_config: { provider: "simulated" } as never });
+    await emitEvent(sql, { workspaceId: ws, projectId: p, type: "tool.web_search", message: "Web search: robotics labs ucsd" });
+    const mk = async (to: string, name: string) => {
+      const { contactId } = await upsertContact(sql, ws, { fullName: name, email: to });
+      await linkProjectContact(sql, p, contactId, {});
+      return (await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to, subject: `Hi ${name}`, body: "Hello, I read your recent paper and have a question about it. ".repeat(4), attachments: [], validation: ok, generatedBy: "ai" })).draftId;
+    };
+    const a = await mk("ana@lab.example", "Ana Ruiz");
+    const b = await mk("ben@lab.example", "Ben Cho");
+    const f = (await followProject(sql, ws, p))!;
+    expect(f.steps.map((x) => x.text)).toContain("Web search: robotics labs ucsd");
+    expect(f.drafts.map((d) => d.name)).toEqual(["Ana Ruiz", "Ben Cho"]);
+    expect(f.results).toBe(2);
+    const v = f.drafts[0].version;
+    await expect(sendFromChat(sql, ws, user, a, v + 1)).rejects.toThrow(/changed/);
+    expect((await sql`select status from email_drafts where id = ${a}`)[0].status).toBe("pending_approval");
+    await sendFromChat(sql, ws, user, a, v);
+    expect((await sql`select status from email_drafts where id = ${a}`)[0].status).toBe("queued");
+    expect(await sql`select 1 from outbox_jobs where draft_id = ${a}`).toHaveLength(1);
+    expect(await sql`select 1 from email_approvals where draft_id = ${a} and revoked_at is null`).toHaveLength(1);
+    await expect(sendFromChat(sql, ws, user, a, v)).rejects.toThrow(); // twice is refused
+    await skipFromChat(sql, ws, user, b);
+    expect((await sql`select status from email_drafts where id = ${b}`)[0].status).toBe("rejected");
+    expect(await sql`select 1 from outbox_jobs where draft_id = ${b}`).toHaveLength(0);
+    const after = (await followProject(sql, ws, p))!;
+    expect(after.drafts.map((d) => [d.name, d.status])).toEqual([["Ana Ruiz", "queued"]]);
+  });
+  it("refuses Send when the project has no mailbox", async () => {
+    const p = await createProject(sql, ws, user, { title: "No box", master_prompt: "x", email_config: { account_id: "", follow_up_days: 7, daily_send_limit: 50 } as never, execution_config: { provider: "simulated" } as never });
+    const { contactId } = await upsertContact(sql, ws, { fullName: "Cy", email: "cy@lab.example" });
+    await linkProjectContact(sql, p, contactId, {});
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to: "cy@lab.example", subject: "Hi", body: "Hello, I read your recent paper and have a question about it. ".repeat(4), attachments: [], validation: ok, generatedBy: "ai" });
+    await expect(sendFromChat(sql, ws, user, draftId, 1)).rejects.toThrow(/mailbox/);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("pending_approval");
   });
 });
