@@ -358,7 +358,7 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
     const subject = s(fd, "subject");
-    const body = String(fd.get("body") ?? "").trim();
+    const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
     const problems = await core.verifyAttachments(db(), d.attachments);
     const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
     const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
@@ -401,7 +401,7 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
     if (!last) throw new Error("They haven't written yet, so there is nothing to reply to");
     if (!projectId) throw new Error("Pick a project for this conversation first");
-    const body = String(fd.get("body") ?? "").trim();
+    const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
     const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
       neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });

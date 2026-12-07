@@ -114,13 +114,17 @@ export function StatStrip({ items }: { items: { label: string; value: ReactNode;
 }
 
 /** A list beside the thing picked from it. On a phone you see the list, then the picked thing with a way back. */
-export function Split({ list, detail, picked, back, cols = "lg:grid-cols-[320px_minmax(0,1fr)]" }: { list: ReactNode; detail?: ReactNode; picked: boolean; back: string; cols?: string }) {
+export function Split({ list, detail, picked, back, cols = "lg:grid-cols-[320px_minmax(0,1fr)]", byWidth }: {
+  list: ReactNode; detail?: ReactNode; picked: boolean; back: string; cols?: string;
+  /** Side by side only when the content area is wide enough (so the detail keeps its width when Ask Atlas is open). */
+  byWidth?: boolean;
+}) {
   if (!detail) return <>{list}</>;
   return (
-    <div className={cn("grid items-start gap-4", cols)}>
-      <div className={cn("min-w-0", picked && "hidden lg:block")}>{list}</div>
-      <div className={cn("min-w-0", !picked && "hidden lg:block")}>
-        <Link href={back} className="mb-3 inline-flex h-9 items-center text-[13px] text-muted hover:text-fg lg:hidden">← Back to list</Link>
+    <div className={cn("grid items-start gap-4", byWidth ? "@4xl:grid-cols-[300px_minmax(0,1fr)]" : cols)}>
+      <div className={cn("min-w-0", picked && (byWidth ? "hidden @4xl:block" : "hidden lg:block"))}>{list}</div>
+      <div className={cn("min-w-0", !picked && (byWidth ? "hidden @4xl:block" : "hidden lg:block"))}>
+        <Link href={back} className={cn("mb-3 inline-flex h-9 items-center text-[13px] text-muted hover:text-fg", byWidth ? "@4xl:hidden" : "lg:hidden")}>← Back to list</Link>
         {detail}
       </div>
     </div>
