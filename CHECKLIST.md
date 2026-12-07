@@ -121,8 +121,8 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 |---|---|---|
 | Someone you know (warm intro) | Part | A person shows "You know Dana Lee at Stanford. Ask them for an intro?" when the owner has mail both ways with someone at the same place (address domain or organization) or on a thread with them. While a project runs, Atlas writes that intro ask by itself, next to the direct email (both wait for approval); the person page links to it. "Write it" does the same by hand, and so does Ask Atlas. Only sees mail Atlas keeps; no LinkedIn or coauthor data |
 | What gets answers | Part | Home shows one finding (length, question subject, naming their work) only with 10+ first emails a week old, 5+ per side and a 20-point gap, in plain counts. "Do this from now on" saves the rule. Needs real sent mail to mean anything |
-| Send without asking (per project) | Part | One switch in a project's Instructions, off by default. When on, a first email, follow-up or intro ask that passes every check with no warning is approved for that exact version and sent through the outbox right away; daily limit, do-not-contact list and pause still apply. Anything flagged waits, with the reason in the activity. Replies always wait. Tested on simulated mail only |
-| Bounced email fixed by itself | Part | When an email Atlas sent bounces, Atlas looks for another address for that person (one it has, or one on a public page that it opens and checks itself; never a guessed pattern). If it finds one, the same email is written to it and waits for your OK, or goes out if "Send without asking" is on and every check passes. If not, the person's next step says "Email bounced". One try per bounced email. The bounced address stays blocked. Tested on simulated mail only |
+| Send without asking (per project) | Paused | Since the email-first pass (2026-12-07): nothing is approved or sent on the owner's behalf. A project that had it on keeps the setting; its emails wait for Send, with a one-time note in Activity. The switch is hidden. Bringing it back needs the owner's decision |
+| Bounced email fixed by itself | Part | When an email Atlas sent bounces, Atlas looks for another address for that person (one it has, or one on a public page that it opens and checks itself; never a guessed pattern). If it finds one, the same email is written to it and waits for your OK. If not, the person's next step says "Email bounced". One try per bounced email. The bounced address stays blocked. Tested on simulated mail only |
 | Brief when they say yes | Part | A yes reply (meeting, interview, positive) gets a brief: who, how you connect, three questions, links only from Atlas's own research. Shown on Home and above the conversation; "Brief me" on any linked conversation. No calendar times (Gmail is connected without calendar access) |
 
 ## Second pass, 2026-12-06 (NEXT_PRODUCT_AUDIT.md; simulated mail and AI only, details and tests per row in NEXT_PROGRESS.md)
@@ -163,3 +163,14 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Outside a project: ChatGPT plan only, never a paid key | Done |
 | A file marked private in any project never reaches the model | Done |
 | A question is answered once, even if the job is retried | Done |
+
+## Email-first pass, 2026-12-07 (simulated mail and AI only; details in EMAIL_UX_PROGRESS.md)
+
+| Item | State | Evidence / gap |
+|---|---|---|
+| One email editor everywhere: From/To/Subject, edit in place, ask for changes, one Send with a full confirmation, previous/next, moves on by itself | Done | e2e and a demo walkthrough; Send only to the simulated mailbox |
+| Send bound to the version and mailbox on screen; unchecked emails can't be sent; rewrites never overwrite newer edits | Done | Unit tests |
+| Emails follow their purpose (research position, discussion, job, networking, other); signature exactly once | Done | Unit tests. Real-model quality unrated |
+| Project overview: ready, sent, replied first; understanding and activity folded | Done | Screenshots before/after |
+| Standalone email and replies without a project | No | Needs a reviewed migration (see EMAIL_UX_PROGRESS.md) |
+| Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |
