@@ -10,7 +10,7 @@ import { connectSimulatedAccount } from "../src/email/accounts";
 import { storeMessage } from "../src/email/sync";
 import { SimulatedProvider } from "../src/ai/simulated";
 import { answerAssistant, postAssistantMessage } from "../src/workflow/assistant";
-import { getBrief } from "../src/workflow/brief";
+import { getBrief, prepareBrief } from "../src/workflow/brief";
 import { handleJob } from "../src/workflow/handlers";
 import { draftIntro } from "../src/workflow/intro";
 import { claimJob, completeJob } from "../src/workflow/queue";
@@ -88,7 +88,9 @@ describe("someone you know", () => {
     expect(await draftIntro(sql, ws, project, people.ada, people.dana, { provider: new SimulatedProvider() })).toBe(id); // no second one
     expect((await sql`select 1 from outbox_jobs`).length).toBe(0); // nothing is sent
     const [pc] = await sql`select next_action from project_contacts where project_id = ${project} and contact_id = ${people.ada}`;
-    expect(pc.next_action).toBe("Intro asked of Dana Lee");
+    expect(pc.next_action).toBe("Intro ask to Dana Lee written (goes out when approved)"); // not "asked" before it is sent
+    await sql`update email_drafts set status = 'sent' where id = ${id}`;
+    expect(await draftIntro(sql, ws, project, people.ada, people.dana, { provider: new SimulatedProvider() })).toBe(id); // already sent: still no second one
   });
 
   it("refuses someone the owner doesn't really know", async () => {
@@ -130,6 +132,8 @@ describe("what gets answers", () => {
     expect(r?.key).toBe("short");
     expect(r?.a).toEqual({ label: "Under 120 words", answered: 4, sent: 6 });
     expect(r?.b).toEqual({ label: "Longer", answered: 1, sent: 6 });
+    expect(r?.title).toBe("So far, your shorter emails got more answers."); // what went together, not a cause
+    expect(r?.caveat).toMatch(/Only 12 emails.*may be chance/);
   });
 
   it("is not shown again once the owner took it (or waved it off)", async () => {
@@ -157,6 +161,21 @@ describe("a brief when they say yes", () => {
     expect(b?.sources).toEqual([{ title: "Fast Optimizers", url: "https://example.org/fast" }]); // the made-up source number 99 is dropped
     const [note] = await sql`select title from notifications where kind = 'brief' order by created_at desc limit 1`;
     expect(note.title).toBe("Ada Lovelace said yes");
+  });
+
+  it("a later no wins: the yes leaves Home, and a rebuilt brief doesn't say yes", async () => {
+    const [t] = await sql`select id from email_threads where provider_thread_id = 'brief-1'`;
+    await storeMessage(sql, ws, account, ME, msg("yes-3", "brief-1", "ada@cs.stanford.edu", "Unfortunately I am not able to take anyone on after all."));
+    const [note] = await sql`select read_at from notifications where kind = 'brief' and link = ${`/inbox?thread=${t.id}`} order by created_at desc limit 1`;
+    expect(note.read_at).not.toBeNull();
+    await prepareBrief(sql, ws, t.id, { provider: new SimulatedProvider() });
+    const [again] = await sql`select title from notifications where kind = 'brief' order by created_at desc limit 1`;
+    expect(again.title).toBe("Brief for Ada Lovelace");
+  });
+
+  it("a friendly reply is not a yes: no brief unless asked", async () => {
+    await storeMessage(sql, ws, account, ME, msg("ok-1", "brief-3", "ada@cs.stanford.edu", "Thanks for reaching out, this sounds interesting."));
+    expect((await sql`select 1 from workflow_jobs where type = 'brief.prepare'`).length).toBe(1);
   });
 
   it("does not make one for a no", async () => {

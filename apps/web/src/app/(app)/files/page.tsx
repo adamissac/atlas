@@ -30,7 +30,7 @@ export default async function Files({ searchParams }: { searchParams: Promise<{ 
                 {docs.map((d) => (
                   <tr key={d.id} className={cn("hover:bg-panel-2", d.id === sp.doc && "bg-panel-2")}>
                     <td className={td}>
-                      <Link href={`/files?doc=${d.id}`} className="font-medium hover:text-accent">{d.title}</Link>
+                      <Link href={`/files?doc=${d.id}`} className="font-medium hover:text-accent">{d.title}</Link>{d.private && <span className="ml-1.5 text-xs text-muted">· private</span>}
                       <div className="flex flex-wrap gap-1 text-[11px] text-muted">{d.is_default_resume && <Badge tone="accent">Main résumé</Badge>}{d.is_default_cv && <Badge tone="accent">Main CV</Badge>}</div>
                     </td>
                     <td className={`${td} ${wideOnly} text-xs`}>{label(d.category)}</td>
@@ -61,7 +61,7 @@ async function DocDetail({ ws, id }: { ws: string; id: string }) {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title={d.title} sub={cur.filename} action={<a href={`/api/files/${cur.id}`} className="text-xs text-accent">Download</a>} />
+        <CardHeader title={d.title} sub={d.private ? `${cur.filename} · Private: Atlas never reads it. It can still be attached.` : cur.filename} action={<a href={`/api/files/${cur.id}`} className="text-xs text-accent">Download</a>} />
         {previewable && cur.mime_type === "application/pdf" && <iframe src={`/api/files/${cur.id}?inline=1`} className="h-96 w-full border-b border-line" title="Preview" />}
         {previewable && cur.mime_type.startsWith("image/") && <img src={`/api/files/${cur.id}?inline=1`} alt={d.title} className="max-h-96 w-full border-b border-line object-contain" />}
         <div className="space-y-4 p-4">
@@ -76,7 +76,10 @@ async function DocDetail({ ws, id }: { ws: string; id: string }) {
           <div className="flex flex-wrap gap-2">
             {!d.is_default_resume && <ActionButton action={documentAction} hidden={{ documentId: id, op: "default_resume" }} variant="secondary">Make main résumé</ActionButton>}
             {!d.is_default_cv && <ActionButton action={documentAction} hidden={{ documentId: id, op: "default_cv" }} variant="secondary">Make main CV</ActionButton>}
-            {text?.text && <ActionButton action={documentAction} hidden={{ documentId: id, op: "import_profile" }} variant="secondary" title="Pulls facts into your profile for you to review">Add to my profile</ActionButton>}
+            {d.private
+              ? <ActionButton action={documentAction} hidden={{ documentId: id, op: "not_private" }} variant="secondary" title="Atlas may read it again for emails and answers">Let Atlas read it</ActionButton>
+              : <ActionButton action={documentAction} hidden={{ documentId: id, op: "private" }} variant="secondary" title="Atlas never reads it, in any project. It can still be attached.">Make private</ActionButton>}
+            {text?.text && !d.private && <ActionButton action={documentAction} hidden={{ documentId: id, op: "import_profile" }} variant="secondary" title="Pulls facts into your profile for you to review">Add to my profile</ActionButton>}
             <ActionButton action={documentAction} hidden={{ documentId: id, op: "delete" }} variant="danger" confirm="Delete this file and all its versions?">Delete</ActionButton>
           </div>
           <Uploader replace={id} label="Upload a newer version" compact />
@@ -93,7 +96,7 @@ async function DocDetail({ ws, id }: { ws: string; id: string }) {
           <ul className="mt-2 divide-y divide-line rounded-md border border-line">{versions.slice(1).map((v) => <li key={v.id} className="flex justify-between px-3 py-2"><span>v{v.version} · {v.filename} · {bytes(Number(v.size_bytes))}</span><a href={`/api/files/${v.id}`} className="text-accent">Download</a></li>)}</ul>
         </details>
       )}
-      {text?.text && (
+      {text?.text && !d.private && (
         <details className="text-xs"><summary className="cursor-pointer text-muted hover:text-fg">Text the AI can read</summary>
           <pre className="mt-2 max-h-80 overflow-auto rounded-md border border-line p-3 font-sans whitespace-pre-wrap text-muted">{String(text.text).slice(0, 20000)}</pre>
         </details>

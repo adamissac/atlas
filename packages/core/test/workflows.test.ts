@@ -130,7 +130,8 @@ describe("Research and Opportunities projects", () => {
     await step(p, new Scripted()); // default answer: exhausted, no results, no sources
     const r = await run(p);
     expect(r.status).toBe("completed");
-    expect(r.stop_reason).toMatch(/No further findings/);
+    expect(r.stop_reason).toMatch(/Nothing more to find. Ended with 0 of/);
+    expect((await sql`select status from projects where id = ${p}`)[0].status).not.toBe("completed"); // not "done" without results
   });
 
   it("opportunities keep deadline, location and the user's status; bad deadlines become null; export uses result columns", async () => {
@@ -198,5 +199,127 @@ describe("result checks", () => {
     expect(normalizeUrl("http://WWW.Example.org/a/?utm_source=x&b=2&a=1#frag")).toBe("https://example.org/a?a=1&b=2");
     expect(normalizeUrl("https://example.org/a/")).toBe(normalizeUrl("https://www.example.org/a"));
     expect(normalizeUrl("https://example.org/")).toBe(normalizeUrl("https://example.org"));
+  });
+});
+
+describe("P1 scheduled re-checks of a research project", () => {
+  async function finished() {
+    const p = await newProject("research", { target_count: 2 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(901), finding(902)]));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* run to the end */ }
+    expect((await items(p)).length).toBe(2);
+    return { p, ai };
+  }
+  const due = (p: string) => sql`update projects set monitor_next_at = now() - interval '1 minute' where id = ${p}`;
+  const notes = (p: string) => sql`select * from notifications where workspace_id = ${ws} and link like ${`/projects/${p}%`} and kind = 'monitor'`;
+
+  it("nothing new: a run happens, the project says so, and nobody is notified", async () => {
+    const { setMonitor, startDueMonitors } = await import("../src/workflow/monitor");
+    const { p, ai } = await finished();
+    await setMonitor(sql, ws, p, "weekly");
+    expect(await startDueMonitors(sql)).toBe(0); // not due yet
+    await due(p);
+    expect(await startDueMonitors(sql)).toBe(1);
+    expect(await startDueMonitors(sql)).toBe(0); // already started: not twice
+    ai.answers.push(answer([finding(901)], { exhausted: true })); // only what it already has
+    while (await step(p, ai)) { /* */ }
+    expect((await getProject(sql, ws, p)).current_step).toMatch(/Checked again: nothing new\. Next check/);
+    expect(await notes(p)).toHaveLength(0);
+    const [{ monitor_next_at }] = await sql`select monitor_next_at from projects where id = ${p}`;
+    expect(new Date(monitor_next_at).getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+  });
+
+  it("something new: it is added and one notification says how many", async () => {
+    const { setMonitor, startDueMonitors } = await import("../src/workflow/monitor");
+    const { p, ai } = await finished();
+    await setMonitor(sql, ws, p, "daily");
+    await due(p);
+    expect(await startDueMonitors(sql)).toBe(1);
+    ai.answers.push(answer([finding(903), finding(904)], { exhausted: true }));
+    while (await step(p, ai)) { /* */ }
+    expect((await items(p)).length).toBe(4);
+    const n = await notes(p);
+    expect(n).toHaveLength(1);
+    expect(n[0].title).toMatch(/^2 new/);
+  });
+
+  it("a paused project, an outreach project, and 'off' are not re-checked", async () => {
+    const { setMonitor, startDueMonitors } = await import("../src/workflow/monitor");
+    const { p } = await finished();
+    await setMonitor(sql, ws, p, "weekly");
+    await due(p);
+    const { pauseProject } = await import("../src/workflow/runs");
+    await pauseProject(sql, ws, p);
+    expect(await startDueMonitors(sql)).toBe(0);
+    await setMonitor(sql, ws, p, null);
+    expect(await startDueMonitors(sql)).toBe(0);
+    const o = await createProject(sql, ws, user, { title: "O", master_prompt: "x", execution_config: { provider: "simulated" } as never });
+    await expect(setMonitor(sql, ws, o, "weekly")).rejects.toThrow(/research projects/);
+  });
+
+  it("'check weekly and tell me when something new shows up' turns it on", async () => {
+    const { wantsMonitor } = await import("../src/domain/interpret");
+    expect(wantsMonitor("find battery recycling news and check weekly for new ones")).toBe("weekly");
+    expect(wantsMonitor("look every day for new internship postings")).toBe("daily");
+    expect(wantsMonitor("find 20 battery papers")).toBeNull();
+  });
+});
+
+describe("P1 a finished report, not only rows", () => {
+  it("Markdown report: comparison of confirmed results, quotes kept apart from Atlas's summary, unconfirmed and dismissed set aside", async () => {
+    const { projectReport } = await import("../src/domain/tracker");
+    const p = await newProject("opportunities", { target_count: 3 });
+    const ai = new Scripted();
+    ai.answers.push(answer([
+      finding(951, { title: "Grant A | spring", organization: "Org A", deadline: "2027-03-01" }),
+      finding(952, { title: "Grant B", organization: "Org B" }),
+      finding(953, { title: "Grant C", url: "https://www.example.org/r/bad" }),
+    ], { exhausted: true }));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    await sql`update research_items set user_status = 'dismissed' where project_id = ${p} and title = 'Grant B'`;
+    const md = await projectReport(sql, ws, p, new Date("2026-12-06T12:00:00Z"));
+    expect(md).toMatch(/^# /);
+    expect(md).toContain("1 confirmed result, 1 not confirmed, 1 you dismissed (left out).");
+    expect(md).toContain("| Grant A \\| spring | Org A | 2027-03-01 | [link](https://www.example.org/r/951) |");
+    expect(md).toContain("**The source says:** “quoted text for result 951 here”");
+    expect(md).toContain("**Atlas's summary:** s");
+    expect(md).not.toContain("Grant B");
+    expect(md).toMatch(/## Not confirmed[\s\S]*Grant C/);
+  });
+});
+
+describe("review fixes: re-checks and reports", () => {
+  it("a scheduled check whose job gave up doesn't block the next one", async () => {
+    const { setMonitor, startDueMonitors } = await import("../src/workflow/monitor");
+    const p = await newProject("research", { target_count: 1 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(971)]));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    await setMonitor(sql, ws, p, "weekly");
+    await sql`update projects set monitor_next_at = now() - interval '1 minute' where id = ${p}`;
+    expect(await startDueMonitors(sql)).toBe(1);
+    // the job fails for good and nothing closes the run
+    await sql`update workflow_jobs set status = 'failed' where project_id = ${p} and status = 'queued'`;
+    await sql`update ai_runs set created_at = now() - interval '7 hours' where project_id = ${p} and status = 'queued'`;
+    await sql`update projects set monitor_next_at = now() - interval '1 minute' where id = ${p}`;
+    expect(await startDueMonitors(sql)).toBe(1);
+    expect((await sql`select count(*)::int as n from ai_runs where project_id = ${p} and status = 'failed'`)[0].n).toBe(1);
+  });
+
+  it("report text from web pages can't inject links or break the table", async () => {
+    const { projectReport } = await import("../src/domain/tracker");
+    const p = await newProject("research", { target_count: 1 });
+    const ai = new Scripted();
+    ai.answers.push(answer([finding(981, { title: "Evil](https://evil.example) ![x](https://evil/p) | col", url: "https://www.example.org/a)![](https://evil/p?c=1)(" })], { exhausted: true }));
+    await startProject(sql, ws, p);
+    while (await step(p, ai)) { /* */ }
+    const md = await projectReport(sql, ws, p);
+    expect(md).not.toMatch(/(^|[^\\])!\[/m);
+    expect(md).not.toMatch(/(^|[^\\])\]\(https:\/\/evil/m); // only escaped brackets before an evil link
+    expect(md).toContain("%29");
   });
 });

@@ -121,6 +121,16 @@ export async function updateProjectAction(_: ActionState, fd: FormData) {
   });
 }
 
+export async function monitorAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const every = s(fd, "every");
+    const id = s(fd, "projectId");
+    await core.setMonitor(db(), ctx.workspaceId, id, every === "daily" || every === "weekly" ? every : null);
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "project.monitor", entity: "project", entityId: id, metadata: { every: every || null } });
+    return done(every ? `Atlas will check again ${every === "daily" ? "every day" : "every week"}` : "Scheduled checks are off");
+  });
+}
+
 export async function savePromptAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const v = await core.savePromptVersion(db(), ctx.workspaceId, s(fd, "projectId"), String(fd.get("content") ?? ""), s(fd, "note") || undefined);
@@ -139,13 +149,14 @@ export async function runControlAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const id = s(fd, "projectId");
     const op = s(fd, "op");
-    if (op === "start") await core.startProject(db(), ctx.workspaceId, id);
+    let when: "started" | "after_reading" = "started";
+    if (op === "start") when = await core.requestStart(db(), ctx.workspaceId, id);
     else if (op === "pause") await core.pauseProject(db(), ctx.workspaceId, id);
     else if (op === "cancel") await core.cancelRun(db(), ctx.workspaceId, id);
     else if (op === "archive") { await core.pauseProject(db(), ctx.workspaceId, id).catch(() => {}); await db()`update projects set status = 'archived' where id = ${id} and workspace_id = ${ctx.workspaceId}`; }
     else if (op === "unarchive") await db()`update projects set status = 'paused' where id = ${id} and workspace_id = ${ctx.workspaceId} and status = 'archived'`;
     else throw new Error("Unknown operation");
-    return done(op === "start" ? "Started" : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
+    return done(op === "start" ? (when === "started" ? "Started" : "Starts as soon as Atlas has read your request") : op === "pause" ? "Paused" : op === "cancel" ? "Stopped. Everything found so far is kept" : op === "archive" ? "Archived" : "Back in your projects");
   });
 }
 
@@ -273,7 +284,10 @@ export async function memoryAction(_: ActionState, fd: FormData) {
       }
       return done(`${lines.length} added. Check them above, then confirm`);
     }
-    if (op === "toggle") await db()`update profile_facts set enabled = not enabled, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId}`;
+    if (op === "toggle") {
+      const [t] = await db()`update profile_facts set enabled = not enabled, superseded_by = null, superseded_at = null, updated_at = now() where id = ${id} and workspace_id = ${ctx.workspaceId} returning enabled`;
+      if (t?.enabled) await core.supersede(db(), ctx.workspaceId, id); // turned back on: it is the current one again, the newer one steps aside
+    }
     else if (op === "edit") {
       // A name Atlas made from the old text is remade from the new text, so the old wording does not live on as the item's name.
       const text = s(fd, "text");
@@ -466,7 +480,29 @@ export async function markThreadReadAction(_: ActionState, fd: FormData) {
   });
 }
 
+/** "Done" on a conversation: it stops waiting on the owner until someone writes again. */
+export async function threadDoneAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const on = s(fd, "op") !== "undo";
+    await core.markThreadDone(db(), ctx.workspaceId, s(fd, "threadId"), on);
+    return done(on ? "Marked done" : "Back in your list");
+  });
+}
+
 // ───────────── files & profile ─────────────
+/** A reminder on Home: done (a repeating one comes back), or later. */
+export async function reminderAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const id = s(fd, "id");
+    const op = s(fd, "op");
+    if (op === "done") { await core.completeReminder(db(), ctx.workspaceId, id); return done("Done"); }
+    const days = op === "snooze_week" ? 7 : 1;
+    const until = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    await core.snoozeReminder(db(), ctx.workspaceId, id, until);
+    return done(days === 7 ? "Back next week" : "Back tomorrow");
+  });
+}
+
 export async function documentAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const id = s(fd, "documentId");
@@ -489,15 +525,19 @@ export async function documentAction(_: ActionState, fd: FormData) {
       const [used] = await db()`select count(*)::int as n from draft_attachments a join document_versions v on v.id = a.document_version_id where v.document_id = ${id}`;
       if (used.n) throw new Error("This file is attached to drafts or sent messages and is kept for the record. Remove it from projects instead.");
       const versions = await db()`select storage_key from document_versions where document_id = ${id}`;
+      await db()`delete from profile_facts where workspace_id = ${ctx.workspaceId} and provenance = ${"resume:" + id} and status = 'pending_review'`;
       await db()`delete from documents where id = ${id}`;
       for (const v of versions) await core.storage().remove(v.storage_key);
       return done("Deleted");
     }
     if (op === "import_profile") {
-      const [x] = await db()`select x.text from documents d join document_versions v on v.document_id = d.id and v.version = d.current_version join document_extractions x on x.document_version_id = v.id where d.id = ${id}`;
-      if (!x?.text) throw new Error("Atlas couldn't read any text in this file.");
-      const n = await core.importResumeFacts(db(), ctx.workspaceId, id, x.text);
+      const n = await core.importDocumentFacts(db(), ctx.workspaceId, id);
       return done(`Found ${n} facts. Check them in Library, Memory`);
+    }
+    if (op === "private" || op === "not_private") {
+      const r = await core.setDocumentPrivate(db(), ctx.workspaceId, id, op === "private");
+      await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: op === "private" ? "document.private" : "document.not_private", entity: "document", entityId: id });
+      return done(op === "private" ? `Private. Atlas won't read it anywhere${r.hidden ? `; ${r.hidden} facts from it are now private too` : ""}. It can still be attached.` : "Atlas can read it again.");
     }
     throw new Error("Unknown operation");
   });
@@ -520,8 +560,8 @@ export async function factAction(_: ActionState, fd: FormData) {
     const op = s(fd, "op");
     const id = s(fd, "factId");
     if (op === "add") await core.addFact(db(), ctx.workspaceId, { section: s(fd, "section") as core.ProfileSection, label: s(fd, "label"), value: s(fd, "value"), is_private: fd.get("is_private") === "on" });
-    else if (op === "confirm") await db()`update profile_facts set status = 'confirmed' where id = ${id} and workspace_id = ${ctx.workspaceId}`;
-    else if (op === "confirm_all") await db()`update profile_facts set status = 'confirmed' where workspace_id = ${ctx.workspaceId} and status = 'pending_review'`;
+    else if (op === "confirm") await core.confirmMemory(db(), ctx.workspaceId, [id]);
+    else if (op === "confirm_all") await core.confirmMemory(db(), ctx.workspaceId, "all");
     else if (op === "delete") await db()`delete from profile_facts where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else if (op === "toggle_private") await db()`update profile_facts set is_private = not is_private where id = ${id} and workspace_id = ${ctx.workspaceId}`;
     else if (op === "edit") await db()`update profile_facts set label = ${s(fd, "label")}, value = ${String(fd.get("value") ?? "").trim()} where id = ${id} and workspace_id = ${ctx.workspaceId}`;

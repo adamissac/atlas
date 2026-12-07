@@ -188,6 +188,36 @@ describe("someone you know, without being asked", () => {
   });
 });
 
+describe("P0-2 the goal is the emails asked for, not people found", () => {
+  it("people with no published address do not count; the run keeps looking and says what fell short", async () => {
+    const p = await newProject({ max_qualified_total: 2, max_steps_per_run: 3 });
+    const ai = new Scripted();
+    ai.research.push(research([cand("No Mail One", "Georgia Institute of Technology", null), cand("No Mail Two", "Georgia Institute of Technology", null)], { sources: [{ kind: "institution", name: "Stanford", url: null }] }));
+    ai.research.push(research([cand("Has Mail", "Stanford University", "hasmail@stanford.edu")], { sources: [{ kind: "institution", name: "MIT", url: null }] }));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("running"); // 2 qualified people, 0 emails: not "goal reached"
+    await runStep(p, ai);
+    expect((await sql`select 1 from email_drafts where project_id = ${p}`).length).toBe(1);
+    await runStep(p, ai); // nothing new; step 3 of 3
+    await runStep(p, ai);
+    const r = await run(p);
+    expect(r.stop_reason).toMatch(/^Stopped at the step limit with 1 of 2 emails written\. Of the others found: 2 have no published email/);
+    expect((await sql`select status from projects where id = ${p}`)[0].status).toBe("paused"); // never shown as done
+  });
+
+  it("stops at the goal when that many emails are written", async () => {
+    const p = await newProject({ max_qualified_total: 1 });
+    const ai = new Scripted();
+    ai.research.push(research([cand("Goal Person", "Georgia Institute of Technology", "goal@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    const r = await run(p);
+    expect([r.status, r.stop_reason]).toEqual(["completed", "Goal reached: 1 email written."]);
+  });
+});
+
 describe("F10 failed candidates resume without rediscovery", () => {
   it("a generation failure keeps the candidate and retries only the drafting stage", async () => {
     const p = await newProject();

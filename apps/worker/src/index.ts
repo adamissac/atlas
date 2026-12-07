@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
+import { resolve } from "node:path";
 import {
   claimJob, CodexLocalProvider, config, createSql, emitEvent, heartbeat,
-  AI_JOB_TYPES, ALL_JOB_TYPES, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
+  AI_JOB_TYPES, ALL_JOB_TYPES, schemaStatus, workerVersion, repoRoot, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
 
 /**
@@ -10,7 +13,7 @@ import {
  * All state lives in Postgres: if this process dies, leases expire and another start resumes the work.
  */
 loadEnv();
-const VERSION = "0.1.0";
+const VERSION = workerVersion();
 const LEASE_SECONDS = 120;
 const CONCURRENCY = Math.max(1, Number(process.env.ATLAS_WORKER_CONCURRENCY || 2));
 const MODE = process.env.ATLAS_WORKER_MODE || "local";
@@ -80,9 +83,38 @@ async function loop(slot: number) {
   }
 }
 
+/**
+ * The website deploys first and updates the database; this Mac's copy then lags behind. When the database has
+ * migrations this code doesn't know, run `./atlas update` (backup, pull, install, restart) once, detached, so the
+ * Mac catches up by itself. Off with ATLAS_AUTO_UPDATE=0, and only when started by the ./atlas launcher.
+ */
+let updateStarted = false;
+async function updateIfBehind() {
+  if (updateStarted || process.env.ATLAS_AUTO_UPDATE === "0" || process.env.ATLAS_LAUNCHER !== "1") return;
+  const s = await schemaStatus(sql);
+  if (!s.newer.length) return;
+  const root = repoRoot();
+  if (!existsSync(resolve(root, "atlas"))) return;
+  // Try once per code version: if an update already ran from this commit for these migrations and the pull brought
+  // nothing new (the migration comes from another branch), don't restart again and again. Just say so.
+  const mark = resolve(config.dataDir, "update-attempt.json");
+  const attempt = `${process.env.ATLAS_GIT_SHA ?? ""}|${s.newer.join(",")}`;
+  updateStarted = true;
+  if (existsSync(mark) && readFileSync(mark, "utf8") === attempt) {
+    log(`⚠ The database has migrations this code doesn't know (${s.newer.join(", ")}), and ./atlas update found no newer code. Check which branch this Mac runs.`);
+    return;
+  }
+  writeFileSync(mark, attempt);
+  log(`The database is newer than this code (${s.newer.join(", ")}): running ./atlas update (log: .atlas/logs/update.log).`);
+  const out = openSync(resolve(config.dataDir, "logs/update.log"), "a");
+  spawn("bash", ["./atlas", "update"], { cwd: root, detached: true, stdio: ["ignore", out, out], env: { ...process.env, ATLAS_NO_OPEN: "1" } }).unref();
+}
+
 async function main() {
   const applied = await migrate(sql);
   if (applied.length) log(`Applied migrations: ${applied.join(", ")}`);
+  const schema = await schemaStatus(sql);
+  if (schema.newer.length) log(`⚠ The database is newer than this worker's code (it has ${schema.newer.join(", ")}). Run ./atlas update.`);
   try {
     await bindInstallation(sql);
   } catch (e) {
@@ -101,7 +133,9 @@ async function main() {
     setInterval(() => applyRetention(sql).catch((e) => log("retention", e.message)), 6 * 60 * 60_000),
     setInterval(() => detectCapabilities().catch(() => {}), 10 * 60_000),
     setInterval(() => detectCapabilities(false).catch(() => {}), 60_000),
+    setInterval(() => updateIfBehind().catch((e) => log("update check", e.message)), 10 * 60_000),
   ];
+  await updateIfBehind().catch((e) => log("update check", e.message));
   await scheduleRecurring(sql).catch((e) => log("scheduler", e.message));
 
   const shutdown = async (sig: string) => {

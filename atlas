@@ -105,7 +105,7 @@ start() {
     (cd apps/web; ATLAS_APP_URL="${ATLAS_APP_URL:-$(envval ATLAS_APP_URL)}" nohup node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$PORT" >>"$LOGS/web.log" 2>&1 & echo $! >"$RUN/web.pid")
   fi
   if alive worker; then echo "• Worker already running"
-  else (cd apps/worker; nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid"); fi
+  else (cd apps/worker; ATLAS_LAUNCHER=1 ATLAS_GIT_SHA="$(git rev-parse HEAD 2>/dev/null || true)" nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid"); fi
   local h=""
   for _ in $(seq 1 45); do
     h="$(curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"

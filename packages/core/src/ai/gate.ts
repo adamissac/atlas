@@ -1,5 +1,5 @@
-import type { Db } from "../db/client";
-import { estimateCost } from "./openai";
+import type { Db, Sql } from "../db/client";
+import { DEFAULT_OPENAI_MODEL, estimateCost } from "./openai";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "./types";
 
 /**
@@ -23,23 +23,30 @@ export class BudgetExceededError extends AIProviderError {
   }
 }
 
-export async function budgetStatus(sql: Db, s: AIScope): Promise<string | null> {
+/** Reservations left behind by a crash stop counting after this long. */
+const LIVE = "1 hour";
+
+/** `extra`: the cost of the call about to be made (its reservation), so a call that would go over is refused before it runs. */
+export async function budgetStatus(sql: Db, s: AIScope, extra = 0): Promise<string | null> {
   const [u] = s.projectId
-    ? await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost, coalesce(sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)),0)::bigint as tokens,
+    ? await sql`select coalesce(sum(estimated_cost_usd) filter (where usage_source <> 'reserved' or created_at > now() - ${LIVE}::interval),0)::float as cost, coalesce(sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)),0)::bigint as tokens,
         bool_or(provider = 'openai_api' and estimated_cost_usd is null and usage_source <> 'unavailable') as unpriced
       from usage_records where project_id = ${s.projectId}`
     : [{ cost: 0, tokens: 0, unpriced: false }];
   if (s.providerId === "openai_api") {
     const [ws] = await sql`select settings from workspaces where id = ${s.workspaceId}`;
-    const [day] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${s.workspaceId} and created_at > now() - interval '24 hours'`;
-    const [month] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${s.workspaceId} and created_at > date_trunc('month', now())`;
+    const live = sql`and (usage_source <> 'reserved' or created_at > now() - ${LIVE}::interval)`;
+    const [day] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${s.workspaceId} and created_at > now() - interval '24 hours' ${live}`;
+    const [month] = await sql`select coalesce(sum(estimated_cost_usd),0)::float as cost from usage_records where workspace_id = ${s.workspaceId} and created_at > date_trunc('month', now()) ${live}`;
     const caps = (ws?.settings ?? {}) as { daily_budget_usd?: number; monthly_budget_usd?: number };
     const budget = Number(s.budgetUsd ?? 0);
     if (s.projectId && !(budget > 0)) return "No spending budget set for this project. Set one in the project's advanced settings before using the paid OpenAI API.";
     if (u.unpriced) return "This model's price is unknown, so spending can't be capped. Pick a model with a listed price (Settings › Technical details).";
-    if (s.projectId && u.cost >= budget) return `Project budget reached ($${u.cost.toFixed(2)} of $${budget.toFixed(2)}).`;
-    if (caps.daily_budget_usd && day.cost >= caps.daily_budget_usd) return `Daily spending cap reached ($${day.cost.toFixed(2)}).`;
-    if (caps.monthly_budget_usd && month.cost >= caps.monthly_budget_usd) return `Monthly spending cap reached ($${month.cost.toFixed(2)}).`;
+    const over = (spent: number, cap: number) => (extra > 0 ? spent + extra > cap : spent >= cap);
+    const next = extra > 0 ? ` The next step could cost up to $${extra.toFixed(2)}.` : "";
+    if (s.projectId && over(u.cost, budget)) return `Project budget reached ($${u.cost.toFixed(2)} of $${budget.toFixed(2)}).${next}`;
+    if (caps.daily_budget_usd && over(day.cost, caps.daily_budget_usd)) return `Daily spending cap reached ($${day.cost.toFixed(2)} of $${caps.daily_budget_usd.toFixed(2)}).${next}`;
+    if (caps.monthly_budget_usd && over(month.cost, caps.monthly_budget_usd)) return `Monthly spending cap reached ($${month.cost.toFixed(2)} of $${caps.monthly_budget_usd.toFixed(2)}).${next}`;
   }
   const tokenBudget = Number(s.tokenBudget ?? 0);
   if (tokenBudget > 0 && Number(u.tokens) >= tokenBudget) return `Token limit reached (${u.tokens} tokens).`;
@@ -53,12 +60,50 @@ export async function recordUsage(sql: Db, s: AIScope, r: ExecuteResult) {
       ${r.usage?.cached_tokens ?? null}, ${r.usage?.reasoning_tokens ?? null}, ${r.toolCalls}, ${cost}, ${r.usageSource}, ${r.durationMs})`;
 }
 
-/** Check budget → execute → record usage. Throws BudgetExceededError instead of calling the provider. */
+/** The most a paid call is expected to cost: its prompt, a full answer, and a few web searches. Null if the price is unknown. */
+export const RESERVE_OUTPUT_TOKENS = 8000;
+export function reserveFor(req: ExecuteRequest): number | null {
+  const model = req.model || DEFAULT_OPENAI_MODEL;
+  return estimateCost(model, { input_tokens: Math.ceil((req.instructions.length + req.input.length) / 3), output_tokens: RESERVE_OUTPUT_TOKENS, cached_tokens: 0 }, req.webSearch ? 5 : 0);
+}
+
+/**
+ * Check budget → execute → record usage. Throws BudgetExceededError instead of calling the provider.
+ * A paid call first reserves its likely cost, under a workspace-wide lock, so two calls at once can't both pass the
+ * check and overshoot; the reservation is settled to the real figure afterwards, or removed if the call failed.
+ */
 export async function runAI(sql: Db, provider: AIProvider, scope: AIScope, req: ExecuteRequest): Promise<ExecuteResult> {
-  const blocked = await budgetStatus(sql, scope);
-  if (blocked) throw new BudgetExceededError(blocked);
-  const r = await provider.execute({ ...req, workdirKey: req.workdirKey ?? scope.projectId ?? "workspace" });
-  await recordUsage(sql, scope, r);
+  const call = () => provider.execute({ ...req, workdirKey: req.workdirKey ?? scope.projectId ?? "workspace" });
+  if (scope.providerId !== "openai_api") {
+    const blocked = await budgetStatus(sql, scope);
+    if (blocked) throw new BudgetExceededError(blocked);
+    const r = await call();
+    await recordUsage(sql, scope, r);
+    return r;
+  }
+  const reserve = reserveFor(req);
+  if (reserve == null) throw new BudgetExceededError("This model's price is unknown, so spending can't be capped. Pick a model with a listed price (Settings › Technical details).");
+  const hold = async (tx: Db) => {
+    await tx`select pg_advisory_xact_lock(hashtext(${`atlas-budget:${scope.workspaceId}`}))`;
+    const blocked = await budgetStatus(tx, scope, reserve);
+    if (blocked) throw new BudgetExceededError(blocked);
+    const [row] = await tx`insert into usage_records (workspace_id, project_id, run_id, provider, model, estimated_cost_usd, usage_source)
+      values (${scope.workspaceId}, ${scope.projectId}, ${scope.runId ?? null}, ${scope.providerId}, ${req.model || DEFAULT_OPENAI_MODEL}, ${reserve}, 'reserved') returning id`;
+    return row.id as string;
+  };
+  const id = "begin" in sql ? await (sql as Sql).begin(hold) : await hold(sql);
+  let r: ExecuteResult;
+  try {
+    r = await call();
+  } catch (e) {
+    await sql`delete from usage_records where id = ${id} and usage_source = 'reserved'`;
+    throw e;
+  }
+  const cost = estimateCost(r.model, r.usage, r.toolCalls);
+  await sql`update usage_records set model = ${r.model}, input_tokens = ${r.usage?.input_tokens ?? null}, output_tokens = ${r.usage?.output_tokens ?? null},
+      cached_tokens = ${r.usage?.cached_tokens ?? null}, reasoning_tokens = ${r.usage?.reasoning_tokens ?? null}, tool_calls = ${r.toolCalls},
+      estimated_cost_usd = ${cost ?? reserve}, usage_source = ${cost == null ? "application_estimated" : r.usageSource}, duration_ms = ${r.durationMs}
+    where id = ${id}`;
   return r;
 }
 

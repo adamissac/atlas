@@ -29,6 +29,7 @@ const stop = () => procs.forEach((p) => { try { process.kill(-p.pid); } catch { 
 process.on("exit", stop);
 
 let step = "";
+let lastPage = null; // for the failure report
 const say = (s) => { step = s; console.log(`· ${s}`); };
 const ok = (cond, what) => { if (!cond) throw new Error(`FAILED at "${step}": ${what}`); };
 /** Test data straight into the e2e database (fictional people and mail; the page under test reads it like real data). */
@@ -40,6 +41,7 @@ async function main() {
   for (let i = 0; i < 90; i++) { try { if ((await fetch(`${URL_}/api/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 1000)); }
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  lastPage = page;
   page.setDefaultTimeout(45_000);
   const main = page.locator("main");
 
@@ -180,6 +182,21 @@ async function main() {
   await panel.getByText("this email").first().waitFor();
   await panel.getByLabel("Close Ask Atlas").click(); // leave the page clear for the next stage
 
+  say("review keys: j moves to the next email, a approves only the version on screen, nothing is sent");
+  const approvals = () => Number(q("select count(*) from email_approvals"));
+  const outbox = () => Number(q("select count(*) from outbox_jobs"));
+  const [a0, o0] = [approvals(), outbox()];
+  const approveBtn = main.getByRole("button", { name: "Approve", exact: true });
+  for (let i = 0; i < 6 && !(await approveBtn.isVisible()); i++) { await page.keyboard.press("j"); await page.waitForURL(/draft=/); await page.waitForTimeout(500); }
+  ok(await approveBtn.isVisible(), "expected an email that can be approved");
+  const shown = new URL(page.url()).searchParams.get("draft") ?? new URL(await main.locator("ul li a").first().getAttribute("href"), URL_).searchParams.get("draft");
+  await page.keyboard.press("a");
+  await approveBtn.waitFor({ state: "detached" });
+  ok(approvals() === a0 + 1, "a should approve exactly one email");
+  ok(q(`select v.version = d.current_version from email_approvals a join email_drafts d on d.id = a.draft_id join draft_versions v on v.id = a.draft_version_id order by a.created_at desc limit 1`) === "t", "the approval must be bound to the version on screen");
+  ok(q(`select draft_id from email_approvals order by created_at desc limit 1`) === shown, "a approved a different email than the one shown");
+  ok(outbox() === o0, "approving by key must not send");
+
   say("a research project: findings appear, and several can be marked at once");
   await page.goto(URL_);
   await main.locator("textarea").fill("what do small clinics say about appointment software");
@@ -207,9 +224,12 @@ async function main() {
   end $$`);
   await page.goto(`${URL_}/projects/${outreach}?tab=results`);
   await main.locator("table tbody tr a").first().click();
-  await main.getByText("You know Kim Known").first().waitFor();
+  await main.getByText(/emailed back and forth with/).first().waitFor();
+  await main.getByText("Kim Known").first().waitFor();
   await main.getByRole("button", { name: "Write it" }).click();
-  await main.getByText(/Writing it/).first().waitFor();
+  // The "Writing it" note can be gone before it is seen (the page refreshes when the job finishes), so the proof is the
+  // draft itself, waiting in Emails to approve.
+  await main.getByText(/Writing it/).first().waitFor({ timeout: 8000 }).catch(() => {});
   for (let i = 0; i < 30 && !(await page.getByText("Kim Known").count()); i++) { await page.waitForTimeout(1500); await page.goto(`${URL_}/approvals`); }
   ok((await main.getByText("Kim Known").count()) > 0, "the intro ask to Kim should wait in Emails to approve");
 
@@ -246,14 +266,28 @@ async function main() {
     end loop;
   end $$`);
   await page.goto(URL_);
-  await main.getByText("Short emails get answered more.").first().waitFor();
+  await main.getByText("So far, your shorter emails got more answers.").first().waitFor();
   await main.getByText("Under 120 words: 4 of 6 answered. Longer: 1 of 6.").first().waitFor();
   await main.getByRole("button", { name: "Do this from now on" }).click();
-  await main.getByText("Short emails get answered more.").first().waitFor({ state: "detached" }); // taken: the card leaves
+  await main.getByText("So far, your shorter emails got more answers.").first().waitFor({ state: "detached" }); // taken: the card leaves
   await page.reload();
-  ok((await main.getByText("Short emails get answered more.").count()) === 0, "a suggestion already taken should not come back");
+  ok((await main.getByText("So far, your shorter emails got more answers.").count()) === 0, "a suggestion already taken should not come back");
   await page.goto(`${URL_}/profile`);
   await main.getByText("Keep first emails under 120 words.").first().waitFor();
+
+  say("Home box: a reminder goes to Ask Atlas, not into a new project, and shows on Home");
+  const projectsBefore = Number(q(`select count(*) from projects`));
+  const today = new Date().toISOString().slice(0, 10);
+  await page.goto(URL_);
+  await main.locator("textarea").fill(`remind me to call the landlord on ${today}`);
+  await main.getByRole("button", { name: "Continue" }).click();
+  const askPanel = page.getByRole("complementary", { name: "Ask Atlas" });
+  await askPanel.getByText(/Saved\. It shows on Home/).first().waitFor({ timeout: 60000 });
+  ok(Number(q(`select count(*) from projects`)) === projectsBefore, "a reminder must not make a project");
+  await page.goto(URL_);
+  await main.getByText("call the landlord").first().waitFor();
+  await main.locator("li", { hasText: "call the landlord" }).getByRole("button", { name: "Done" }).click();
+  await main.getByText("call the landlord").first().waitFor({ state: "detached" });
 
   say("send without asking: one switch per project, off until turned on");
   ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should start off");
@@ -289,4 +323,10 @@ async function main() {
   console.log("\nAll end-to-end checks passed.");
 }
 
-main().then(() => { stop(); process.exit(0); }, (e) => { console.error(`\n${e.message}`); stop(); process.exit(1); });
+main().then(() => { stop(); process.exit(0); }, async (e) => {
+  console.error(`\n${e.message}`);
+  // What the page said when it failed: usually the error message the person would have seen.
+  const text = await lastPage?.locator("main").innerText({ timeout: 3000 }).catch(() => "");
+  if (text) console.error(`\nPage at failure (${lastPage.url()}):\n${text.slice(0, 1500)}`);
+  stop(); process.exit(1);
+});

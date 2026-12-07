@@ -8,7 +8,7 @@ import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, reso
 import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
 
-type Act = { id: string; summary: string; status: "proposed" | "done" | "declined" | "failed"; result: string | null; link: string | null };
+type Act = { id: string; summary: string; status: "proposed" | "running" | "done" | "declined" | "failed"; result: string | null; link: string | null };
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
 type Project = { id: string; title: string };
 type Earlier = { at: string; ended: string; messages: number; first: string | null; title: string | null };
@@ -208,7 +208,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
                 ) : (
                   <p className={cn("mt-1 flex items-start gap-1.5 text-xs", a.status === "failed" ? "text-err" : "text-muted")}>
                     {a.status === "done" && <Check size={13} className="mt-0.5 shrink-0 text-ok" />}
-                    <span>{a.status === "declined" ? "Not done, as you said." : a.status === "failed" ? `Couldn't do this: ${a.result}` : a.result}{a.link && a.status === "done" && <> <Link href={a.link} className="text-accent underline underline-offset-2">Open</Link></>}</span>
+                    <span>{a.status === "declined" ? "Not done, as you said." : a.status === "running" ? "Doing this now…" : a.status === "failed" ? `Couldn't do this: ${a.result}` : a.result}{a.link && a.status === "done" && <> <Link href={a.link} className="text-accent underline underline-offset-2">Open</Link></>}</span>
                   </p>
                 )}
               </div>

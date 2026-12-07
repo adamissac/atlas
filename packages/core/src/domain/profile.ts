@@ -1,3 +1,4 @@
+import { memoryKey, supersede } from "./memory";
 import type { Db, Sql } from "../db/client";
 
 export const PROFILE_SECTIONS = ["personal", "education", "experience", "research", "skills", "projects", "publications", "awards", "interests", "links", "other"] as const;
@@ -18,8 +19,9 @@ export async function updateProfile(sql: Db, workspaceId: string, p: { full_name
 }
 
 export async function addFact(sql: Db, workspaceId: string, f: { section: ProfileSection; label: string; value: string; is_private?: boolean; provenance?: string; status?: "confirmed" | "pending_review" }) {
-  const [r] = await sql`insert into profile_facts (workspace_id, section, label, value, is_private, provenance, status)
-    values (${workspaceId}, ${f.section}, ${f.label}, ${f.value}, ${f.is_private ?? false}, ${f.provenance ?? "manual"}, ${f.status ?? "confirmed"}) returning id`;
+  const [r] = await sql`insert into profile_facts (workspace_id, section, label, value, is_private, provenance, status, key)
+    values (${workspaceId}, ${f.section}, ${f.label}, ${f.value}, ${f.is_private ?? false}, ${f.provenance ?? "manual"}, ${f.status ?? "confirmed"}, ${memoryKey("fact", f.value, f.label)}) returning id`;
+  await supersede(sql, workspaceId, r.id);
   return r.id as string;
 }
 
@@ -108,8 +110,8 @@ export async function importResumeFacts(sql: Db, workspaceId: string, documentId
   const facts = parseResumeText(text);
   let i = 0;
   for (const f of facts) {
-    await sql`insert into profile_facts (workspace_id, section, label, value, provenance, status, sort_order)
-      values (${workspaceId}, ${f.section}, ${f.label}, ${f.value}, ${"resume:" + documentId}, 'pending_review', ${i++})`;
+    await sql`insert into profile_facts (workspace_id, section, label, value, provenance, status, sort_order, key)
+      values (${workspaceId}, ${f.section}, ${f.label}, ${f.value}, ${"resume:" + documentId}, 'pending_review', ${i++}, null)`; // a résumé lists several schools and jobs: none replaces another
   }
   return facts.length;
 }

@@ -241,6 +241,15 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     }
     return fail(e.message);
   }
+  if (v.kind === "follow_up") {
+    // They may have answered between drafting and sending: a follow-up to someone who replied is never sent.
+    const [orig] = await sql`select s.sent_at from sent_messages s join email_threads t on t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id
+      where t.id = ${v.reply_to_thread_id} and s.workspace_id = ${o.workspace_id} order by s.sent_at limit 1`;
+    const [r] = await sql`select 1 from email_messages m where m.workspace_id = ${o.workspace_id} and m.direction = 'inbound'
+      and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')
+      and (m.thread_id = ${v.reply_to_thread_id} or (lower(m.from_email) = ${String(v.to_email).toLowerCase()} and m.sent_at > ${orig?.sent_at ?? new Date()})) limit 1`;
+    if (r) return fail("They replied, so this follow-up was not sent.");
+  }
   if (v.kind === "initial") {
     const accounts = (await listEmailAccounts(sql, o.workspace_id)).filter((a) => a.status === 'connected');
     const providers = await Promise.all(accounts.map(async (a) => ({ label: `${a.provider} ${a.email}`, provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));

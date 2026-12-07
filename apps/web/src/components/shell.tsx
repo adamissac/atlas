@@ -21,6 +21,8 @@ const isActive = (it: (typeof NAV)[number], path: string) => (it.href === "/" ? 
 
 export interface ShellStatus {
   macOnline: boolean;
+  /** The Mac worker runs an older Atlas than this site. */
+  macOutdated?: boolean;
   cloudOnline: boolean;
   providerOk: boolean;
   counts: Record<string, number>;
@@ -58,7 +60,8 @@ export function Shell({ children, productName, workspace, status }: { children: 
   // One quiet line, and only when something actually stops work.
   const blocker = !status.providerOk ? { text: "AI isn't connected", href: "/integrations" }
     : !status.macOnline && !status.cloudOnline ? { text: "Atlas isn't running", href: "/settings#diagnostics" }
-    : !status.macOnline ? { text: "Mac off: research waits", href: "/settings#diagnostics" } : null;
+    : !status.macOnline ? { text: "Mac off: research waits", href: "/settings#diagnostics" }
+    : status.macOutdated ? { text: "Mac needs ./atlas update", href: "/settings#diagnostics" } : null;
   const unread = status.counts.unread_notifications > 0;
   const iconBtn = "relative grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg";
   const row = "mb-0.5 flex h-11 items-center gap-3 rounded-md px-3 text-[15px] md:h-8 md:px-2 md:text-[13px]";

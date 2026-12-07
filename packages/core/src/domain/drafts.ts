@@ -1,4 +1,4 @@
-import { exclusionHits, similarity, support } from "./quality";
+import { checkStatements, exclusionHits, similarity, support } from "./quality";
 import { assertOutreachAllowed } from "./policy";
 import { enqueue } from "../workflow/queue";
 import { newRfcMessageId } from "../email/mime";
@@ -42,6 +42,8 @@ export function validateDraftContent(input: {
   senderFacts?: string[];
   /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
   knownAboutUser?: string[];
+  /** What the recipient-facing statements can rest on: verified research claims and their source text. */
+  researchSources?: string[];
   /** The user asked for this length themselves ("make it shorter"), so the project's usual length is not a reason to flag it. */
   lengthIsUsersCall?: boolean;
   /** The user's "never mention" rules in force for this email. */
@@ -94,6 +96,14 @@ export function validateDraftContent(input: {
     else add("About you", "pass", `Uses ${n} fact${n === 1 ? "" : "s"} from your memory or résumé.`);
   }
 
+  // The email's own sentences against the record, for anything Atlas wrote (a person's own words are theirs to vouch for).
+  if (input.knownAboutUser && input.kind !== "reply") {
+    const st = checkStatements(`${input.subject}. ${input.body}`, { aboutUser: input.knownAboutUser, sources: input.researchSources ?? [] });
+    if (st.fail.length) add("Facts in the email", "fail", `Says something about you that isn't in your record. Fix it or remove it: ${st.fail.join("; ")}`);
+    else if (st.warn.length) add("Facts in the email", "warn", `Check before approving: ${st.warn.join("; ")}`);
+    else add("Facts in the email", "pass", "Every number and claim about you or their work matches your record or the sources.");
+  }
+
   const broken = exclusionHits(`${input.subject}\n${input.body}`, input.neverMention ?? []);
   if (broken.length) add("Never mention", "fail", `Mentions something you said to leave out: ${broken.map((b) => `“${b.slice(0, 80)}”`).join("; ")}`);
   else if (input.neverMention?.length) add("Never mention", "pass", "Leaves out everything you said to leave out.");
@@ -136,14 +146,14 @@ export async function createDraft(
   d: {
     workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply" | "intro";
     to: string; subject: string; body: string; attachments: { version_id: string; filename: string; mime_type: string; sha256: string }[];
-    validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null;
+    validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null; introForContactId?: string | null;
   },
 ) {
   await assertOutreachAllowed(sql, { workspaceId: d.workspaceId, projectId: d.projectId, email: d.to, contactId: d.contactId });
   try {
     return await sql.begin(async (tx) => {
-      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id)
-        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}) returning id`;
+      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id, intro_for_contact_id)
+        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}, ${d.introForContactId ?? null}) returning id`;
       const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256) });
       const [v] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
         values (${draft.id}, 1, ${d.to}, ${d.subject}, ${d.body}, ${hash}, ${tx.json(d.validation as never)}, ${d.rationale ?? null},

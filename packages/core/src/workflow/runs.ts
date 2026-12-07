@@ -65,12 +65,14 @@ export async function cancelRun(sql: Sql, workspaceId: string, projectId: string
 
 /** Used by the worker when a stop condition is hit. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function stopRun(sql: Db, run: Record<string, any>, status: "paused" | "completed" | "failed", reason: string, eventType: string, severity: "info" | "warning" | "error" = "info") {
+// goalMet: false when the run ended without what was asked for (step limit, nothing left to find): the project is then
+// paused, not "completed", so it never reads as done.
+export async function stopRun(sql: Db, run: Record<string, any>, status: "paused" | "completed" | "failed", reason: string, eventType: string, severity: "info" | "warning" | "error" = "info", goalMet = status === "completed") {
   await sql`update ai_runs set status = ${status}, stop_reason = ${reason}, ended_at = case when ${status} = 'paused' then null else now() end where id = ${run.id} and status in ('queued','running','paused')`;
-  await sql`update projects set current_step = ${status === "paused" ? "Paused: " + reason : reason}, status = case when ${status} = 'completed' then 'completed' when status = 'active' then 'paused' else status end, updated_at = now() where id = ${run.project_id}`;
+  await sql`update projects set current_step = ${status === "paused" ? "Paused: " + reason : reason}, status = case when ${goalMet} then 'completed' when status = 'active' then 'paused' else status end, updated_at = now() where id = ${run.project_id}`;
   await emitEvent(sql, { workspaceId: run.workspace_id, projectId: run.project_id, runId: run.id, type: eventType, severity, message: reason });
   if (severity !== "info" || status === "completed") {
-    await notify(sql, { workspaceId: run.workspace_id, kind: eventType, title: status === "completed" ? "Agent run finished" : "Agent paused", body: reason, link: `/projects/${run.project_id}?tab=agent` });
+    await notify(sql, { workspaceId: run.workspace_id, kind: eventType, title: goalMet ? "Done" : status === "completed" ? "Stopped short of the goal" : "Paused", body: reason, link: `/projects/${run.project_id}` });
   }
 }
 

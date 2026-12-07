@@ -153,12 +153,15 @@ export const BriefSchemaJson = obj({
   based_on_project_id: { ...nstr, description: "id of the past project this one copies from, if the user referred to earlier work" },
   assumptions: { type: "array", items: str, description: "things you decided that the user did not say, each in a few plain words" },
   question: { ...nstr, description: "one short question, only if a wrong guess would waste real work; otherwise null" },
+  attach_resume: { type: "boolean", description: "true only if the user asked for their résumé/CV to be attached to the emails (reading it for context is not attaching)" },
+  start_now: { type: "boolean", description: "true only if the user said to start / go / begin the work now" },
 });
 export const BriefZ = z.object({
   title: z.string().min(1).max(200), workflow: z.enum(["outreach", "research", "opportunities"]), objective: z.string().min(1).max(5000),
   looking_for: z.string().nullable(), where: z.string().nullable(), topics: z.string().nullable(), exclude: z.string().nullable(),
   how_many: z.number().nullable(), tone: z.string().nullable(), email_length: z.string().max(100).nullable().optional(), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
   assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
+  attach_resume: z.boolean().optional().default(false), start_now: z.boolean().optional().default(false),
 });
 
 /** What an edit before approval says about how the user writes: one rule, or nothing. */
@@ -192,8 +195,8 @@ export const FindEmailSchemaJson = obj({
 export const FindEmailZ = z.object({ email: z.string().max(320).nullable(), source_url: z.string().url().nullable() });
 
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
-export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "revise_draft", "revise_unsent_drafts",
-  "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply"] as const;
+export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "change_focus", "revise_draft", "revise_unsent_drafts",
+  "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply", "reminder"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
   actions: {
@@ -204,6 +207,8 @@ export const AssistantSchemaJson = obj({
       text: { ...nstr, description: "the thing to remember, the rewrite instructions, the note, the reply body or the new project's request" },
       scope: { type: ["string", "null"], enum: ["everywhere", "project", null], description: "for things to remember: everywhere, or only the current project" },
       explicit: { type: ["boolean", "null"], description: "true if the user directly asked to remember/save this; false if you are only suggesting it" },
+      when: { ...nstr, description: "for reminder: the date as YYYY-MM-DD, worked out from TODAY; otherwise null" },
+      repeat: { type: ["string", "null"], enum: ["weekly", "monthly", null], description: "for reminder: weekly or monthly if they asked for it to repeat; otherwise null" },
     }),
   },
 });
@@ -212,6 +217,7 @@ export const AssistantZ = z.object({
   actions: z.array(z.object({
     type: z.enum(ASSISTANT_ACTIONS), target_id: z.string().nullable(), text: z.string().nullable(),
     scope: z.enum(["everywhere", "project"]).nullable(), explicit: z.boolean().nullable(),
+    when: z.string().nullable().optional().default(null), repeat: z.enum(["weekly", "monthly"]).nullable().optional().default(null),
   })).max(6),
 });
 export type AssistantAction = z.infer<typeof AssistantZ>["actions"][number];

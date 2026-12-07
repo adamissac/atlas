@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
-import { assignThreadAction, createReplyDraftAction, emailAccountAction, briefAction, markThreadReadAction } from "@/app/actions";
+import { assignThreadAction, createReplyDraftAction, emailAccountAction, briefAction, markThreadReadAction, threadDoneAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { OpenAsk } from "@/components/open-ask";
 import { Shown } from "@/components/selection";
@@ -10,7 +10,7 @@ import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Inbox" };
-const FILTERS = [["all", "All"], ["unassigned", "No project"], ["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["review", "Needs a look"]] as const;
+const FILTERS = [["all", "All"], ["waiting", "Waiting on you"], ["unassigned", "No project"], ["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["review", "Needs a look"]] as const;
 
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ filter?: string; project?: string; thread?: string; q?: string }> }) {
   const s = await requireSession();
@@ -34,6 +34,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       ${filter === "positive" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ${sql(core.POSITIVE)})` : sql``}
       ${filter === "meetings" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ('meeting_invitation','interview_invitation'))` : sql``}
       ${filter === "review" ? sql`and t.needs_review` : sql``}
+      ${filter === "waiting" ? sql`and ${core.waitsOnYou(sql)}` : sql``}
       ${filter === "unassigned" ? sql`and not exists (select 1 from thread_project_links l where l.thread_id = t.id)` : sql``}
       ${q ? sql`and (t.subject ilike ${"%" + q + "%"} or exists (select 1 from email_messages m where m.thread_id = t.id and (m.from_email ilike ${"%" + q + "%"} or m.body_text ilike ${"%" + q + "%"})))` : sql``}
     order by t.last_message_at desc nulls last limit 200`;
@@ -99,6 +100,7 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
     sql`select l.*, p.title from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = ${id}`,
     core.getBrief(sql, ws, id),
   ]);
+  const [{ waiting }] = await sql`select ${core.waitsOnYou(sql)} as waiting from email_threads t where t.id = ${id}`;
   const linked = new Set(links.map((l) => l.project_id));
   const hasInbound = messages.some((m) => m.direction === "inbound");
   return (
@@ -122,6 +124,8 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
           <div className="flex gap-2">
             {!brief && hasInbound && linked.size > 0 && <ActionButton action={briefAction} hidden={{ threadId: id }} variant="ghost">Brief me</ActionButton>}
             {messages.some((m) => m.is_unread) && <ActionButton action={markThreadReadAction} hidden={{ threadId: id }} variant="ghost">Mark read</ActionButton>}
+            {waiting ? <ActionButton action={threadDoneAction} hidden={{ threadId: id }} variant="secondary" title="Nothing more to do here until they write again">Done</ActionButton>
+              : t.done_at && <ActionButton action={threadDoneAction} hidden={{ threadId: id, op: "undo" }} variant="ghost">Not done</ActionButton>}
           </div>
         </div>
         {!messages.length && <p className="px-4 py-6 text-xs text-muted">Sent. The message shows up here after the next sync.</p>}

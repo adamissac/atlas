@@ -11,10 +11,12 @@ import { autoSendIfOn } from "./autosend";
 import type { StepDeps } from "./goal-loop";
 
 /** An intro ask that is still on its way (not rejected, not failed): a second click does not write a second one. */
-async function pendingIntro(sql: Sql, workspaceId: string, connectorId: string, targetName: string) {
+/** An ask to this person for an intro to that person that is waiting or already went out. Asking twice is never right. */
+async function pendingIntro(sql: Sql, workspaceId: string, connectorId: string, targetId: string, targetName: string) {
   const [d] = await sql`select d.id from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
     where d.workspace_id = ${workspaceId} and d.kind = 'intro' and d.contact_id = ${connectorId}
-      and d.status in ('pending_approval', 'approved', 'queued', 'sending') and v.body_text ilike ${"%" + targetName + "%"} limit 1`;
+      and d.status not in ('rejected', 'superseded', 'failed')
+      and (d.intro_for_contact_id = ${targetId} or (d.intro_for_contact_id is null and v.body_text ilike ${"%" + targetName + "%"})) limit 1`; // older asks have no pair: by name
   return d?.id as string | undefined;
 }
 
@@ -30,7 +32,7 @@ export async function draftIntro(sql: Sql, workspaceId: string, projectId: strin
   if (!target) throw new Error("That person isn't in this project.");
   const path = (await warmPaths(sql, workspaceId, targetId)).find((w) => w.contactId === connectorId);
   if (!path) throw new Error("Atlas no longer sees a link between these two people.");
-  const existing = await pendingIntro(sql, workspaceId, connectorId, target.full_name);
+  const existing = await pendingIntro(sql, workspaceId, connectorId, targetId, target.full_name);
   if (existing) return existing;
 
   const ctx = await assembleContext(sql, workspaceId, projectId, { focus: target.full_name });
@@ -66,12 +68,14 @@ ${last.map((m) => `${m.direction === "outbound" ? "User" : connectorFirst}: ${st
   const validation = validateDraftContent({
     to: path.email, subject: g.subject, body, verifiedEmails: [path.email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [],
     referenceTitles: [], targetLength: "60-110 words", kind: "intro", neverMention: ctx.used.never,
+    knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...last.map((m) => String(m.body_text ?? ""))],
+    researchSources: [`${target.role ?? ""} ${target.department ?? ""} ${target.organization ?? ""}`, fit?.alignment ?? "", ...why.map((w) => String(w.claim))],
   });
   const { draftId } = await createDraft(sql, {
     workspaceId, projectId, contactId: connectorId, kind: "intro", to: path.email, subject: g.subject, body, attachments: [], validation,
-    rationale: `Asks ${path.name} for an intro to ${target.full_name}.`, promptVersion: ctx.promptVersion, generatedBy: "ai",
+    rationale: `Asks ${path.name} for an intro to ${target.full_name}.`, promptVersion: ctx.promptVersion, generatedBy: "ai", introForContactId: targetId,
   });
-  await sql`update project_contacts set next_action = ${`Intro asked of ${path.name}`}, updated_at = now() where project_id = ${projectId} and contact_id = ${targetId}`;
+  await sql`update project_contacts set next_action = ${`Intro ask to ${path.name} written (goes out when approved)`}, updated_at = now() where project_id = ${projectId} and contact_id = ${targetId}`;
   if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") {
     await emitEvent(sql, { workspaceId, projectId, type: "intro.sent", message: `Asked ${path.name} for an intro to ${target.full_name}`, metadata: { draftId } });
     return draftId;

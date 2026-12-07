@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_YES, workerStatus } from "@atlas/core";
-import { insightAction } from "@/app/actions";
+import { chatGPTStatus, db, dueReminders, homeDigest, repliesWaiting, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
+import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
 import { OpenAsk } from "@/components/open-ask";
@@ -18,7 +18,7 @@ const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "emai
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest, waiting] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
@@ -31,18 +31,26 @@ export default async function HomePage() {
     sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
     replyInsight(sql, s.workspaceId),
-    // Briefs from the last week, for conversations where they said yes.
+    // Briefs from the last week, where their latest reply still says yes to a call or interview (a later "sorry, can't" wins).
     sql<{ thread_id: string; name: string }[]>`select b.thread_id, coalesce(c.full_name, 'They') as name from meeting_briefs b left join contacts c on c.id = b.contact_id
       where b.workspace_id = ${s.workspaceId} and b.created_at > now() - interval '7 days'
-        and exists (select 1 from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql(SAID_YES)})
+        and (select m.classification from email_messages m where m.thread_id = b.thread_id and m.direction = 'inbound' and m.classification in ${sql([...SAID_YES, ...SAID_NO])} order by m.sent_at desc limit 1) in ${sql(SAID_YES)}
       order by b.created_at desc limit 3`,
+    dueReminders(sql, s.workspaceId),
+    homeDigest(sql, s.workspaceId),
+    repliesWaiting(sql, s.workspaceId),
   ]);
+  // "Since you were last here", in plain counts; nothing shows when nothing happened.
+  const away = [digest.results && plural(digest.results, "new result", "new results"), digest.sent && plural(digest.sent, "email sent", "emails sent"),
+    digest.replies && plural(digest.replies, "reply", "replies"), ...digest.finished.map((f) => `“${f.title}” finished`)].filter(Boolean) as string[];
   const aiOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
 
   // Everything that waits on the owner, most urgent first. Setup gaps come last and only while they still block something.
   const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
   if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
-  if (st.unassigned_threads) todo.push({ tone: "accent", text: `${plural(st.unassigned_threads, "new reply", "new replies")}`, href: "/inbox?filter=unassigned", go: "Open inbox" });
+  // Replies that wait on you (filed under a project or not), then mail Atlas couldn't place: two separate things.
+  if (waiting) todo.push({ tone: "accent", text: `${plural(waiting, "reply waits", "replies wait")} for your answer`, href: "/inbox?filter=waiting", go: "Open" });
+  if (st.unassigned_threads) todo.push({ tone: "neutral", text: `${plural(st.unassigned_threads, "conversation", "conversations")} Atlas couldn't match to a project`, href: "/inbox?filter=review", go: "Look" });
   for (const b of briefs) todo.push({ tone: "accent", text: `${b.name} said yes. Your brief is ready`, href: `/inbox?thread=${b.thread_id}`, go: "Open" });
   for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
     todo.push({ tone: "accent", text: `Reminder: ${r.full_name}${r.next_action ? `. ${r.next_action}` : ""}`, href: `/projects/${r.project_id}?tab=results&item=${r.contact_id}`, go: "Open" });
@@ -68,6 +76,35 @@ export default async function HomePage() {
     <div className="mx-auto max-w-3xl">
       <h1 className="mb-4 text-xl font-semibold tracking-tight">What do you want to do?</h1>
       <Composer />
+
+      {(away.length > 0 || digest.working.length > 0) && (
+        <Card className="mt-4 space-y-1 px-4 py-3 text-[13px]" data-testid="digest">
+          {away.length > 0 && digest.since && <p><span className="text-muted">Since you were here {ago(digest.since)}:</span> {away.join(" · ")}</p>}
+          {digest.working.map((w) => (
+            <p key={w.id} className="truncate"><Link href={`/projects/${w.id}`} className="hover:underline"><span className="text-muted">Working on</span> {w.title}{w.step && <span className="text-muted"> · {w.step}</span>}</Link></p>
+          ))}
+        </Card>
+      )}
+
+      {due.length > 0 && (
+        <>
+          <h2 className="mt-8 mb-2 text-sm font-semibold">Reminders</h2>
+          <Card>
+            <ul className="divide-y divide-line">
+              {due.map((r) => (
+                <li key={r.id} className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
+                  <Dot tone="accent" />
+                  <span className="min-w-0 flex-1">{r.text}{r.repeat && <span className="text-muted"> · every {r.repeat === "weekly" ? "week" : "month"}</span>}</span>
+                  {r.thread_id ? <Link href={`/inbox?thread=${r.thread_id}`} className="text-xs text-accent">Open</Link> : r.project_id ? <Link href={`/projects/${r.project_id}${r.contact_id ? `?tab=results&item=${r.contact_id}` : ""}`} className="text-xs text-accent">Open</Link> : null}
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "snooze_day" }} variant="ghost">Tomorrow</ActionButton>
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "snooze_week" }} variant="ghost">Next week</ActionButton>
+                  <ActionButton action={reminderAction} hidden={{ id: r.id, op: "done" }} variant="secondary">Done</ActionButton>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
 
       <h2 className="mt-8 mb-2 text-sm font-semibold">Needs your attention</h2>
       <Card>
@@ -100,6 +137,7 @@ export default async function HomePage() {
         <Card className="mt-3 p-4 text-[13px]">
           <p className="font-medium">{insight.title}</p>
           <p className="mt-1 text-muted">{insight.a.label}: {insight.a.answered} of {insight.a.sent} answered. {insight.b.label}: {insight.b.answered} of {insight.b.sent}.</p>
+          <p className="mt-1 text-xs text-muted">{insight.caveat}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <ActionButton action={insightAction} hidden={{ key: insight.key, op: "take" }} variant="primary">Do this from now on</ActionButton>
             <ActionButton action={insightAction} hidden={{ key: insight.key, op: "dismiss" }} variant="ghost">Not now</ActionButton>

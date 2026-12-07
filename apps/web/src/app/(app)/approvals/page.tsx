@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
+import { ReviewKeys } from "@/components/review-keys";
 import { Shown } from "@/components/selection";
 import { Badge, Card, cn, Empty, PageHeader, SectionTabs, Segments, Split } from "@/components/ui";
 import { ago, date } from "@/lib/format";
@@ -63,6 +64,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           detail={selected && <><Shown draftId={selected} /><DraftReview workspaceId={s.workspaceId} draftId={selected} /></>}
         />
       )}
+      {drafts.length > 0 && <ReviewKeys ids={drafts.map((d) => d.id)} selected={selected} base={`/approvals?view=${view}`} />}
       {followups.length > 0 && (
         <Card className="mt-4">
           <div className="border-b border-line px-4 py-2.5 text-[13px] font-medium">Follow-ups coming up</div>

@@ -1,4 +1,6 @@
-import type { Sql } from "../db/client";
+import type { Db, Sql } from "../db/client";
+import { redact } from "../security/crypto";
+import { startDueMonitors } from "./monitor";
 import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
@@ -10,6 +12,7 @@ import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
 import { assembleContext, EMAIL_RULES, SECURITY_POLICY } from "../domain/prompt";
 import { getProject } from "../domain/projects";
+import { normalizeEmail } from "../domain/normalize";
 import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain/policy";
 import { syncAccount } from "../email/sync";
 import { enqueue, RetryLater, type Job } from "./queue";
@@ -71,7 +74,7 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
       return;
     }
     case "agent.chat":
-      return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps);
+      return answerAssistant(sql, job.workspace_id, job.payload.messageId as string, deps, job.id);
     case "intro.draft":
       await draftIntro(sql, job.workspace_id, job.project_id!, job.payload.targetId as string, job.payload.connectorId as string, deps);
       return;
@@ -117,31 +120,62 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
     attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
-    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents],
+    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...(current.generated_by === "user" ? [current.body_text] : [])], researchSources: claims.map((c) => c.claim),
   });
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
 }
 
-/** Follow-ups: re-checks the conversation before preparing anything. Never sends. */
+/**
+ * Follow-ups: re-checks the conversation before preparing anything.
+ * Each follow-up belongs to the mailbox and thread the first email went out from. It is prepared only from a fresh
+ * sync of that mailbox: a signed-out or failing mailbox is not proof of no reply, so that follow-up waits (and says why)
+ * while others go ahead. A reply in that thread, or any email from them since, calls it off.
+ */
+export async function hasRepliedSince(sql: Db, workspaceId: string, email: string, since: Date | string, threadId?: string | null) {
+  // normalizeEmail() of m.from_email, in SQL: Gmail ignores dots and +tags, so john.smith+x@gmail.com is johnsmith@gmail.com.
+  const SQL_NORMALIZED_FROM = sql`(case when split_part(lower(trim(m.from_email)), '@', 2) in ('gmail.com', 'googlemail.com')
+    then replace(split_part(split_part(lower(trim(m.from_email)), '@', 1), '+', 1), '.', '') || '@gmail.com'
+    else lower(trim(m.from_email)) end)`;
+  const [r] = await sql`select 1 from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound'
+    and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')
+    and ((${threadId ?? null}::uuid is not null and m.thread_id = ${threadId ?? null}) or (${SQL_NORMALIZED_FROM} = ${normalizeEmail(email)} and m.sent_at > ${since}))
+    limit 1`;
+  return !!r;
+}
+
 export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDeps) {
   if (await isWorkspacePaused(sql, workspaceId)) return; // durable stop: nothing is drafted while paused
-  // A follow-up is only prepared from a fresh view of the mailbox; if any account can't sync, wait.
-  const accounts = await sql`select id, email from email_accounts where workspace_id = ${workspaceId} and status = 'connected'`;
-  for (const a of accounts) {
-    try { await syncAccount(sql, workspaceId, a.id); } catch (e) {
-      throw new RetryLater(`Mailbox ${a.email} could not be synced (${(e as Error).message.slice(0, 120)}); follow-ups wait for a fresh sync`, 900);
-    }
-  }
-  const due = await sql`select f.*, d.recipient_email_normalized, s.provider_thread_id, s.subject, t.id as thread_id
+  const due = await sql`select f.*, d.recipient_email_normalized, s.provider_thread_id, s.subject, s.sent_at as first_sent_at, s.email_account_id, a.email as account_email, a.status as account_status,
+      t.id as thread_id
     from follow_up_tasks f join email_drafts d on d.id = f.original_draft_id
-    left join sent_messages s on s.draft_id = d.id left join email_threads t on t.provider_thread_id = s.provider_thread_id
-    where f.workspace_id = ${workspaceId} and f.status = 'pending' and f.due_at <= now() limit 10`;
+    left join sent_messages s on s.draft_id = d.id and s.workspace_id = f.workspace_id
+    left join email_accounts a on a.id = s.email_account_id
+    left join email_threads t on t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id
+    where f.workspace_id = ${workspaceId} and f.status = 'pending' and f.due_at <= now() order by f.due_at limit 10`;
+  const fresh = new Map<string, string | null>(); // account id → null when synced now, else why not
+  const blocked = async (f: (typeof due)[number], why: string) => {
+    const note = `Follow-up waiting: ${why}`;
+    const [pc] = await sql`update project_contacts set next_action = ${note}, updated_at = now() where project_id = ${f.project_id} and contact_id = ${f.contact_id} and next_action is distinct from ${note} returning contact_id`;
+    if (pc) await notify(sql, { workspaceId, kind: "followup", title: "A follow-up is waiting on your mailbox", body: why, link: "/settings" });
+  };
   for (const f of due) {
-    const [reply] = f.thread_id ? await sql`select classification from email_messages where thread_id = ${f.thread_id} and direction = 'inbound' limit 1` : [];
+    if (!f.thread_id || !f.email_account_id) {
+      await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = 'Original message not found' where id = ${f.id}`;
+      continue;
+    }
+    if (f.account_status !== "connected") { await blocked(f, `${f.account_email} needs reconnecting, so Atlas can't check whether they replied.`); continue; }
+    if (!fresh.has(f.email_account_id)) {
+      try { await syncAccount(sql, workspaceId, f.email_account_id); fresh.set(f.email_account_id, null); }
+      catch (e) { fresh.set(f.email_account_id, `${f.account_email} could not be checked (${redact((e as Error).message).slice(0, 120)}).`); }
+    }
+    const why = fresh.get(f.email_account_id);
+    if (why) { await blocked(f, why); continue; }
+    const replied = await hasRepliedSince(sql, workspaceId, f.recipient_email_normalized, f.first_sent_at, f.thread_id);
     const [supp] = await sql`select 1 from contact_suppressions where workspace_id = ${workspaceId} and email_normalized = ${f.recipient_email_normalized}`;
-    const [prior] = await sql`select count(*)::int as n from email_drafts where workspace_id = ${workspaceId} and kind = 'follow_up' and recipient_email_normalized = ${f.recipient_email_normalized}`;
-    if (reply || supp || prior.n >= 1 || !f.thread_id) {
-      const reason = reply ? "Reply received" : supp ? "Recipient suppressed" : prior.n ? "A follow-up already exists" : "Original message not found";
+    // One follow-up per first email: counted on this thread, not across every conversation with the person.
+    const [prior] = await sql`select count(*)::int as n from email_drafts where workspace_id = ${workspaceId} and kind = 'follow_up' and reply_to_thread_id = ${f.thread_id}`;
+    if (replied || supp || prior.n >= 1) {
+      const reason = replied ? "Reply received" : supp ? "Recipient suppressed" : "A follow-up already exists";
       await sql`update follow_up_tasks set status = 'cancelled', cancel_reason = ${reason} where id = ${f.id}`;
       continue;
     }
@@ -157,7 +191,8 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
     const { email, ctx } = await generateEmail(sql, workspaceId, f.project_id, `Write a brief, polite follow-up (60-110 words) to an unanswered email sent on ${new Date(thread[0]?.sent_at ?? f.created_at).toDateString()}. Do not repeat the original verbatim; add one new, genuinely relevant point if available, otherwise keep it short. Original email:\n${thread[0]?.body_text ?? ""}`, deps);
     const original = await getDraft(sql, workspaceId, f.original_draft_id);
     const body = p.email_config.signature ? `${email.body.trim()}\n\n${p.email_config.signature}` : email.body.trim();
-    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never });
+    const validation = validateDraftContent({ to: original.current.to_email, subject: email.subject, body, verifiedEmails: [original.current.to_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "60-110 words", kind: "follow_up", neverMention: ctx.used.never,
+      knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, p.email_config.signature ?? "", ...thread.map((t) => String(t.body_text ?? ""))], researchSources: thread.map((t) => String(t.body_text ?? "")) });
     const { draftId } = await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
     await sql`update follow_up_tasks set status = 'drafted' where id = ${f.id}`;
     if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") continue;
@@ -173,6 +208,7 @@ export async function scheduleRecurring(sql: Sql) {
   for (const a of accounts) await enqueue(sql, { workspaceId: a.workspace_id, type: "mail.sync", payload: { accountId: a.id }, idempotencyKey: `sync:${a.id}:p${slot}`, priority: 60 });
   const ws = await sql`select distinct workspace_id from follow_up_tasks where status = 'pending' and due_at <= now()`;
   for (const w of ws) await enqueue(sql, { workspaceId: w.workspace_id, type: "followups.scan", idempotencyKey: `fu:${w.workspace_id}:${slot}`, priority: 70 });
+  await startDueMonitors(sql); // scheduled re-checks of research projects (monitor.ts)
 }
 
 /** Applies each workspace's log-retention setting (agent events, read notifications, finished jobs). */

@@ -9,9 +9,9 @@ import { dateTime, label, statusTone } from "@/lib/format";
 
 type Check_ = { name: string; status: "pass" | "warn" | "fail"; detail?: string };
 
-function Fold({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
+function Fold({ title, children, open, shortcut }: { title: ReactNode; children: ReactNode; open?: boolean; shortcut?: string }) {
   return (
-    <details open={open} className="border-t border-line">
+    <details open={open} data-shortcut={shortcut} className="border-t border-line">
       <summary className="cursor-pointer px-4 py-2.5 text-xs text-muted hover:text-fg">{title}</summary>
       <div className="px-4 pb-4">{children}</div>
     </details>
@@ -65,7 +65,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
 
       <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
         {editable && !approved && v.passed !== false && (
-          <ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">Approve</ActionButton>
+          <span data-shortcut="approve" className="contents"><ActionButton action={approveDraftAction} hidden={{ draftId: d.draft.id, version: d.current.version }} variant="primary">Approve</ActionButton></span>
         )}
         {editable && !approved && v.passed === false && <span className="text-xs text-err">Fix the problems below before approving.</span>}
         {approved && !live && !!account && (
@@ -102,7 +102,7 @@ export async function DraftReview({ workspaceId, draftId }: { workspaceId: strin
 
       {editable && (
         <>
-          <Fold title="Edit">
+          <Fold title="Edit" shortcut="edit">
             <ActionForm action={editDraftAction} hidden={{ draftId: d.draft.id }} className="space-y-2">
               <Input name="subject" defaultValue={d.current.subject} />
               <Textarea name="body" rows={12} defaultValue={d.current.body_text} />

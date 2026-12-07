@@ -24,7 +24,7 @@ export default async function Settings() {
       from workflow_jobs where workspace_id = ${s.workspaceId} group by type order by type`,
     sql`select provider, count(*)::int as calls, coalesce(sum(input_tokens),0)::bigint as input, coalesce(sum(output_tokens),0)::bigint as output,
       coalesce(sum(estimated_cost_usd),0)::float as cost, bool_or(usage_source = 'unavailable') as partial
-      from usage_records where workspace_id = ${s.workspaceId} and created_at > now() - interval '30 days' group by 1 order by 1`,
+      from usage_records where workspace_id = ${s.workspaceId} and usage_source <> 'reserved' and created_at > now() - interval '30 days' group by 1 order by 1`,
   ]);
   const st = (w.settings ?? {}) as { daily_budget_usd?: number; monthly_budget_usd?: number; retention_days?: number };
   const name = (profile.profile as { full_name?: string }).full_name;

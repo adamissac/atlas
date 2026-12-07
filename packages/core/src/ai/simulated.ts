@@ -113,8 +113,11 @@ export class SimulatedProvider implements AIProvider {
       output = {
         title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
         objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
-        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.", based_on_project_id: null,
-        assumptions: ["Simulated assumption"], question: null,
+        tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.",
+        // "like the X one before": the first past project whose line mentions X (simulated stand-in for the model's judgement).
+        based_on_project_id: (() => { const w = brief.match(/like the (\w+) (?:one|ones|project)/i)?.[1]; return w ? req.input.match(new RegExp(`- id ([0-9a-f-]{36}) \\|[^\\n]*${w}`, "i"))?.[1] ?? null : null; })(),
+        assumptions: ["Simulated assumption"], question: /\bQUESTION_FOR_TESTS\b/.test(brief) ? "Which field do you mean?" : null,
+        attach_resume: /attach\w* (my )?(latest )?(resume|cv)/i.test(brief), start_now: /\band start\b/i.test(brief),
       };
     } else if (req.schemaName === "intro_email") {
       const to = req.input.match(/greet them by first name \((.+?)\)/)?.[1] ?? "there";
@@ -137,9 +140,11 @@ export class SimulatedProvider implements AIProvider {
     } else if (req.schemaName === "assistant_turn") {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
-      const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, ...extra });
+      const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, when: null, repeat: null, ...extra });
+      const focus = last.match(/focus (?:more )?on (.+?)(?:\s+and\s+(?:don'?t|never)\b.*)?$/i);
       const actions =
-        /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
+        focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
+        : /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /shorter|rewrite|less formal/i.test(last) ? [act("revise_draft", last)]
         : /all (the )?(unsent|drafts)/i.test(last) ? [act("revise_unsent_drafts", last)]
@@ -149,6 +154,7 @@ export class SimulatedProvider implements AIProvider {
         : /no follow.?up/i.test(last) ? [act("no_follow_up")]
         : /follow up later/i.test(last) ? [act("follow_up_later", "10")]
         : /^remind me (\d{4}-\d{2}-\d{2})/i.test(last) ? [act("remind_me", last.match(/\d{4}-\d{2}-\d{2}/)![0])]
+        : /^remind me to (.+) on (\d{4}-\d{2}-\d{2})( every (week|month))?/i.test(last) ? (() => { const m = last.match(/^remind me to (.+) on (\d{4}-\d{2}-\d{2})( every (week|month))?/i)!; return [act("reminder", m[1], { when: m[2], repeat: m[4] ? (m[4].toLowerCase() === "week" ? "weekly" : "monthly") : null })]; })()
         : /\bintro\b/i.test(last) ? [act("ask_for_intro")]
         : /^note:/i.test(last) ? [act("add_note", last.replace(/^note:\s*/i, ""))]
         : [];
