@@ -180,6 +180,8 @@ backup() {
 }
 
 update() {
+  # The website build rewrites this generated file; it is not a change of yours, so it never blocks an update.
+  git checkout -- apps/web/next-env.d.ts 2>/dev/null || true
   git diff --quiet && git diff --cached --quiet || die "This folder has local code changes; update would overwrite them. Commit or stash them first."
   [[ -f .env ]] && backup
   git pull --ff-only || die "Couldn't update (git pull --ff-only failed). Nothing was changed."

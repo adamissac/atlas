@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **Why the Mac didn't update itself:** health now shows it runs d381f5b, started 90 min
+  earlier. `./atlas update` refuses when the folder has local changes, and every website build rewrites
+  `apps/web/next-env.d.ts`, so each automatic update after the first stopped at once. The launcher and worker now restore
+  that file first, and the worker records each attempt (health: `mac_update_tried_min_ago`). The Mac needs one manual
+  `git checkout apps/web/next-env.d.ts && ./atlas update` to get this fix; cloud sessions can't reach the Mac's folder.
 - 2026-12-07 (cloud session): **The chat does the work.** "find robotics profs and email them" in Ask Atlas now makes the
   project and starts it (research only). The chat then follows it: live steps, web searches and results counts, and each
   email it writes with Send / Edit / Skip. Send approves exactly the version shown and goes through the outbox (limits,

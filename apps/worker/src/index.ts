@@ -121,6 +121,9 @@ async function updateIfBehind() {
   writeFileSync(mark, attempt);
   log(`The database is newer than this code (${s.newer.join(", ")}): running ./atlas update (log: .atlas/logs/update.log).`);
   const out = openSync(resolve(config.dataDir, "logs/update.log"), "a");
+  // Said where the website can show it: if this Mac is still on old code a while later, the update didn't finish.
+  for (const w of await sql`select id from workspaces`) await emitEvent(sql, { workspaceId: w.id, type: "worker.update_started", message: `Updating this Mac's Atlas (${s.newer.join(", ")})` }).catch(() => {});
+  try { execFileSync("git", ["checkout", "--", "apps/web/next-env.d.ts"], { cwd: root, stdio: "ignore" }); } catch { /* not tracked here */ } // rewritten by every build; never blocks an update
   spawn("bash", ["./atlas", "update"], { cwd: root, detached: true, stdio: ["ignore", out, out], env: { ...process.env, ATLAS_NO_OPEN: "1" } }).unref();
 }
 
