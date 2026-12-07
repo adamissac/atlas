@@ -144,9 +144,17 @@ const SELF = /\b(i|i'm|im|i've|ive|i'd|my|me|we|our)\b/i;
 const DID = /\b(built|build|published|publish|developed|led|lead|worked|work|interned|intern|internship|researched|studied|completed|won|awarded|created|designed|founded|co-?founded|taught|wrote|authored|presented|managed|ran|trained|implemented)\b/i;
 const THEIRS = /\b(your|you)\b/i;
 const NEG = /\b(not|no|never|without|none|neither|nor|fails?|failed|cannot|can't|cant|didn't|didnt|doesn't|doesnt|isn't|isnt|wasn't|wasnt|unable)\b/i;
-// "15 minutes of your time", "a 20-minute call", "next 2 weeks": numbers about the ask, not facts.
-const ASK_NUMBER = /\b\d+(?:\.\d+)?\s*-?\s*(min|mins|minute|minutes|hour|hours|hr|hrs|day|days|week|weeks|month|months)\b/gi;
-const numbersIn = (s: string) => (s.replace(ASK_NUMBER, " ").replace(/[“"][^”"]{3,200}[”"]/g, " ").match(/\b\d+(?:[.,]\d+)?%?/g) ?? []).map((n) => n.replace(/,/g, ""));
+// Numbers that are part of the ask or the timing, not claims: "15-20 minutes", "3pm", "10:30", "Dec 12", "12/15".
+const ASK_NUMBER = /\b\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*-?\s*(min|mins|minute|minutes|hour|hours|hr|hrs|day|days|week|weeks|month|months)\b/gi;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+const WHEN = new RegExp([
+  "\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)",
+  "\\b\\d{1,2}:\\d{2}\\b",
+  `\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`,
+  `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}`,
+  "\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b",
+].join("|"), "gi");
+const numbersIn = (s: string) => (s.replace(ASK_NUMBER, " ").replace(WHEN, " ").replace(/[“"][^”"]{3,200}[”"]/g, " ").match(/\b\d+(?:[.,]\d+)?%?/g) ?? []).map((n) => n.replace(/,/g, ""));
 const hasNumber = (n: string, sources: string[]) => { const bare = n.replace(/%$/, ""); return sources.some((s) => new RegExp(`(^|[^0-9.])${bare.replace(".", "\\.")}(?![0-9])`).test(s.replace(/,/g, ""))); };
 
 export function checkStatements(text: string, o: { aboutUser: string[]; sources: string[] }): { fail: string[]; warn: string[] } {

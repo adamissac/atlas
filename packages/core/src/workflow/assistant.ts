@@ -445,7 +445,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
     case "reminder": {
       needText(500);
       const when = (a.when ?? "").trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(when) || Number.isNaN(Date.parse(when))) throw new Error("Atlas didn't get the date. Say it like “next friday” or “march 3”.");
+      if (!isCalendarDate(when)) throw new Error("Atlas didn't get the date. Say it like “next friday” or “march 3”.");
       const nice = new Date(`${when}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
       return {
         summary: `Remind you ${nice}${a.repeat ? `, then every ${a.repeat === "weekly" ? "week" : "month"}` : ""}: ${text}`,
@@ -527,7 +527,7 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
     sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${m.project_id}, ${role}, ${content}) returning id`;
   try {
     // A reply already written for this message (the worker died after writing it): carry on from it, no second model call.
-    let [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} limit 1`;
+    let [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} order by created_at limit 1`;
     if (!reply) {
       const { text, project, outsideText } = await gather(sql, workspaceId, m as never);
       let providerId = project?.execution_config.provider as string | undefined;
@@ -553,8 +553,11 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
         return;
       }
       const outside = outsideText || r.toolCalls > 0;
+      // A second attempt that got here at the same time doesn't write a second reply: it takes the first one's.
       [reply] = await sql`insert into agent_messages (workspace_id, project_id, role, content, context)
-        values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside, reply_to: messageId, planned: turn.actions } as never)}) returning id, context`;
+        values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside, reply_to: messageId, planned: turn.actions } as never)})
+        on conflict ((context->>'reply_to')) where role = 'agent' and context ? 'reply_to' and created_at >= '2026-12-07' do nothing returning id, context`;
+      if (!reply) [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} order by created_at limit 1`;
     }
     const planned = ((reply.context as { planned?: AssistantAction[] }).planned ?? []) as AssistantAction[];
     const outside = (reply.context as { outside?: boolean }).outside === true;

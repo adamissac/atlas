@@ -26,16 +26,18 @@ export interface MemoryItem {
  * older one (see supersede). Anything else (projects, skills, exclusions, examples) has no key and simply adds up.
  * Deterministic on purpose: no AI decides what the owner meant to overwrite.
  */
-// First-person statements or a label naming the thing, so "Undergraduate researcher at X" is not read as a year of study.
-const FACT_KEYS: [RegExp, string][] = [
-  [/\bgpa\b|grade point average/i, "gpa"],
-  [/^year\b|\b(i'?m|i am|currently|now)( a| an| in my)? (freshman|sophomore|junior|senior|(first|second|third|fourth|final)[- ]year|grad(uate)? student|phd student|masters? student|undergrad(uate)?)\b/i, "year"],
-  [/^major\b|\b(my major|majoring in|i study|i'?m studying)\b/i, "major"],
-  [/^graduat|\b(i graduate|i'?ll graduate|i'?m graduating|graduating in|class of)\b/i, "graduation"],
-  [/^location\b|\b(i live in|i'?m based in|i'?m moving to)\b/i, "location"],
-  [/^(current )?(job|employer|role)\b|\b(i work at|i'?m working at|i'?m interning at|i intern at|my current (job|role))\b/i, "job"],
-  [/^(school|university|college)\b|\b(i go to|i attend|i'?m a student at|my (school|university|college) is)\b/i, "school"],
-  [/^(phone|cell|mobile)\b|\bmy (phone|cell|mobile)( number)?\b/i, "phone"],
+// The label names the thing ("GPA", "Year", "School"), or the value says it in the first person ("I'm a junior").
+// Labels and values are matched separately so "Graduate research assistant" or "School project: robot arm" (values)
+// don't count as a graduation date or a school.
+const FACT_KEYS: [label: RegExp, value: RegExp, key: string][] = [
+  [/\bgpa\b|grade point average/i, /\bgpa\b|grade point average/i, "gpa"],
+  [/^(year|year of study|class year)$/i, /\b(i'?m|i am|currently|now)( a| an| in my)? (freshman|sophomore|junior|senior|(first|second|third|fourth|final)[- ]year|grad(uate)? student|phd student|masters? student|undergrad(uate)?)\b/i, "year"],
+  [/^major$/i, /\b(my major|majoring in|i study|i'?m studying)\b/i, "major"],
+  [/^(graduation|graduating|graduation (date|year)|expected graduation)$/i, /\b(i graduate|i'?ll graduate|i'?m graduating|graduating in|class of)\b/i, "graduation"],
+  [/^location$/i, /\b(i live in|i'?m based in|i'?m moving to)\b/i, "location"],
+  [/^(current )?(job|employer|role)$/i, /\b(i work at|i'?m working at|i'?m interning at|i intern at|my current (job|role))\b/i, "job"],
+  [/^(school|university|college)$/i, /\b(i go to|i attend|i'?m a student at|my (school|university|college) is)\b/i, "school"],
+  [/^(phone|cell|mobile)( number)?$/i, /\bmy (phone|cell|mobile)( number)?\b/i, "phone"],
 ];
 const RULE_KEYS: [RegExp, string][] = [
   [/\b(short|shorter|longer|brief|briefer|concise|length|under \d+ words|\d+ words|one paragraph|(two|three|few) sentences)\b/i, "length"],
@@ -48,8 +50,8 @@ export function memoryKey(kind: MemoryKind, text: string, label = ""): string | 
   const t = `${label} ${text}`;
   if (kind === "fact") {
     if (text.length > 300) return null; // a paragraph about a project is not one value
-    const k = FACT_KEYS.find(([re]) => re.test(label.trim()) || re.test(text.trim()));
-    return k ? `fact:${k[1]}` : null;
+    const k = FACT_KEYS.find(([byLabel, byValue]) => byLabel.test(label.trim()) || byValue.test(text.trim()));
+    return k ? `fact:${k[2]}` : null;
   }
   if (kind === "preference" || kind === "instruction") {
     const hits = RULE_KEYS.filter(([re]) => re.test(t));
@@ -65,6 +67,13 @@ export function memoryKey(kind: MemoryKind, text: string, label = ""): string | 
 export async function supersede(sql: Db, workspaceId: string, id: string) {
   const [n] = await sql`select id, key, project_id, status from profile_facts where id = ${id} and workspace_id = ${workspaceId}`;
   if (!n?.key || n.status !== "confirmed") return 0;
+  // Items saved before keys existed have none: work theirs out now, so a new GPA still replaces an old one.
+  const unkeyed = await sql<{ id: string; kind: MemoryKind; label: string; value: string }[]>`select id, kind, label, value from profile_facts
+    where workspace_id = ${workspaceId} and key is null and project_id is not distinct from ${n.project_id} and id <> ${id} and enabled and status = 'confirmed'`;
+  for (const u of unkeyed) {
+    const k = memoryKey(u.kind, u.value, u.label);
+    if (k) await sql`update profile_facts set key = ${k} where id = ${u.id} and workspace_id = ${workspaceId}`;
+  }
   const r = await sql`update profile_facts set enabled = false, superseded_by = ${id}, superseded_at = now(), updated_at = now()
     where workspace_id = ${workspaceId} and key = ${n.key} and project_id is not distinct from ${n.project_id} and id <> ${id} and enabled and status = 'confirmed' returning id`;
   return r.length;

@@ -29,6 +29,7 @@ const stop = () => procs.forEach((p) => { try { process.kill(-p.pid); } catch { 
 process.on("exit", stop);
 
 let step = "";
+let lastPage = null; // for the failure report
 const say = (s) => { step = s; console.log(`· ${s}`); };
 const ok = (cond, what) => { if (!cond) throw new Error(`FAILED at "${step}": ${what}`); };
 /** Test data straight into the e2e database (fictional people and mail; the page under test reads it like real data). */
@@ -40,6 +41,7 @@ async function main() {
   for (let i = 0; i < 90; i++) { try { if ((await fetch(`${URL_}/api/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 1000)); }
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  lastPage = page;
   page.setDefaultTimeout(45_000);
   const main = page.locator("main");
 
@@ -225,7 +227,9 @@ async function main() {
   await main.getByText(/emailed back and forth with/).first().waitFor();
   await main.getByText("Kim Known").first().waitFor();
   await main.getByRole("button", { name: "Write it" }).click();
-  await main.getByText(/Writing it/).first().waitFor();
+  // The "Writing it" note can be gone before it is seen (the page refreshes when the job finishes), so the proof is the
+  // draft itself, waiting in Emails to approve.
+  await main.getByText(/Writing it/).first().waitFor({ timeout: 8000 }).catch(() => {});
   for (let i = 0; i < 30 && !(await page.getByText("Kim Known").count()); i++) { await page.waitForTimeout(1500); await page.goto(`${URL_}/approvals`); }
   ok((await main.getByText("Kim Known").count()) > 0, "the intro ask to Kim should wait in Emails to approve");
 
@@ -319,4 +323,10 @@ async function main() {
   console.log("\nAll end-to-end checks passed.");
 }
 
-main().then(() => { stop(); process.exit(0); }, (e) => { console.error(`\n${e.message}`); stop(); process.exit(1); });
+main().then(() => { stop(); process.exit(0); }, async (e) => {
+  console.error(`\n${e.message}`);
+  // What the page said when it failed: usually the error message the person would have seen.
+  const text = await lastPage?.locator("main").innerText({ timeout: 3000 }).catch(() => "");
+  if (text) console.error(`\nPage at failure (${lastPage.url()}):\n${text.slice(0, 1500)}`);
+  stop(); process.exit(1);
+});

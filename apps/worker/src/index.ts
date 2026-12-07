@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, openSync } from "node:fs";
+import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import {
@@ -95,7 +95,16 @@ async function updateIfBehind() {
   if (!s.newer.length) return;
   const root = repoRoot();
   if (!existsSync(resolve(root, "atlas"))) return;
+  // Try once per code version: if an update already ran from this commit for these migrations and the pull brought
+  // nothing new (the migration comes from another branch), don't restart again and again. Just say so.
+  const mark = resolve(config.dataDir, "update-attempt.json");
+  const attempt = `${process.env.ATLAS_GIT_SHA ?? ""}|${s.newer.join(",")}`;
   updateStarted = true;
+  if (existsSync(mark) && readFileSync(mark, "utf8") === attempt) {
+    log(`⚠ The database has migrations this code doesn't know (${s.newer.join(", ")}), and ./atlas update found no newer code. Check which branch this Mac runs.`);
+    return;
+  }
+  writeFileSync(mark, attempt);
   log(`The database is newer than this code (${s.newer.join(", ")}): running ./atlas update (log: .atlas/logs/update.log).`);
   const out = openSync(resolve(config.dataDir, "logs/update.log"), "a");
   spawn("bash", ["./atlas", "update"], { cwd: root, detached: true, stdio: ["ignore", out, out], env: { ...process.env, ATLAS_NO_OPEN: "1" } }).unref();

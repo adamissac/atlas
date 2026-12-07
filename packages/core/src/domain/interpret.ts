@@ -37,7 +37,7 @@ const RESUME = String.raw`r[eé]sum[eé]s?|cv`;
 const R = String.raw`(?<!\w)(?:${RESUME})(?!\w)`; // \b does not work next to "é"
 const ATTACH_ASK = new RegExp(String.raw`\b(attach|include|send|add|put|with)\w*\b[^.!?\n]{0,40}${R}|${R}[^.!?\n]{0,25}\b(attach\w*|included?)\b`, "i");
 const ATTACH_NOT = new RegExp(String.raw`\b(don'?t|do not|dont|no need to|without)\s+(attach\w*|include\w*|send\w*)\b[^.!?\n]{0,30}${R}|\bno\s+${R}`, "i");
-const START = /(?:^|[,.;!&]|\b(?:and|then|n|pls|please|just|so|now))\s*(?:start|begin|go ahead|get started|kick (?:it )?off|run it)(?:\s+(?:it|now|right away|asap|working))?[\s.!]*$|\b(?:and|then|n|&)\s+(?:start|begin)\b(?!\s+(?:date|time))/i;
+const START = /(?:^|[,.;!&]|\b(?:and|then|n|pls|please|just|so|now))\s*(?:start|begin|go ahead|get started|kick (?:it )?off|run it)(?:\s+(?:it|now|right away|asap|working))?[\s.!]*$|\b(?:and|then|n|&)\s+(?:start|begin)(?![-\w])(?!\s+(?:date|time|ups?)\b)/i;
 
 /** "attach my latest resume" → yes; "use my resume for context, don't attach it" → no. Reading the résumé is not attaching it. */
 export function wantsResumeAttached(text: string) {
@@ -193,7 +193,8 @@ You turn a rough request into a project plan. The user writes the way they text:
   // Asked again here, after the AI call: the user may have pressed Start while Atlas was still reading.
   const [running] = await sql`select 1 from ai_runs where project_id = ${projectId} limit 1`;
   if (started || running || !auto) {
-    await sql`update projects set understanding = understanding || ${sql.json({ ...understanding, auto } as never)} where id = ${projectId}`;
+    // A successful reading clears the note an earlier failed one left ("the AI could not read this yet").
+    await sql`update projects set understanding = (understanding || ${sql.json({ ...understanding, auto } as never)}) - 'note' where id = ${projectId}`;
     await startIfAsked(sql, workspaceId, projectId);
     return;
   }

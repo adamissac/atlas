@@ -12,6 +12,7 @@ import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
 import { assembleContext, EMAIL_RULES, SECURITY_POLICY } from "../domain/prompt";
 import { getProject } from "../domain/projects";
+import { normalizeEmail } from "../domain/normalize";
 import { assertOutreachAllowed, isWorkspacePaused, PolicyError } from "../domain/policy";
 import { syncAccount } from "../email/sync";
 import { enqueue, RetryLater, type Job } from "./queue";
@@ -119,7 +120,7 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
     attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
-    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, current.body_text], researchSources: claims.map((c) => c.claim),
+    lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...(current.generated_by === "user" ? [current.body_text] : [])], researchSources: claims.map((c) => c.claim),
   });
   await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
 }
@@ -131,9 +132,13 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
  * while others go ahead. A reply in that thread, or any email from them since, calls it off.
  */
 export async function hasRepliedSince(sql: Db, workspaceId: string, email: string, since: Date | string, threadId?: string | null) {
+  // normalizeEmail() of m.from_email, in SQL: Gmail ignores dots and +tags, so john.smith+x@gmail.com is johnsmith@gmail.com.
+  const SQL_NORMALIZED_FROM = sql`(case when split_part(lower(trim(m.from_email)), '@', 2) in ('gmail.com', 'googlemail.com')
+    then replace(split_part(split_part(lower(trim(m.from_email)), '@', 1), '+', 1), '.', '') || '@gmail.com'
+    else lower(trim(m.from_email)) end)`;
   const [r] = await sql`select 1 from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'inbound'
     and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')
-    and ((${threadId ?? null}::uuid is not null and m.thread_id = ${threadId ?? null}) or (lower(m.from_email) = ${email.toLowerCase()} and m.sent_at > ${since}))
+    and ((${threadId ?? null}::uuid is not null and m.thread_id = ${threadId ?? null}) or (${SQL_NORMALIZED_FROM} = ${normalizeEmail(email)} and m.sent_at > ${since}))
     limit 1`;
   return !!r;
 }

@@ -1,4 +1,5 @@
 import type { Db } from "../db/client";
+import { isCalendarDate } from "./normalize";
 
 /**
  * Reminders about anything, with an optional link to a project, person or conversation. A date, not a time: Atlas shows
@@ -12,7 +13,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export async function addReminder(sql: Db, workspaceId: string, r: { text: string; dueOn: string; repeat?: "weekly" | "monthly" | null; projectId?: string | null; contactId?: string | null; threadId?: string | null; source?: string }) {
   const text = r.text.trim().replace(/\s+/g, " ").slice(0, 500);
   if (!text) throw new Error("Say what to be reminded about.");
-  if (!DAY.test(r.dueOn) || Number.isNaN(Date.parse(r.dueOn))) throw new Error("Atlas didn't get the date. Say it like “next friday” or “march 3”.");
+  if (!DAY.test(r.dueOn) || !isCalendarDate(r.dueOn)) throw new Error("Atlas didn't get the date. Say it like “next friday” or “march 3”.");
   const [same] = await sql`select id from reminders where workspace_id = ${workspaceId} and status = 'open' and lower(text) = lower(${text}) and due_on = ${r.dueOn}`;
   if (same) return same.id as string; // said twice: one reminder
   const [x] = await sql`insert into reminders (workspace_id, text, due_on, repeat, project_id, contact_id, thread_id, source)
