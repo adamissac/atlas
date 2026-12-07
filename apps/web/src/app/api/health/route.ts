@@ -1,31 +1,72 @@
-import { db, schemaStatus, workerMatches, workerStatus } from "@atlas/core";
+import * as core from "@atlas/core";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Unauthenticated check: up/down, whether the database fits this code, and whether the Mac worker runs the same version.
- * No data, no names, no addresses.
+ * Check without signing in: up/down, whether the database fits this code, and whether the Mac worker runs the same version.
+ * With ?deep=1 it also loads what Home, Projects, Inbox, Library, Settings and Ask Atlas load, on the real data, inside a
+ * transaction that is always rolled back, and reports the mail state. It returns only ok/failed per place and counts:
+ * no data, no names, no addresses. The site is behind Vercel's own sign-in, so strangers can't reach it.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const code = (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 7) || "local";
+  const sql = core.db();
   try {
-    await db()`select 1`;
-    const s = await schemaStatus(db());
-    const w = await workerStatus(db());
+    await sql`select 1`;
+    const s = await core.schemaStatus(sql);
+    const w = await core.workerStatus(sql);
     const mac = w.workers.find((r) => r.online && r.mode !== "cloud");
-    const body = {
-      ok: s.ok,
-      code,
-      database: "up",
-      schema: s.ok ? "current" : "behind",
-      schema_needed: s.head,
-      schema_applied: s.dbHead,
-      missing: s.missing.length,
-      worker: w.online ? "online" : "offline",
-      mac_worker: mac ? (workerMatches(mac.version) ? "current" : "outdated") : "offline",
+    const body: Record<string, unknown> = {
+      ok: s.ok, code, database: "up", schema: s.ok ? "current" : "behind", schema_needed: s.head, schema_applied: s.dbHead, missing: s.missing.length,
+      worker: w.online ? "online" : "offline", mac_worker: mac ? (core.workerMatches(mac.version) ? "current" : "outdated") : "offline",
     };
+    if (s.ok && new URL(req.url).searchParams.get("deep") === "1") body.places = await deepCheck(sql);
     return Response.json(body, { status: s.ok ? 200 : 503 });
   } catch {
     return Response.json({ ok: false, code, database: "down" }, { status: 503 });
   }
+}
+
+const ROLLBACK = new Error("rollback");
+
+async function deepCheck(sql: core.Sql) {
+  const out: Record<string, unknown> = {};
+  await sql.begin(async (tx) => {
+    const [ws] = await tx<{ id: string }[]>`select id from workspaces order by created_at limit 1`;
+    if (!ws) { out.workspace = "none yet"; throw ROLLBACK; }
+    const id = ws.id;
+    const step = async (name: string, f: () => Promise<unknown>) => {
+      await tx`savepoint s`;
+      try { await f(); out[name] = "ok"; await tx`release savepoint s`; }
+      catch (e) { out[name] = `failed: ${core.redact((e as Error).message).slice(0, 160)}`; await tx`rollback to savepoint s`; }
+    };
+    await step("home", () => Promise.all([core.overviewStats(tx, id), core.homeDigest(tx, id, new Date()), core.dueReminders(tx, id), core.repliesWaiting(tx, id), core.replyInsight(tx, id), core.listProjects(tx, id), core.listEmailAccounts(tx, id), core.listAIConnections(tx, id)]));
+    await step("projects", async () => {
+      const ps = await core.listProjects(tx, id);
+      for (const p of ps.slice(0, 5)) await core.trackerRows(tx, id, p.id);
+    });
+    await step("inbox", () => tx`select t.id from email_threads t where t.workspace_id = ${id} order by t.last_message_at desc nulls last limit 50`);
+    await step("library", () => Promise.all([core.listContacts(tx, id), core.listDocuments(tx, id), core.getProfile(tx, id)]));
+    await step("settings", () => Promise.all([core.listAIConnections(tx, id), core.listEmailAccounts(tx, id), core.workerStatus(tx)]));
+    await step("ask_atlas", () => tx`select id from agent_messages where workspace_id = ${id} and archived_at is null order by created_at desc limit 50`);
+    // Mail: is a mailbox connected, when did it last sync, is anything stuck?
+    const accounts = await tx<{ status: string; last_error: string | null; synced: Date | null; sync_error: string | null }[]>`
+      select a.status, a.last_error, greatest(s.last_incremental_at, s.last_full_sync_at) as synced, s.error as sync_error
+      from email_accounts a left join email_sync_state s on s.account_id = a.id where a.workspace_id = ${id}`;
+    const [ob] = await tx<{ queued: number; failed: number; uncertain: number; sent_24h: number }[]>`
+      select count(*) filter (where status in ('pending', 'in_progress'))::int as queued, count(*) filter (where status = 'failed')::int as failed,
+        count(*) filter (where status = 'uncertain')::int as uncertain,
+        (select count(*)::int from sent_messages m where m.workspace_id = ${id} and m.sent_at > now() - interval '24 hours') as sent_24h
+      from outbox_jobs where workspace_id = ${id}`;
+    out.mail = {
+      mailboxes: accounts.length,
+      connected: accounts.filter((a) => a.status === "connected").length,
+      needs_sign_in: accounts.filter((a) => a.status === "reauth_required").length,
+      minutes_since_sync: accounts.length ? Math.round((Date.now() - Math.max(0, ...accounts.map((a) => a.synced?.getTime() ?? 0))) / 60000) : null,
+      sync_errors: accounts.filter((a) => a.sync_error || a.last_error).length,
+      outbox: ob,
+    };
+    throw ROLLBACK;
+  }).catch((e) => { if (e !== ROLLBACK) throw e; });
+  return out;
 }

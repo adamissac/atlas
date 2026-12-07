@@ -39,6 +39,11 @@ page.on("response", (r) => { if (r.status() >= 500 && r.url().startsWith(BASE)) 
 try {
   const health = await (await ctx.request.get(`${BASE}/api/health`)).json().catch(() => ({}));
   check("health: database up and current", health.database === "up" && health.schema === "current", JSON.stringify(health));
+  // The same loaders the pages use, on this deployment's data, rolled back afterwards: catches data the test account doesn't have.
+  const deep = await (await ctx.request.get(`${BASE}/api/health?deep=1`)).json().catch(() => ({}));
+  const places = deep.places ?? {};
+  for (const k of ["home", "projects", "inbox", "library", "settings", "ask_atlas"]) check(`data for ${k}`, places[k] === "ok", String(places[k]));
+  if (places.mail) console.log(`mail: ${JSON.stringify(places.mail)}`);
 
   await page.goto(`${BASE}/login`);
   await page.fill('input[name="email"]', EMAIL);
