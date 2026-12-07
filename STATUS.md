@@ -2,6 +2,10 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): The Mac never updated while research ran (it waited for an idle moment that step-after-step
+  research never gives). Now, when GitHub or the database is newer, the worker stops taking new jobs, lets the one in hand
+  finish, then updates (back to work after 15 min if the update failed). Live at the time: 82 searches, 13 results; an
+  outreach project found and verified Georgia Tech professors and is writing emails with the résumé.
 - 2026-12-07 (cloud session): Owner: don't burn plan usage. Default Codex model is now gpt-6-luna ("Fast and affordable")
   with low reasoning when the project names no model; if the plan refuses it, Atlas falls back to the plan's default (same
   plan, no other billing) and says so in the steps.
