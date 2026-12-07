@@ -2,6 +2,10 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): Signed-in Home on the remediation site crashed: `relation "meeting_briefs" does not
+  exist`. Supabase had only migrations 0001–0006; remediation's code needs 0007–0011. Applied 0007–0011 exactly as
+  written (all additive) in one transaction and recorded them in atlas_migrations (11 rows now). 0012+ (PR #9) not
+  applied. Rule going forward: apply a PR's migrations to Supabase right before merging it into remediation.
 - 2026-12-06 (cloud session): "Website isn't working": the remediation site (atlas-git-remediation-…vercel.app) is up
   (health: database up, worker online; sign-in page renders). The 500s come from the project's Production domain
   (atlas-adams-projects-6cf40771.vercel.app / atlas-ashen-mu.vercel.app), still serving a Dec 3 build of the old
