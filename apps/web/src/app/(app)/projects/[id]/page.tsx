@@ -36,7 +36,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const [[counts], run] = await Promise.all([
     sql`select
       (select count(*)::int from project_contacts where project_id = ${id}) as contacts,
-      (select count(*)::int from email_drafts where project_id = ${id} and status = 'pending_approval') as pending,
+      (select count(*)::int from email_drafts where project_id = ${id} and status in ('pending_approval','approved')) as pending,
+      (select count(*)::int from project_contacts where project_id = ${id} and status = 'existing_relationship') as prior,
       (select count(*)::int from sent_messages where project_id = ${id} and source = 'atlas') as sent,
       (select count(distinct m.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id where l.project_id = ${id} and m.direction = 'inbound') as replies,
       (select count(*)::int from research_items where project_id = ${id} and kind in ('finding','opportunity') and coalesce(user_status, '') <> 'dismissed') as results,
@@ -102,20 +103,31 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
   const next: { tone: Tone; text: string; href?: string; go?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
-    : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email waits" : "emails wait"} for your OK`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
+    : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} ready for you to read and send`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : u?.start_when_ready && !run ? { tone: "ok", text: u.question ? "Answer the question below and Atlas starts" : "Starts by itself as soon as Atlas has read your request" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
     : run?.stop_reason ? { tone: run.status === "failed" ? "err" : "neutral", text: `Stopped: ${run.stop_reason}` }
     : { tone: "neutral", text: "Nothing waiting on you" };
+  // Outcomes first: what is ready for the person, what went out, who answered. How Atlas got there is folded away.
+  const [ready, replied] = drafts || outreach ? await Promise.all([
+    sql`select d.id, v.subject, c.full_name, o.name as organization, d.kind from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+      left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
+      where d.workspace_id = ${ws} and d.project_id = ${p.id} and d.status in ('pending_approval','approved') order by d.created_at desc limit 6`,
+    sql`select t.id, t.subject, coalesce(c.full_name, m.from_name) as from_name, m.from_email, m.classification, m.sent_at from thread_project_links l join email_threads t on t.id = l.thread_id
+      join lateral (select from_name, from_email, classification, sent_at from email_messages where thread_id = t.id and direction = 'inbound' order by sent_at desc limit 1) m on true
+      left join lateral (select c.full_name from contact_email_addresses a join contacts c on c.id = a.contact_id where a.workspace_id = ${ws} and a.email_normalized = lower(m.from_email) limit 1) c on true
+      where l.project_id = ${p.id} and t.workspace_id = ${ws} order by m.sent_at desc limit 4`,
+  ]) : [[], []];
+  const fresh = p.status === "draft" || !!u?.question || reading;
   return (
     <div className="space-y-4">
       {(reading || running) && <AutoRefresh every={reading ? 3000 : 6000} />}
       <Card className="space-y-2 px-4 py-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-3">
           <span className={cn("size-2 shrink-0 rounded-full", next.tone === "warn" ? "bg-warn" : next.tone === "accent" ? "bg-accent" : next.tone === "ok" ? "bg-ok" : next.tone === "err" ? "bg-err" : "bg-muted")} />
-          <span className="min-w-0 flex-1">{next.text}</span>
-          {next.href && <ButtonLink href={next.href} variant="secondary">{next.go}</ButtonLink>}
+          <span className={cn("min-w-0 flex-1", next.tone === "accent" && "font-medium")}>{next.text}</span>
+          {next.href && <ButtonLink href={next.tone === "accent" && ready[0] ? `/approvals?draft=${ready[0].id}` : next.href} variant={next.tone === "accent" ? "primary" : "secondary"}>{next.tone === "accent" ? "Review emails" : next.go}</ButtonLink>}
         </div>
         {/* What it is doing, in real numbers: searches made, things found, emails written and sent. Opens to the real steps. */}
         {follow && (run || follow.steps.length > 0) && (
@@ -136,53 +148,101 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
         </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title={p.brief ? "What Atlas understood" : "Goal"} action={<Link href={`/projects/${p.id}?tab=instructions`} className="text-xs text-muted hover:text-fg">Edit</Link>} />
-            <div className="space-y-3 p-4 text-[13px]">
-              {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
-              <p>{(u?.by === "ai" ? u.summary : p.objective) || <span className="text-muted">No goal yet. Say what you want in Instructions, or ask Atlas.</span>}</p>
-              {reading && worker.macOnline && <p className="text-xs text-muted">Atlas is reading your request…</p>}
-              {u?.by === "rules" && !u.note && !worker.macOnline && p.execution_config.provider === "codex_local" && <p className="text-xs text-muted">This is a first guess. Atlas reads the request properly when your Mac is on (the AI runs there).</p>}
-              {u?.note && <p className="text-xs text-warn">{u.note}</p>}
-              {u?.attach && (u.attach.filename
-                ? <p className="text-xs">Every email gets your résumé attached: <span className="font-medium">{u.attach.filename}</span></p>
-                : <p className="text-xs text-warn">You asked to attach your résumé, but there is none in Library yet. <Link href="/files" className="underline">Upload it</Link> and the emails will carry it.</p>)}
-              {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
-                <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
-                  {Object.entries(p.targets).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{label(k)}</dt><dd>{String(v)}</dd></div>)}
-                  {drafts && <div className="contents"><dt className="text-muted">Emails sound</dt><dd>{p.email_config.tone}</dd></div>}
-                </dl>
-              )}
-              {u?.based_on && <p className="text-xs"><span className="text-muted">Based on </span><Link href={`/projects/${u.based_on.id}`} className="underline hover:text-accent">{u.based_on.title}</Link></p>}
-              {!!u?.assumptions.length && (
-                <div className="text-xs">
-                  <div className="text-muted">Atlas assumed</div>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4">{u.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>
-                  <p className="mt-2 text-muted">Wrong? Tell Ask Atlas, or edit it in Instructions.</p>
-                </div>
-              )}
-              {coverage.map((c) => (
-                <p key={c.email} className="text-xs text-muted">
-                  Past emails in {c.email}: {c.status === "done" ? `searched (${c.scanned} checked, ${c.stored} new)` : c.status === "error" ? <span className="text-err">search stopped: {c.error}</span> : `searching… ${c.scanned} checked so far`}
-                </p>
-              ))}
-            </div>
-          </Card>
-          {(run || counts.contacts > 0 || counts.results > 0) && (
-            <StatStrip items={(outreach
-              ? [["People found", counts.contacts, ""], ["Need your OK", counts.pending, "&show=review"], ["Sent", counts.sent, "&show=waiting"], ["Replied", counts.replies, "&show=replied"]]
-              : [[p.workflow === "opportunities" ? "Opportunities" : "Findings", counts.results, ""], ["Verified", counts.verified_results, ""],
-                ...(p.workflow === "opportunities" ? [["Deadline ahead", counts.upcoming, ""], ["Applied", counts.applied, ""]] : [])]
-            ).map(([name, value, q]) => ({ label: String(name), value, href: `/projects/${p.id}?tab=results${q}` }))} />
-          )}
-        </div>
-        <Card className="max-h-[520px] overflow-y-auto">
-          <CardHeader title="Activity" />
-          <LiveFeed initial={events as unknown as FeedEvent[]} projectId={p.id} compact />
+      {(run || counts.contacts > 0 || counts.results > 0) && (
+        <StatStrip items={(outreach
+          ? [["Ready for your OK", counts.pending, "&show=review"], ["Sent", counts.sent, "&show=waiting"], ["Replied", counts.replies, "&show=replied"], ["People found", counts.contacts, ""]]
+          : [[p.workflow === "opportunities" ? "Opportunities" : "Findings", counts.results, ""], ["Verified", counts.verified_results, ""],
+            ...(p.workflow === "opportunities" ? [["Deadline ahead", counts.upcoming, ""], ["Applied", counts.applied, ""]] : [])]
+        ).map(([name, value, q]) => ({ label: String(name), value, href: `/projects/${p.id}?tab=results${q}` }))} />
+      )}
+      {outreach && counts.prior > 0 && <p className="-mt-2 text-xs text-muted">{counts.prior} {counts.prior === 1 ? "person" : "people"} you had already emailed {counts.prior === 1 ? "was" : "were"} left out of first emails.</p>}
+
+      {ready.length > 0 && (
+        <Card>
+          <CardHeader title="Ready for you" action={counts.pending > ready.length ? <Link href={`/projects/${p.id}?tab=results&show=review`} className="text-xs text-muted hover:text-fg">All {counts.pending}</Link> : undefined} />
+          <ul className="divide-y divide-line">
+            {ready.map((d) => (
+              <li key={d.id}>
+                <Link href={`/approvals?draft=${d.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-panel-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium">{d.full_name ?? "Someone"}{d.organization && <span className="font-normal text-muted"> · {d.organization}</span>}</div>
+                    <div className="truncate text-xs text-muted">{d.kind === "follow_up" ? "Follow-up: " : d.kind === "reply" ? "Reply: " : ""}{d.subject}</div>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted">Review ›</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
         </Card>
-      </div>
+      )}
+
+      {replied.length > 0 && (
+        <Card>
+          <CardHeader title="Latest replies" />
+          <ul className="divide-y divide-line">
+            {replied.map((t) => (
+              <li key={t.id}>
+                <Link href={`/inbox?thread=${t.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-panel-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium">{t.from_name || t.from_email}</div>
+                    <div className="truncate text-xs text-muted">{t.classification ? `${label(t.classification)} · ` : ""}{t.subject}</div>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted">{dateTime(t.sent_at)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <Card>
+        <details open={fresh} className="group">
+          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
+            {p.brief ? "What Atlas understood" : "Goal"}
+            <Link href={`/projects/${p.id}?tab=instructions`} className="float-right text-xs font-normal text-muted hover:text-fg">Edit</Link>
+          </summary>
+          <div className="border-t border-line">
+            <div className="space-y-3 p-4 text-[13px]">
+                {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
+                <p>{(u?.by === "ai" ? u.summary : p.objective) || <span className="text-muted">No goal yet. Say what you want in Instructions, or ask Atlas.</span>}</p>
+                {reading && worker.macOnline && <p className="text-xs text-muted">Atlas is reading your request…</p>}
+                {u?.by === "rules" && !u.note && !worker.macOnline && p.execution_config.provider === "codex_local" && <p className="text-xs text-muted">This is a first guess. Atlas reads the request properly when your Mac is on (the AI runs there).</p>}
+                {u?.note && <p className="text-xs text-warn">{u.note}</p>}
+                {u?.attach && (u.attach.filename
+                  ? <p className="text-xs">Every email gets your résumé attached: <span className="font-medium">{u.attach.filename}</span></p>
+                  : <p className="text-xs text-warn">You asked to attach your résumé, but there is none in Library yet. <Link href="/files" className="underline">Upload it</Link> and the emails will carry it.</p>)}
+                {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
+                  <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
+                    {Object.entries(p.targets).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{label(k)}</dt><dd>{String(v)}</dd></div>)}
+                    {drafts && <div className="contents"><dt className="text-muted">Emails sound</dt><dd>{p.email_config.tone}</dd></div>}
+                  </dl>
+                )}
+                {u?.based_on && <p className="text-xs"><span className="text-muted">Based on </span><Link href={`/projects/${u.based_on.id}`} className="underline hover:text-accent">{u.based_on.title}</Link></p>}
+                {!!u?.assumptions.length && (
+                  <div className="text-xs">
+                    <div className="text-muted">Atlas assumed</div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">{u.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>
+                    <p className="mt-2 text-muted">Wrong? Tell Ask Atlas, or edit it in Instructions.</p>
+                  </div>
+                )}
+                {coverage.map((c) => (
+                  <p key={c.email} className="text-xs text-muted">
+                    Past emails in {c.email}: {c.status === "done" ? `searched (${c.scanned} checked, ${c.stored} new)` : c.status === "error" ? <span className="text-err">search stopped: {c.error}</span> : `searching… ${c.scanned} checked so far`}
+                  </p>
+                ))}
+              </div>
+          </div>
+        </details>
+      </Card>
+
+      <Card>
+        <details>
+          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">Activity <span className="font-normal text-muted">· every step Atlas took</span></summary>
+          <div className="max-h-[520px] overflow-y-auto border-t border-line">
+            <LiveFeed initial={events as unknown as FeedEvent[]} projectId={p.id} compact />
+          </div>
+        </details>
+      </Card>
     </div>
   );
 }
