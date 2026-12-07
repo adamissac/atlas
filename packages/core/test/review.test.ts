@@ -86,9 +86,9 @@ describe("Codex tool guard", () => {
     expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "read_mcp_resource" })).toBe(false);
     expect(harmlessLookup({ type: "mcp_tool_call", server: "github", tool: "list_mcp_resources" })).toBe(false);
     expect(harmlessLookup({ type: "command_execution" })).toBe(false);
-    // No refused model is forced, and the plan's own models are switched to the request that carries the web_search tool.
+    // The cheapest model by default, and the plan's own models are switched to the request that carries the web_search tool.
     const { CODEX_DEFAULT_MODEL, planModelCatalog } = await import("../src/ai/codex");
-    expect(CODEX_DEFAULT_MODEL).toBeUndefined();
+    expect(CODEX_DEFAULT_MODEL).toBe("gpt-6-luna"); // the cheapest listed model; the owner asked not to burn plan usage
     const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
