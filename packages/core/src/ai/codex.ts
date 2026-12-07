@@ -47,6 +47,13 @@ export function harmlessLookup(item: { type: string; server?: string; tool?: str
   return item.type === "mcp_tool_call" && item.server === "codex" && (item.tool === "list_mcp_resources" || item.tool === "list_mcp_resource_templates");
 }
 
+/**
+ * The model Atlas asks Codex for when the project names none. Codex 0.173's default (gpt-6.2-sol), and every newer model,
+ * reached Atlas's turns with no tools at all, web search included: research ran blind and found nothing (checked by
+ * capturing Codex's request: only gpt-5.5 carries the web_search tool). A model set on the project still wins.
+ */
+export const CODEX_DEFAULT_MODEL = "gpt-5.5";
+
 const BLOCKED = "The agent tried to run a local command or tool; the turn was stopped.";
 const NO_TOOLS = "IMPORTANT: You have no shell, no files and no tools here. Do not run commands, read or write files, or call any tool. Use web search only, then answer with the JSON.";
 
@@ -191,7 +198,7 @@ export class CodexLocalProvider implements AIProvider {
     const workingDirectory = join(this.workdirRoot, "projects", scratch);
     mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
     const opts = {
-      model: req.model || undefined,
+      model: req.model || CODEX_DEFAULT_MODEL,
       sandboxMode: "read-only" as const,
       approvalPolicy: "never" as const,
       workingDirectory,
@@ -246,7 +253,7 @@ export class CodexLocalProvider implements AIProvider {
     } catch {
       throw new AIProviderError("Codex did not return valid structured output", "bad_output");
     }
-    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || null, usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
+    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || CODEX_DEFAULT_MODEL, usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
   }
 }
 
