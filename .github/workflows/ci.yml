@@ -34,3 +34,15 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+      # Release rehearsal: a database at an old version with fictional data → the hosted release step (backup, migrate,
+      # re-check) → the production build → a signed-in check of Home, Projects, Inbox, Library, Settings and Ask Atlas.
+      - run: npx -y playwright@$(node -p "require('playwright-core/package.json').version") install --with-deps chromium
+      - run: pnpm smoke:local
+        env:
+          SMOKE_SKIP_BUILD: "1"
+          SMOKE_DATABASE_URL: postgres://postgres@localhost:5432/atlas_smoke
+      - run: pnpm smoke:local
+        env:
+          SMOKE_SKIP_BUILD: "1"
+          SMOKE_FROM: 0011_intros_briefs.sql
+          SMOKE_DATABASE_URL: postgres://postgres@localhost:5432/atlas_smoke
