@@ -12,7 +12,7 @@ import { Steps, type Step } from "./working";
 type Act = { id: string; summary: string; status: "proposed" | "running" | "done" | "declined" | "failed"; result: string | null; link: string | null };
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; steps: Step[]; actions: Act[] };
 type Project = { id: string; title: string };
-type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; problems: string[] };
+type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; checked: boolean; problems: string[]; from: string | null; attachments: string[] };
 type Follow = { id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean; searches: number; results: number; steps: Step[]; drafts: FollowDraft[]; sent: number; waiting: number };
 
 /** One email a chat-started project wrote: read it, then Send (this exact version), Edit (opens it), or Skip. */
