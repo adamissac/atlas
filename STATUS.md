@@ -2,6 +2,9 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **Web search works on the ChatGPT plan** (live, Mac on bdada7b): the robotics run made real
+  searches and read real postings (Michigan SURE / UROP dates and deadlines). Project Overview now shows the same live line
+  as the chat: "Working… N web searches · N found · N emails waiting · N sent", opening to the real steps, refreshing itself.
 - 2026-12-07 (cloud session): Owner wants it off the Mac but on the ChatGPT plan: not possible (SIWC is documented for apps
   on the user's own computer; hosted needs OpenAI's approval). Off-Mac AI already exists via an OpenAI API key project
   (cloud tick). For the Mac: the worker now keeps it from idle-sleeping (`caffeinate -i`, 3 min, renewed) while it works.

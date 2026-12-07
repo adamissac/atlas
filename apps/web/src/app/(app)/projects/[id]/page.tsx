@@ -5,6 +5,7 @@ import * as core from "@atlas/core";
 import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, monitorAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { Steps } from "@/components/working";
 import { DraftReview } from "@/components/draft-review";
 import { LiveFeed, type FeedEvent } from "@/components/live-feed";
 import { Badge, ButtonLink, Card, CardHeader, cn, Empty, Input, PageHeader, Segments, Select, Split, StatStrip, Table, Tabs, td, th, wideOnly, type Tone } from "@/components/ui";
@@ -86,8 +87,9 @@ type Counts = Record<string, number>;
 /** What Atlas made of the request, the one thing to do next, the numbers that matter for this kind of project, and what happened lately. */
 async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow; counts: Counts; run?: Record<string, any> }) {
   const sql = core.db();
-  const [events, coverage, accounts, conns, worker] = await Promise.all([
+  const [events, coverage, accounts, conns, worker, follow] = await Promise.all([
     core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws), core.workerStatus(sql),
+    core.followProject(sql, ws, p.id),
   ]);
   const u = core.readUnderstanding(p);
   const outreach = p.workflow === "outreach";
@@ -108,11 +110,18 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
     : { tone: "neutral", text: "Nothing waiting on you" };
   return (
     <div className="space-y-4">
-      {reading && <AutoRefresh every={3000} />}
-      <Card className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
-        <span className={cn("size-2 shrink-0 rounded-full", next.tone === "warn" ? "bg-warn" : next.tone === "accent" ? "bg-accent" : next.tone === "ok" ? "bg-ok" : next.tone === "err" ? "bg-err" : "bg-muted")} />
-        <span className="min-w-0 flex-1">{next.text}</span>
-        {next.href && <ButtonLink href={next.href} variant="secondary">{next.go}</ButtonLink>}
+      {(reading || running) && <AutoRefresh every={reading ? 3000 : 6000} />}
+      <Card className="space-y-2 px-4 py-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className={cn("size-2 shrink-0 rounded-full", next.tone === "warn" ? "bg-warn" : next.tone === "accent" ? "bg-accent" : next.tone === "ok" ? "bg-ok" : next.tone === "err" ? "bg-err" : "bg-muted")} />
+          <span className="min-w-0 flex-1">{next.text}</span>
+          {next.href && <ButtonLink href={next.href} variant="secondary">{next.go}</ButtonLink>}
+        </div>
+        {/* What it is doing, in real numbers: searches made, things found, emails written and sent. Opens to the real steps. */}
+        {follow && (run || follow.steps.length > 0) && (
+          <Steps live={!!running} steps={follow.steps}
+            title={<span>{running ? "Working… " : "Last run: "}<span className="text-muted">{follow.searches} web {follow.searches === 1 ? "search" : "searches"} · {follow.results} found{outreach ? ` · ${follow.waiting} ${follow.waiting === 1 ? "email" : "emails"} waiting for you · ${follow.sent} sent` : ""}</span></span>} />
+        )}
       </Card>
 
       {u?.question && !run && (
