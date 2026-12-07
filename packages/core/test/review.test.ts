@@ -86,9 +86,22 @@ describe("Codex tool guard", () => {
     expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "read_mcp_resource" })).toBe(false);
     expect(harmlessLookup({ type: "mcp_tool_call", server: "github", tool: "list_mcp_resources" })).toBe(false);
     expect(harmlessLookup({ type: "command_execution" })).toBe(false);
-    // The plan's models only get web search when the provider says it supports standalone search; no refused model is forced.
-    const { CHATGPT_PLAN_PROVIDER, CODEX_DEFAULT_MODEL } = await import("../src/ai/codex");
-    expect(CHATGPT_PLAN_PROVIDER.model_providers.openai_chatgpt_plan.supports_standalone_web_search).toBe(true);
+    // No refused model is forced, and the plan's own models are switched to the request that carries the web_search tool.
+    const { CODEX_DEFAULT_MODEL, planModelCatalog } = await import("../src/ai/codex");
     expect(CODEX_DEFAULT_MODEL).toBeUndefined();
+    const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "catalog-"));
+    const fakeBin = join(dir, "codex");
+    const entry = (slug: string, extra: object) => ({ slug, supported_in_api: true, note: "has } and { and \\\" inside", ...extra });
+    writeFileSync(fakeBin, Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(JSON.stringify({ models: [entry("gpt-6.2-sol", { tool_mode: "code_mode_only", use_responses_lite: true }), entry("gpt-5.5", {})] }, null, 2)), Buffer.from([0, 9, 9])]));
+    const out = planModelCatalog(fakeBin, join(dir, "home"))!;
+    const c = JSON.parse(readFileSync(out, "utf8"));
+    expect(c.models.map((m: { slug: string }) => m.slug)).toEqual(["gpt-6.2-sol", "gpt-5.5"]);
+    expect(c.models[0].tool_mode).toBeUndefined();
+    expect(c.models[0].use_responses_lite).toBe(false);
+    expect(c.models[0].note).toBe("has } and { and \\\" inside");
+    expect(planModelCatalog(join(dir, "missing"), join(dir, "home"))).toBeUndefined();
   });
 });

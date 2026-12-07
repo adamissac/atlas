@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **Searches ran but were refused** (live: 27 searches, all "authorization error"). The
+  plan's models do search through Codex's code runner calling `/v1/alpha/search`, which a Sign in with ChatGPT token may
+  not use; OpenAI's SIWC docs list web search as supported through `/v1/responses`. Atlas now gives Codex its own model
+  catalog (read from the Codex binary in use, cached) with those models on the standard request: the hosted `web_search`
+  tool is in `/v1/responses` and there is no code runner (checked against a fake server with the real binary). The
+  standalone-search flag is off again. Projects whose last run found nothing are rerun once per fix (`SEARCH_FIX`).
 - 2026-12-07 (cloud session): **gpt-5.5 is refused on a ChatGPT account** (live, right after the Mac updated). Real cause of
   "no web search": the plan's models (gpt-6.2-sol etc.) are `code_mode_only`; their tools come in an `additional_tools`
   input item (my earlier capture only read `tools`), and web search (`web__run`) is among them only when the provider sets

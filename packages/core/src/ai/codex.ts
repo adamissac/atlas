@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -48,11 +48,51 @@ export function harmlessLookup(item: { type: string; server?: string; tool?: str
 }
 
 /**
- * No model is forced: Codex uses the plan's default (gpt-5.5 is refused for ChatGPT accounts). The newer models reach tools
- * through Codex's code runner, and web search is among them only when the provider says it supports standalone web search
- * (see CHATGPT_PLAN_PROVIDER). Each search then arrives as a plain web_search item. A model set on the project still wins.
+ * No model is forced: Codex uses the plan's default (gpt-5.5 is refused for ChatGPT accounts). See planModelCatalog for how
+ * those models get web search. A model set on the project still wins.
  */
 export const CODEX_DEFAULT_MODEL: string | undefined = undefined;
+
+/**
+ * The plan's models ship as "code_mode_only" + "responses lite": their tools run inside Codex's code runner, and web search is
+ * a separate /v1/alpha/search call that a Sign in with ChatGPT token is refused ("authorization error": research found
+ * nothing). OpenAI's docs list web search as supported for plan usage through /v1/responses. So Atlas hands Codex its own
+ * catalog, unchanged except that those models use the standard request with tools sent directly: then the documented
+ * hosted web_search tool is in the request, and no code runner. Taken from the Codex binary in use, cached per binary.
+ * Returns undefined when it can't (Codex then behaves as shipped).
+ */
+export function planModelCatalog(bin: string | undefined, dir: string): string | undefined {
+  try {
+    if (!bin) return undefined;
+    const st = statSync(bin);
+    const out = join(dir, `atlas-models-${st.size}-${Math.round(st.mtimeMs)}.json`);
+    if (existsSync(out)) return out;
+    const buf = readFileSync(bin);
+    const start = buf.indexOf('{\n  "models": [');
+    if (start < 0) return undefined;
+    // The catalog is one JSON object: find where it ends (braces outside strings).
+    let depth = 0, inStr = false, esc = false, end = -1;
+    for (let i = start; i < buf.length && i < start + 20_000_000; i++) {
+      const c = buf[i];
+      if (inStr) { if (esc) esc = false; else if (c === 0x5c) esc = true; else if (c === 0x22) inStr = false; continue; }
+      if (c === 0x22) inStr = true;
+      else if (c === 0x7b) depth++;
+      else if (c === 0x7d && --depth === 0) { end = i + 1; break; }
+    }
+    if (end < 0) return undefined;
+    const catalog = JSON.parse(buf.subarray(start, end).toString("utf8")) as { models: Record<string, unknown>[] };
+    if (!Array.isArray(catalog.models) || !catalog.models.length) return undefined;
+    for (const m of catalog.models) {
+      if (m.tool_mode === "code_mode_only") delete m.tool_mode;
+      if (m.use_responses_lite) m.use_responses_lite = false;
+    }
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(out, JSON.stringify(catalog), { mode: 0o600 });
+    return out;
+  } catch {
+    return undefined;
+  }
+}
 
 const BLOCKED = "The agent tried to run a local command or tool; the turn was stopped.";
 const NO_TOOLS = "IMPORTANT: You have no shell, no files and no tools here. Do not run commands, read or write files, or call any tool. Use web search only, then answer with the JSON.";
@@ -91,8 +131,6 @@ export const CHATGPT_PLAN_PROVIDER = {
     openai_chatgpt_plan: {
       name: "ChatGPT plan", base_url: "https://api.openai.com/v1", env_key: "ACCESS_TOKEN", wire_api: "responses",
       requires_openai_auth: false, supports_websockets: false,
-      // Without this the plan's models get no web search at all (checked by capturing Codex 0.173's requests): research ran blind.
-      supports_standalone_web_search: true,
     },
   },
 };
@@ -194,6 +232,8 @@ export class CodexLocalProvider implements AIProvider {
       mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
       env.ACCESS_TOKEN = auth.token;
       cfg = { ...CODEX_LOCKDOWN, ...CHATGPT_PLAN_PROVIDER };
+      const catalog = planModelCatalog((await this.binary()) ?? (await resolveBundledCodex()), env.CODEX_HOME);
+      if (catalog) cfg.model_catalog_json = catalog;
     }
     const codex = new Codex({ codexPathOverride: await this.binary(), env, config: cfg as never });
     const scratch = (req.workdirKey ?? "shared").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || "shared";

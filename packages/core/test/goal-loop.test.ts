@@ -490,7 +490,7 @@ describe("F16 safe page fetching", () => {
 });
 
 describe("research that ran blind", () => {
-  it("is started again once on fixed code; a run that searched is left alone", async () => {
+  it("is started again once on fixed code; a run that found someone is left alone", async () => {
     const { restartBlindRuns } = await import("../src/workflow/runs");
     const blindP = await newProject();
     const okP = await newProject();
@@ -499,7 +499,10 @@ describe("research that ran blind", () => {
       const r = await run(p);
       await sql`update ai_runs set status = 'completed', ended_at = now() where id = ${r.id}`;
       for (let i = 0; i < 3; i++) await sql`insert into usage_records (workspace_id, project_id, run_id, provider, tool_calls, usage_source) values (${ws}, ${p}, ${r.id}, 'codex_local', ${tools}, 'unavailable')`;
+      // The run that searched also found someone.
+      if (tools) await sql`insert into project_candidates (workspace_id, project_id, identity_key, full_name, organization, payload) values (${ws}, ${p}, 'k-ok', 'Found Person', 'Uni', '{}')`;
     }
+    await sql`update workflow_jobs set status = 'cancelled' where project_id in (${blindP}, ${okP}) and status in ('queued', 'running')`; // those runs are over
     expect(await restartBlindRuns(sql)).toBe(1);
     expect(["queued", "running"]).toContain((await run(blindP)).status);
     expect((await run(okP)).status).toBe("completed");
