@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { resolve } from "node:path";
 import {
   claimJob, CodexLocalProvider, config, createSql, emitEvent, heartbeat,
-  AI_JOB_TYPES, ALL_JOB_TYPES, schemaStatus, workerVersion, repoRoot, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
+  AI_JOB_TYPES, ALL_JOB_TYPES, restartBlindRuns, schemaStatus, workerVersion, repoRoot, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
 
 /**
@@ -150,6 +150,7 @@ async function main() {
     setInterval(() => updateIfBehind().catch((e) => log("update check", e.message)), 10 * 60_000),
   ];
   await updateIfBehind().catch((e) => log("update check", e.message));
+  if (MODE !== "cloud") await restartBlindRuns(sql).then((n) => n && log(`Restarted ${n} research run(s) that ran without web search.`)).catch((e) => log("restart blind runs", e.message));
   await scheduleRecurring(sql).catch((e) => log("scheduler", e.message));
 
   const shutdown = async (sig: string) => {

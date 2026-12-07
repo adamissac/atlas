@@ -488,3 +488,21 @@ describe("F16 safe page fetching", () => {
     }
   });
 });
+
+describe("research that ran blind", () => {
+  it("is started again once on fixed code; a run that searched is left alone", async () => {
+    const { restartBlindRuns } = await import("../src/workflow/runs");
+    const blindP = await newProject();
+    const okP = await newProject();
+    for (const [p, tools] of [[blindP, 0], [okP, 2]] as const) {
+      await startProject(sql, ws, p);
+      const r = await run(p);
+      await sql`update ai_runs set status = 'completed', ended_at = now() where id = ${r.id}`;
+      for (let i = 0; i < 3; i++) await sql`insert into usage_records (workspace_id, project_id, run_id, provider, tool_calls, usage_source) values (${ws}, ${p}, ${r.id}, 'codex_local', ${tools}, 'unavailable')`;
+    }
+    expect(await restartBlindRuns(sql)).toBe(1);
+    expect(["queued", "running"]).toContain((await run(blindP)).status);
+    expect((await run(okP)).status).toBe("completed");
+    expect(await restartBlindRuns(sql)).toBe(0); // the new run has no usage yet; the old one is marked
+  });
+});
