@@ -1,4 +1,5 @@
-import { chatGPTStatus, config, db, overviewStats, workerStatus } from "@atlas/core";
+import { cachedSchemaStatus, chatGPTStatus, config, db, overviewStats, workerMatches, workerStatus } from "@atlas/core";
+import { SchemaBehind } from "@/components/schema-behind";
 import { Shell } from "@/components/shell";
 import { requireSession } from "@/lib/session";
 
@@ -7,6 +8,9 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const s = await requireSession();
   const sql = db();
+  // Never render pages on a database older than this code: they would fail on missing tables. Say what's going on instead.
+  const schema = await cachedSchemaStatus(sql);
+  if (!schema.ok) return <SchemaBehind missing={schema.missing} applied={schema.dbHead} />;
   const [stats, worker, conns, projects] = await Promise.all([
     overviewStats(sql, s.workspaceId),
     workerStatus(sql),
@@ -20,7 +24,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       productName={config.productName}
       workspace={s.workspaceName}
       status={{
-        macOnline: worker.macOnline, cloudOnline: worker.cloudOnline, providerOk,
+        macOnline: worker.macOnline,
+        macOutdated: worker.workers.some((w) => w.online && w.mode !== "cloud" && !workerMatches(w.version)),
+        cloudOnline: worker.cloudOnline, providerOk,
         counts: { inbox: stats.awaiting_approval + stats.unassigned_threads, unread_notifications: stats.unread_notifications },
         projects: projects.map((p) => ({ id: p.id, title: p.title, working: p.working })),
       }}

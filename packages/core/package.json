@@ -9,6 +9,7 @@
   },
   "scripts": {
     "migrate": "tsx src/db/migrate-cli.ts",
+    "release": "tsx src/db/release-cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
