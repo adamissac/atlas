@@ -153,11 +153,28 @@ doctor() {
   ((ok)) && echo "All good." || exit 1
 }
 
+# A pg_dump at least as new as the database server (pg_dump refuses an older one). Looks on PATH, in every Postgres.app
+# version and in Homebrew, newest first. Prints nothing when none fits.
+pg_dump_for_server() {
+  local want c v; want="$(psql "$(db_url)" -XAtc "show server_version_num" 2>/dev/null | cut -c1-2)" || true
+  for c in $(ls -d /Applications/Postgres.app/Contents/Versions/*/bin/pg_dump /opt/homebrew/opt/postgresql@*/bin/pg_dump /usr/local/opt/postgresql@*/bin/pg_dump 2>/dev/null | sort -r) "$(command -v pg_dump 2>/dev/null)"; do
+    [[ -x "$c" ]] || continue
+    v="$("$c" --version 2>/dev/null | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+    if [[ -z "$want" || "$v" -ge "$want" ]]; then echo "$c"; return; fi
+  done
+}
+
 backup() {
-  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found (it comes with Postgres: brew install postgresql@16)"
+  local dump; dump="$(pg_dump_for_server)"
+  if [[ -z "$dump" ]]; then
+    # The hosted database is backed up inside itself (schema atlas_backup_<time>) by every website release before it changes.
+    db_is_local && die "No pg_dump as new as your database. Install a matching one (brew install postgresql@17), then try again."
+    echo "! Skipping the copy on this Mac: its pg_dump is older than the database. The website backs the database up before every update."
+    return 0
+  fi
   mkdir -p "$DATA/backups"; chmod 700 "$DATA/backups"
   local f; f="$DATA/backups/atlas-$(date +%Y%m%d-%H%M%S).sql.gz"
-  (umask 077; pg_dump --no-owner "$(db_url)" | gzip >"$f") || die "Backup failed"
+  (umask 077; "$dump" --no-owner "$(db_url)" | gzip >"$f") || die "Backup failed"
   echo "✓ Database backed up to $f"
   echo "  Keep your .env too: the backup's saved sign-ins can only be read with its ATLAS_ENCRYPTION_KEY."
 }
