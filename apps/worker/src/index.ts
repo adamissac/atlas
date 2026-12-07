@@ -51,17 +51,34 @@ async function detectCapabilities(checkCli = true) {
   log(`Codex: ${codex.installed ? codex.version : "not installed"}; ${codex.loggedIn ? `authenticated (${codex.authMode})` : "not authenticated — run `codex login`"}`);
 }
 
+/**
+ * While Atlas has work in hand, keep this Mac from idle-sleeping (macOS `caffeinate -i`, which ends on its own after 3 minutes
+ * unless renewed). Research runs in steps a few seconds apart; without this the Mac dozed off mid-project. A closed lid still
+ * sleeps. Off with ATLAS_KEEP_AWAKE=0.
+ */
+let awakeUntil = 0;
+function stayAwake() {
+  if (process.platform !== "darwin" || MODE === "cloud" || process.env.ATLAS_KEEP_AWAKE === "0" || Date.now() < awakeUntil - 60_000) return;
+  awakeUntil = Date.now() + 180_000;
+  try { spawn("caffeinate", ["-i", "-t", "180"], { stdio: "ignore", detached: true }).on("error", () => {}).unref(); } catch { /* not available */ }
+}
+let lastWork = 0;
+
 async function beat() {
+  if (active.size || Date.now() - lastWork < 120_000) stayAwake(); // also across the short gap between two research steps
   await heartbeat(sql, { workerId: WORKER_ID, hostname: hostname(), mode: MODE, version: VERSION, capabilities, activeJobs: active.size }).catch((e) => log("heartbeat failed", e.message));
 }
 
 async function runJob(job: Job) {
   const ac = new AbortController();
   active.set(job.id, ac);
+  lastWork = Date.now();
+  stayAwake();
   try {
     await runClaimedJob(sql, job, { workerId: WORKER_ID, leaseSeconds: LEASE_SECONDS, signal: ac.signal, shouldStop: () => stopping, log });
   } finally {
     active.delete(job.id);
+    lastWork = Date.now();
   }
 }
 

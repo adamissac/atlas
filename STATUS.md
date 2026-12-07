@@ -2,6 +2,9 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): Owner wants it off the Mac but on the ChatGPT plan: not possible (SIWC is documented for apps
+  on the user's own computer; hosted needs OpenAI's approval). Off-Mac AI already exists via an OpenAI API key project
+  (cloud tick). For the Mac: the worker now keeps it from idle-sleeping (`caffeinate -i`, 3 min, renewed) while it works.
 - 2026-12-07 (cloud session): **Searches ran but were refused** (live: 27 searches, all "authorization error"). The
   plan's models do search through Codex's code runner calling `/v1/alpha/search`, which a Sign in with ChatGPT token may
   not use; OpenAI's SIWC docs list web search as supported through `/v1/responses`. Atlas now gives Codex its own model
