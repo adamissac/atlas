@@ -19,6 +19,8 @@ export async function GET(req: Request) {
     const body: Record<string, unknown> = {
       ok: s.ok, code, database: "up", schema: s.ok ? "current" : "behind", schema_needed: s.head, schema_applied: s.dbHead, missing: s.missing.length,
       worker: w.online ? "online" : "offline", mac_worker: mac ? (core.workerMatches(mac.version) ? "current" : "outdated") : "offline",
+      // What the Mac runs (schema and commit) and since when, so "outdated" can be told apart: never restarted, or restarted on old code.
+      ...(mac ? { mac_version: mac.version, mac_started_min_ago: Math.round((Date.now() - new Date(mac.started_at).getTime()) / 60000) } : {}),
     };
     if (s.ok && new URL(req.url).searchParams.get("deep") === "1") body.places = await deepCheck(sql);
     return Response.json(body, { status: s.ok ? 200 : 503 });

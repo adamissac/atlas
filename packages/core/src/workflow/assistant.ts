@@ -235,7 +235,7 @@ Doing things
   no_follow_up: call off the planned follow-up to a person. target_id = contact id.
   mark_result: mark one finding or opportunity. target_id = result id. text = one of: interested, applied, dismissed, new.
   pause_project / resume_project: target_id = project id (null = current project).
-  create_project: start a new project from a request. text = the full request in their words, plus anything "like this one" implies from the current project (who, where, tone). It is saved as a draft and does not start.
+  create_project: start a new project from a request ("find robotics profs at ucsd and email them", "look for summer internships"). text = the full request in their words, plus anything "like this one" implies from the current project (who, where, tone). It starts research right away; each email it writes waits for the user to press Send on it.
   draft_reply: write a reply in a conversation. target_id = thread id (null = selected conversation). text = the reply body only, in the user's voice, using what they told you and the thread. It is saved for their approval.
 - Do only what they asked. No extra actions.
 
@@ -435,12 +435,16 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       needText(2000);
       return {
         summary: `New project: ${text}`,
+        // Their own words, not a page's or an email's: it may start even with mail in view. It only researches; emails wait for Send.
+        safe: inTheirWords(text, turn.said),
         run: async () => {
           const pid = await createProjectFromBrief(sql, workspaceId, userId, text);
           const made = await getProject(sql, workspaceId, pid);
           const u = readUnderstanding(made);
           const attach = u?.attach ? (u.attach.filename ? ` Every email gets ${u.attach.filename} attached.` : " You asked for your résumé attached, but there is none in Library yet.") : "";
-          return { result: u?.start_when_ready ? `Made “${made.title}”. It starts by itself as soon as Atlas has read the request.${attach}` : `Saved as a draft named “${made.title}”. Open it to check what Atlas understood, then start it.${attach}`, link: `/projects/${pid}` };
+          // Asked in chat, it starts: research only. Every email it writes still waits for a Send on that exact email.
+          await requestStart(sql, workspaceId, pid);
+          return { result: `Started “${made.title}”. You can watch it here; each email it writes shows up below for you to send or skip.${attach}`, link: `/projects/${pid}` };
         },
       };
     }

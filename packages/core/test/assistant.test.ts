@@ -449,13 +449,15 @@ describe("Ask Atlas", () => {
     expect(await runs()).toBe(before); // nothing starts until the user confirms
     expect((await sql`select 1 from workflow_jobs where type = 'project.step' and status = 'queued'`).length).toBe(0);
   });
-  it("creates a draft project from the chat, not a running one", async () => {
+  it("creates a project from the chat that starts once Atlas has read it (research only; no email goes without Send)", async () => {
     await ask("create a project like this but for recruiters", { projectId: project });
     const [a] = await lastActions();
     expect([a.type, a.status]).toEqual(["create_project", "done"]);
-    const [p] = await sql`select status, brief from projects where id = ${a.link.split("/").pop()}`;
-    expect(p.status).toBe("draft");
+    const [p] = await sql`select status, brief, understanding from projects where id = ${a.link.split("/").pop()}`;
     expect(p.brief).toMatch(/recruiters/);
+    expect(p.understanding.start_when_ready).toBe(true); // starts right after the reading, unless Atlas has a question
+    expect(a.result).toMatch(/^Started/);
+    await sql`update workflow_jobs set status = 'cancelled' where status = 'queued'`;
   });
   it("proposes a preference when the user edits a draft before approving, and remembers it only on yes", async () => {
     const { addDraftVersion, getDraft: get } = await import("../src/domain/drafts");

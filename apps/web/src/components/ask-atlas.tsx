@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, Check, History, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, chatEmailAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
 import { Steps, type Step } from "./working";
@@ -12,6 +12,53 @@ import { Steps, type Step } from "./working";
 type Act = { id: string; summary: string; status: "proposed" | "running" | "done" | "declined" | "failed"; result: string | null; link: string | null };
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; steps: Step[]; actions: Act[] };
 type Project = { id: string; title: string };
+type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; problems: string[] };
+type Follow = { id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean; searches: number; results: number; steps: Step[]; drafts: FollowDraft[]; sent: number; waiting: number };
+
+/** One email a chat-started project wrote: read it, then Send (this exact version), Edit (opens it), or Skip. */
+function ChatEmail({ d, onDone }: { d: FollowDraft; onDone: (error?: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"send" | "skip" | null>(null);
+  const out = d.status === "queued" || d.status === "sending";
+  async function act(op: "send" | "skip") {
+    if (op === "send" && !window.confirm(`Send this email to ${d.name ? `${d.name} (${d.to})` : d.to} now?`)) return;
+    setBusy(op);
+    const r = await chatEmailAction(d.id, d.version, op);
+    setBusy(null);
+    onDone(r.error);
+  }
+  return (
+    <div className="rounded-md border border-line bg-panel p-2.5">
+      <div className="text-xs text-muted">To <span className="text-fg">{d.name ?? d.to}</span>{d.name && <> · {d.to}</>}</div>
+      <div className="mt-0.5 font-medium">{d.subject}</div>
+      <p className={cn("mt-1 whitespace-pre-wrap break-words text-xs text-muted", !open && "line-clamp-4")}>{d.body}</p>
+      {d.body.length > 240 && <button type="button" onClick={() => setOpen(!open)} className="text-xs text-accent">{open ? "Show less" : "Read all"}</button>}
+      {!d.passed && <p className="mt-1 text-xs text-err">Needs a fix before it can go: {d.problems.join("; ") || "open it to see what"}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {out ? <span className="inline-flex items-center gap-1 text-xs text-muted"><Check size={13} className="text-ok" /> Sending…</span> : <>
+          <Button variant="primary" disabled={!d.passed || !!busy} onClick={() => act("send")}>{busy === "send" ? "Sending…" : "Send"}</Button>
+          <Link href={`/approvals?draft=${d.id}`} className="h-8 rounded-md px-2 text-xs leading-8 text-accent hover:bg-panel-2">Edit</Link>
+          <Button variant="ghost" disabled={!!busy} onClick={() => act("skip")}>Skip</Button>
+        </>}
+      </div>
+    </div>
+  );
+}
+
+/** A project started from the chat, followed in the chat: what it is doing right now and the emails it wrote. */
+function FollowCard({ f, onDone }: { f: Follow; onDone: (error?: string) => void }) {
+  const counts = `${f.searches} web ${f.searches === 1 ? "search" : "searches"} · ${f.results} found${f.sent ? ` · ${f.sent} sent` : ""}`;
+  const title = f.reading ? "Reading your request…" : f.running ? <>Working… <span className="text-muted">{counts}</span></>
+    : <>{f.status === "paused" ? "Paused" : "Finished"} · <span className="text-muted">{counts}</span></>;
+  return (
+    <div className="mt-2 space-y-2">
+      <Steps live={f.running} steps={f.steps} title={title} />
+      {f.question && <p className="text-xs text-warn">Atlas has a question before it starts: {f.question} <Link href={`/projects/${f.id}`} className="text-accent underline">Answer</Link></p>}
+      {f.drafts.map((d) => <ChatEmail key={`${d.id}@${d.version}`} d={d} onDone={onDone} />)}
+      {!f.running && !f.drafts.length && !f.results && !f.question && <p className="text-xs text-muted">It found nothing this time. <Link href={`/projects/${f.id}`} className="text-accent underline">See what it tried</Link></p>}
+    </div>
+  );
+}
 type Earlier = { at: string; ended: string; messages: number; first: string | null; title: string | null };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,6 +115,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
   const [threadProject, setThreadProject] = useState<string | null>(ctx.projectId ?? null);
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [follows, setFollows] = useState<Record<string, Follow>>({});
   const [earlier, setEarlier] = useState<Earlier[]>([]);
   // "list" shows the earlier chats; a string shows that one, read-only.
   const [past, setPast] = useState<null | "list" | string>(null);
@@ -89,6 +137,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load the conversation.");
       setMessages(j.messages);
+      setFollows(j.follows ?? {});
       setEarlier(j.earlier ?? []);
       setThreadProject(j.projectId);
       setMacOnline(j.macOnline);
@@ -103,6 +152,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
   const stuck = (m: Message) => pending(m) && m.stale;
   const waiting = !past && !!messages?.some((m) => pending(m) && !stuck(m)); // an earlier chat is only read, never waited on
+  const following = Object.values(follows).some((f) => f.running || f.drafts.some((d) => d.status === "queued" || d.status === "sending"));
   const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
   useEffect(() => {
     setMessages(null);
@@ -110,12 +160,12 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     void load(ac.signal);
     return () => ac.abort();
   }, [load]);
-  // Poll only while an answer is on its way.
+  // Poll only while an answer is on its way, or a project started here is working (slower: research takes minutes).
   useEffect(() => {
-    if (!waiting) return;
-    const t = window.setInterval(() => { if (!document.hidden) void load(); }, 2500);
+    if (!waiting && !following) return;
+    const t = window.setInterval(() => { if (!document.hidden) void load(); }, waiting ? 2500 : 5000);
     return () => window.clearInterval(t);
-  }, [waiting, load]);
+  }, [waiting, following, load]);
   // When an answer lands, the page behind may be stale (a rewritten email, a new note): refresh it once.
   const answered = messages?.filter((m) => m.role !== "user").length ?? 0;
   const seen = useRef(0);
@@ -214,6 +264,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
                     <span>{a.status === "declined" ? "Not done, as you said." : a.status === "running" ? "Doing this now…" : a.status === "failed" ? `Couldn't do this: ${a.result}` : a.result}{a.link && a.status === "done" && <> <Link href={a.link} className="text-accent underline underline-offset-2">Open</Link></>}</span>
                   </p>
                 )}
+                {a.status === "done" && !past && (() => { const f = follows[a.link?.match(/^\/projects\/([0-9a-f-]{36})$/)?.[1] ?? ""]; return f ? <FollowCard f={f} onDone={async (err) => { await load(); if (err) setError(err); router.refresh(); }} /> : null; })()}
               </div>
             ))}
           </div>
