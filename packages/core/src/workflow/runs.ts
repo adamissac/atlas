@@ -105,3 +105,26 @@ export async function resumeAllOutreach(sql: Sql, workspaceId: string) {
   await sql`update workspaces set outreach_paused = false where id = ${workspaceId}`;
   await emitEvent(sql, { workspaceId, type: "workspace.resumed", message: "Outreach resumed" });
 }
+
+/**
+ * Research that ran blind (its AI had no web search: several turns, not one search, nothing found) is started again once,
+ * on a worker whose code has the fix. Only research restarts: every email still waits for the owner's OK. Each blind run
+ * is restarted at most once (marked on the run), and only within a day of it ending.
+ */
+export async function restartBlindRuns(sql: Sql) {
+  const runs = await sql<{ id: string; workspace_id: string; project_id: string }[]>`
+    select r.id, r.workspace_id, r.project_id from ai_runs r join projects p on p.id = r.project_id
+    where r.status in ('completed', 'paused', 'failed') and coalesce(r.ended_at, r.created_at) > now() - interval '24 hours'
+      and not (r.checkpoint ? 'restarted_after_blind') and p.status not in ('archived', 'draft')
+      and r.id = (select r2.id from ai_runs r2 where r2.project_id = r.project_id order by r2.created_at desc limit 1)
+      and (select count(*) from usage_records u where u.run_id = r.id) >= 3
+      and not exists (select 1 from usage_records u where u.run_id = r.id and u.tool_calls > 0)
+      and not exists (select 1 from research_items i where i.run_id = r.id)
+      and not exists (select 1 from project_candidates c where c.project_id = r.project_id and c.created_at >= r.created_at)`;
+  for (const r of runs) {
+    await sql`update ai_runs set checkpoint = checkpoint || '{"restarted_after_blind": true}'::jsonb where id = ${r.id}`;
+    await startProject(sql, r.workspace_id, r.project_id);
+    await emitEvent(sql, { workspaceId: r.workspace_id, projectId: r.project_id, type: "project.restarted", message: "Started again: the last run's AI couldn't search the web, and that is fixed." });
+  }
+  return runs.length;
+}
