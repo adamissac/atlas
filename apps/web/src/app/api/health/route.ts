@@ -50,8 +50,8 @@ async function deepCheck(sql: core.Sql) {
     await step("settings", () => Promise.all([core.listAIConnections(tx, id), core.listEmailAccounts(tx, id), core.workerStatus(tx)]));
     await step("ask_atlas", () => tx`select id from agent_messages where workspace_id = ${id} and archived_at is null order by created_at desc limit 50`);
     // Mail: is a mailbox connected, when did it last sync, is anything stuck?
-    const accounts = await tx<{ status: string; last_error: string | null; synced: Date | null; sync_error: string | null }[]>`
-      select a.status, a.last_error, greatest(s.last_incremental_at, s.last_full_sync_at) as synced, s.error as sync_error
+    const accounts = await tx<{ status: string; last_error: string | null; synced: Date | null; sync_error: string | null; checks: core.MailCheck[] }[]>`
+      select a.status, a.last_error, greatest(s.last_incremental_at, s.last_full_sync_at) as synced, s.error as sync_error, coalesce(s.recent_checks, '[]'::jsonb) as checks
       from email_accounts a left join email_sync_state s on s.account_id = a.id where a.workspace_id = ${id}`;
     const [ob] = await tx<{ queued: number; failed: number; uncertain: number; sent_24h: number }[]>`
       select count(*) filter (where status in ('pending', 'in_progress'))::int as queued, count(*) filter (where status = 'failed')::int as failed,
@@ -65,6 +65,9 @@ async function deepCheck(sql: core.Sql) {
       minutes_since_sync: accounts.length ? Math.round((Date.now() - Math.max(0, ...accounts.map((a) => a.synced?.getTime() ?? 0))) / 60000) : null,
       sync_errors: accounts.filter((a) => a.sync_error || a.last_error).length,
       outbox: ob,
+      // The last few checks, numbers only: proof that mail is really being read (looked at / kept about projects / failed).
+      last_checks: accounts.flatMap((a) => a.checks).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 5)
+        .map((c) => ({ minutes_ago: Math.round((Date.now() - Date.parse(c.at)) / 60000), full: c.full, looked: c.looked, kept: c.stored, failed: !!c.error })),
     };
     throw ROLLBACK;
   }).catch((e) => { if (e !== ROLLBACK) throw e; });
