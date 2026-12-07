@@ -77,3 +77,14 @@ describe("one reply per question", () => {
     expect(await insert()).toHaveLength(0);
   });
 });
+
+describe("Codex tool guard", () => {
+  it("lets Codex list its (switched-off) tool servers, and still stops everything else", async () => {
+    const { harmlessLookup } = await import("../src/ai/codex");
+    expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "list_mcp_resources" })).toBe(true);
+    expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "list_mcp_resource_templates" })).toBe(true);
+    expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "read_mcp_resource" })).toBe(false);
+    expect(harmlessLookup({ type: "mcp_tool_call", server: "github", tool: "list_mcp_resources" })).toBe(false);
+    expect(harmlessLookup({ type: "command_execution" })).toBe(false);
+  });
+});

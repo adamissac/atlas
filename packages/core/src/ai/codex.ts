@@ -38,6 +38,15 @@ export function codexEnv(src: NodeJS.ProcessEnv = process.env) {
 }
 
 /** Codex tools Atlas never needs for research. Web search stays on. */
+/**
+ * Codex's own built-in lookups that only list which tool servers exist. Every server is switched off for Atlas's runs, so they
+ * return nothing and touch nothing; the model calls them on its own, and stopping the turn for them failed every research step.
+ * Reading a resource, or any other tool, is still stopped.
+ */
+export function harmlessLookup(item: { type: string; server?: string; tool?: string }) {
+  return item.type === "mcp_tool_call" && item.server === "codex" && (item.tool === "list_mcp_resources" || item.tool === "list_mcp_resource_templates");
+}
+
 const BLOCKED = "The agent tried to run a local command or tool; the turn was stopped.";
 const NO_TOOLS = "IMPORTANT: You have no shell, no files and no tools here. Do not run commands, read or write files, or call any tool. Use web search only, then answer with the JSON.";
 
@@ -203,7 +212,7 @@ export class CodexLocalProvider implements AIProvider {
       req.signal?.addEventListener("abort", () => guard.abort(), { once: true });
       const { events } = await thread.runStreamed(prompt, { outputSchema: req.schema, signal: guard.signal });
       for await (const ev of events) {
-        if (ev.type === "item.started" && ["command_execution", "mcp_tool_call", "file_change"].includes(ev.item.type)) {
+        if (ev.type === "item.started" && ["command_execution", "mcp_tool_call", "file_change"].includes(ev.item.type) && !harmlessLookup(ev.item)) {
           guard.abort();
           await req.onEvent?.({ type: "security.blocked", message: `Stopped the agent: it tried to use a ${ev.item.type.replace(/_/g, " ")}${ev.item.type === "mcp_tool_call" ? ` (${ev.item.server}.${ev.item.tool})` : ""}, which research turns are not allowed to do.` });
           throw new AIProviderError(BLOCKED, "other");
@@ -214,6 +223,7 @@ export class CodexLocalProvider implements AIProvider {
           if (it.type === "agent_message") finalText = it.text;
           else if (it.type === "web_search") { toolCalls++; await req.onEvent?.({ type: "tool.web_search", message: `Web search: ${it.query}` }); }
           else if (it.type === "command_execution") { toolCalls++; await req.onEvent?.({ type: "tool.command", message: `Command: ${it.command.slice(0, 160)}`, metadata: { status: it.status, exit: it.exit_code } }); }
+          else if (it.type === "mcp_tool_call" && harmlessLookup(it)) { /* Codex listing its (switched-off) tool servers: nothing to show */ }
           else if (it.type === "mcp_tool_call") { toolCalls++; await req.onEvent?.({ type: "tool.mcp", message: `Tool ${it.server}.${it.tool}`, metadata: { status: it.status } }); }
           else if (it.type === "todo_list") await req.onEvent?.({ type: "agent.plan", message: it.items.map((t) => `${t.completed ? "✓" : "•"} ${t.text}`).join("\n").slice(0, 600) });
           else if (it.type === "error") await req.onEvent?.({ type: "agent.error", message: it.message.slice(0, 300) });
