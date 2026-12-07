@@ -89,6 +89,21 @@ async function deepCheck(sql: core.Sql) {
     out.ai_blocked_24h = (await tx<{ message: string; at: Date }[]>`select message, created_at as at from agent_events
       where workspace_id = ${id} and type = 'security.blocked' and created_at > now() - interval '24 hours' order by created_at desc limit 5`)
       .map((e) => ({ minutes_ago: Math.round((Date.now() - e.at.getTime()) / 60000), what: e.message.replace(/^Stopped the agent: it tried to use an? /, "").replace(/, which.*$/, "").slice(0, 120) }));
+    // The latest research run: did the AI actually search the web, and what did it say it found?
+    const [run] = await tx<{ id: string; status: string; step: number | null; summary: string | null; created_at: Date }[]>`
+      select id, status, (checkpoint->>'step')::int as step, left(checkpoint->>'last_summary', 400) as summary, created_at
+      from ai_runs where workspace_id = ${id} order by created_at desc limit 1`;
+    if (run) {
+      const [ev] = await tx<{ searches: number; steps: number; results: number; rejected: number; model_errors: number }[]>`
+        select count(*) filter (where type = 'tool.web_search')::int as searches, count(*) filter (where type = 'research.started')::int as steps,
+          count(*) filter (where type = 'research.result' and message ~ '^(Verified|Found)')::int as results,
+          count(*) filter (where type = 'research.candidate_rejected')::int as rejected, count(*) filter (where type = 'agent.error')::int as model_errors
+        from agent_events where workspace_id = ${id} and run_id = ${run.id}`;
+      const [ai] = await tx<{ n: number; avg_s: number | null; tools: number; model: string | null; provider: string | null; out_tokens: number | null }[]>`
+        select count(*)::int as n, round(avg(duration_ms) / 1000)::int as avg_s, coalesce(sum(tool_calls), 0)::int as tools, max(model) as model,
+          max(provider) as provider, round(avg(output_tokens))::int as out_tokens from usage_records where run_id = ${run.id}`;
+      out.last_run = { status: run.status, minutes_ago: Math.round((Date.now() - run.created_at.getTime()) / 60000), step: run.step, ...ev, ai_turns: ai, model_summary: run.summary };
+    }
     throw ROLLBACK;
   }).catch((e) => { if (e !== ROLLBACK) throw e; });
   return out;
