@@ -149,6 +149,7 @@ export class SimulatedProvider implements AIProvider {
       const focus = last.match(/focus (?:more )?on (.+?)(?:\s+and\s+(?:don'?t|never)\b.*)?$/i);
       const actions =
         focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
+        : /\b(nicer|keep the question)\b/i.test(last) && !/all (the )?(unsent|drafts)/i.test(last) ? [act("revise_draft", last)] // an edit to this email, "dont mention" and all
         : /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /shorter|rewrite|less formal/i.test(last) ? [act("revise_draft", last)]

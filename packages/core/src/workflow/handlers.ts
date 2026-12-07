@@ -11,6 +11,7 @@ import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
 import { assembleContext, emailGuide, resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
+import { exclusionsIn } from "../domain/quality";
 import { getAgentProfileContext } from "../domain/profile";
 import { getProject } from "../domain/projects";
 import { normalizeEmail } from "../domain/normalize";
@@ -128,7 +129,7 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const problems = await verifyAttachments(sql, attachments);
   const validation = validateDraftContent({
     to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
-    attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
+    attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: [...ctx.used.never, ...exclusionsIn(instructions)],
     lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...(current.generated_by === "user" ? [current.body_text] : [])], researchSources: claims.map((c) => c.claim),
   });
   try {

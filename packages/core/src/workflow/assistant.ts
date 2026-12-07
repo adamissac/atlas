@@ -12,7 +12,7 @@ import { getCurrentPrompt, getProject, listProjects, updateProject, type Project
 import { emitEvent } from "../domain/events";
 import { resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
-import { keywords } from "../domain/quality";
+import { exclusionsIn, keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
 import { warmPaths } from "../domain/contacts";
 import { replyInsight, waitsOnYou } from "../domain/stats";
@@ -259,6 +259,13 @@ function inTheirWords(text: string, said: string, keepNegation = true) {
   return want.length > 0 && want.every((w) => have.has(w)) && (!keepNegation || no(text) === no(said));
 }
 
+/** A rewrite request as the model put it, plus anything the user said to leave out that it dropped ("dont mention my GPA"). */
+function withTheirExclusions(text: string, said: string) {
+  const have = exclusionsIn(text).map((x) => x.toLowerCase());
+  const missing = exclusionsIn(said).filter((x) => !have.includes(x.toLowerCase()) && !text.toLowerCase().includes(x.toLowerCase()));
+  return missing.length ? `${text} Don't mention ${missing.join(", ")}.` : text;
+}
+
 /** Checks one requested action against the workspace and returns a plan for it. Throws, in the user's language, when it cannot be done. */
 async function plan(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext, turn: Turn): Promise<Plan> {
   const text = (a.text ?? "").trim();
@@ -322,7 +329,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         summary: `Rewrite the email to ${d.current.to_email}: ${text}`,
         pin: `${d.draft.id}@${d.current.version}`,
         run: async () => {
-          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text, baseVersion: d.current.version }, priority: 5 });
+          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: withTheirExclusions(text, turn.said), baseVersion: d.current.version }, priority: 5 });
           return { result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
         },
       };
@@ -337,7 +344,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         ask: true,
         pin: drafts.map((d) => d.id).sort().join(","),
         run: async () => {
-          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text, baseVersion: d.current_version }, priority: 6 });
+          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: withTheirExclusions(text, turn.said), baseVersion: d.current_version }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
         },
       };

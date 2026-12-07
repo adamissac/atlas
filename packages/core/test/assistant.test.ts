@@ -426,6 +426,18 @@ describe("Ask Atlas", () => {
     expect(d.current_version).toBe(2);
     expect((await sql`select 1 from email_approvals where draft_id = ${draft} and revoked_at is null`).length).toBe(0);
   });
+  it("an informal ask with a 'dont mention' is a new version checked against what they said to leave out", async () => {
+    const [{ current_version: before }] = await sql`select current_version from email_drafts where id = ${draft}`;
+    await ask("make it nicer n keep the question, add that im happy to read papers, dont mention my GPA", { draftId: draft });
+    const [a] = await lastActions();
+    expect([a.type, a.status]).toEqual(["revise_draft", "done"]);
+    const [job] = await sql`select payload from workflow_jobs where type = 'draft.regenerate' and status = 'queued' order by created_at desc limit 1`;
+    expect(job.payload.baseVersion).toBe(before);
+    await drain(["draft.regenerate"]);
+    const [v] = await sql`select v.version, v.validation from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${draft}`;
+    expect(v.version).toBe(before + 1);
+    expect(v.validation.checks.find((c: { name: string }) => c.name === "Never mention")?.status).toBe("pass");
+  });
   it("a rewrite that finishes after the person edited the email does not overwrite their edit", async () => {
     const [{ current_version: base }] = await sql`select current_version from email_drafts where id = ${draft}`;
     await ask("make this shorter n less formal pls", { draftId: draft });

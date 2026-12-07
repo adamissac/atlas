@@ -182,3 +182,17 @@ export function checkStatements(text: string, o: { aboutUser: string[]; sources:
   }
   return { fail: [...new Set(fail)], warn: [...new Set(warn)] };
 }
+
+/**
+ * The things a one-off request says to leave out ("make it nicer n dont mention my GPA" → ["my GPA"]), so the rewrite
+ * is checked against them like a saved never-mention rule. Informal spelling is normal.
+ */
+export function exclusionsIn(request: string): string[] {
+  const out: string[] = [];
+  const re = /\b(?:don'?t|dont|do not|never|no need to|please don'?t|stop)\s+(?:mention(?:ing)?|bring(?:ing)? up|includ(?:e|ing)|talk(?:ing)? about|say(?:ing)? anything about|reference)\s+(.+?)(?=\s*(?:[,.;!\n]|\b(?:and|but|n|plus)\s+(?:make|add|keep|say|use|be|mention|ask|remove|cut)\b|$))/gi;
+  for (const m of request.matchAll(re)) {
+    const thing = m[1].replace(/^(anything about|the fact that|that)\s+/i, "").trim();
+    if (thing && thing.split(/\s+/).length <= 8) out.push(thing);
+  }
+  return out;
+}

@@ -282,10 +282,10 @@ describe("what an email is for, and how it ends", () => {
 
 describe("the email rubric catches structural mistakes", async () => {
   const { checkEmail } = await import("../src/domain/email-rubric");
-  const s = {
-    id: "t", kind: "initial" as const, purpose: "research_position" as const, ask: "email her about undergrad research",
+  const s: import("../src/domain/email-rubric").EmailScenario = {
+    id: "t", kind: "initial", purpose: "research_position", ask: "email her about undergrad research",
     recipient: { name: "Dr. Example" }, paper: { title: "Hints Within Tutoring Systems", summary: "Compares 3 hint schedules." },
-    facts: ["Ran 12 user-study sessions"], never: ["GPA"], signature: "Jordan Lee", words: [40, 200] as [number, number],
+    facts: ["Ran 12 user-study sessions"], never: ["GPA"], signature: "Jordan Lee", words: [40, 200],
   };
   const good = `Dear Dr. Example,\n\nI read “Hints Within Tutoring Systems” and wondered how the 3 hint schedules behave for students who rarely ask for help. Does the on-demand schedule still help them?\n\nI ran 12 user-study sessions in an HCI lab and would love to contribute to undergraduate research in your group. If there is no opening, any advice on how to get involved would mean a lot.\n\nThank you so much for your time!\n\nBest regards,\nJordan Lee`;
   const failing = (e: string, sc = s) => checkEmail({ subject: "Question", body: e }, sc).filter((c) => !c.pass).map((c) => c.name);
@@ -299,7 +299,19 @@ describe("the email rubric catches structural mistakes", async () => {
     expect(failing(good, { ...s, purpose: "discussion" })).toContain("No job/position ask");
   });
   it("a thank-you without a paper must not drag one in", () => {
-    const r = { ...s, kind: "reply" as const, purpose: "" as const, paper: undefined, words: [5, 80] as [number, number] };
+    const r: typeof s = { ...s, kind: "reply", purpose: "", paper: undefined, words: [5, 80] };
     expect(failing("Thanks so much for the call today, and for taking time to talk about your paper.\n\nBest,\nJordan Lee", r)).toContain("No paper forced in");
+  });
+});
+
+describe("leaving things out, said in passing", async () => {
+  const { exclusionsIn, exclusionHits } = await import("../src/domain/quality");
+  it("finds what a one-off request says not to mention", () => {
+    expect(exclusionsIn("make it nicer n keep the question, add that im happy to read papers, dont mention my GPA")).toEqual(["my GPA"]);
+    expect(exclusionsIn("shorter. don't bring up the internship and make it warmer")).toEqual(["the internship"]);
+    expect(exclusionsIn("make it warmer")).toEqual([]);
+  });
+  it("and the rewrite is checked against it", () => {
+    expect(exclusionHits("I have a 3.9 GPA and love research.", exclusionsIn("dont mention my GPA"))).toEqual(["my GPA"]);
   });
 });
