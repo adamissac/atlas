@@ -48,10 +48,15 @@ export function harmlessLookup(item: { type: string; server?: string; tool?: str
 }
 
 /**
- * No model is forced: Codex uses the plan's default (gpt-5.5 is refused for ChatGPT accounts). See planModelCatalog for how
- * those models get web search. A model set on the project still wins.
+ * The model Atlas asks the ChatGPT plan for when the project names none: the cheapest one Codex lists ("Fast and affordable
+ * model for easier tasks"), with light reasoning, so research doesn't eat the plan's usage. The owner asked for this.
+ * If the plan refuses it (a listed model can still be refused: gpt-5.5 was), Atlas falls back to the plan's own default,
+ * once per process, on the same plan: no other billing. A model set on the project still wins.
  */
-export const CODEX_DEFAULT_MODEL: string | undefined = undefined;
+export const CODEX_DEFAULT_MODEL: string | undefined = "gpt-6-luna";
+export const CODEX_DEFAULT_EFFORT = "low" as const;
+let defaultRefused = false;
+const isModelRefused = (e: unknown) => /model is not supported|model_not_found|does not exist|not available/i.test((e as Error)?.message ?? "");
 
 /**
  * The plan's models ship as "code_mode_only" + "responses lite": their tools run inside Codex's code runner, and web search is
@@ -214,6 +219,11 @@ export class CodexLocalProvider implements AIProvider {
     try {
       return await this.executeOnce(req);
     } catch (e) {
+      if (!req.model && !defaultRefused && CODEX_DEFAULT_MODEL && isModelRefused(e) && !req.signal?.aborted) {
+        defaultRefused = true; // the plan's own default from now on
+        await req.onEvent?.({ type: "agent.retry", message: `Your plan doesn't offer ${CODEX_DEFAULT_MODEL}; using its default model instead.` });
+        return this.execute(req);
+      }
       if (!(e instanceof AIProviderError && e.message === BLOCKED) || req.signal?.aborted) throw e;
       await req.onEvent?.({ type: "agent.retry", message: "Trying that step again, web search only." });
       return this.executeOnce({ ...req, sessionId: undefined, instructions: `${req.instructions}\n\n${NO_TOOLS}` });
@@ -240,13 +250,13 @@ export class CodexLocalProvider implements AIProvider {
     const workingDirectory = join(this.workdirRoot, "projects", scratch);
     mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
     const opts = {
-      model: req.model || CODEX_DEFAULT_MODEL,
+      model: req.model || (defaultRefused ? undefined : CODEX_DEFAULT_MODEL),
       sandboxMode: "read-only" as const,
       approvalPolicy: "never" as const,
       workingDirectory,
       skipGitRepoCheck: true,
       webSearchMode: (req.webSearch ? "live" : "disabled") as "live" | "disabled",
-      modelReasoningEffort: req.reasoningEffort,
+      modelReasoningEffort: req.model ? req.reasoningEffort : CODEX_DEFAULT_EFFORT, // cheap unless the project picked its own model
     };
     const thread = req.sessionId ? codex.resumeThread(req.sessionId, opts) : codex.startThread(opts);
     const prompt = `${req.instructions}\n\n---\n\n${req.input}\n\nRespond ONLY with JSON matching the provided output schema.`;
@@ -295,7 +305,7 @@ export class CodexLocalProvider implements AIProvider {
     } catch {
       throw new AIProviderError("Codex did not return valid structured output", "bad_output");
     }
-    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || CODEX_DEFAULT_MODEL || "chatgpt-plan-default", usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
+    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || (defaultRefused ? undefined : CODEX_DEFAULT_MODEL) || "chatgpt-plan-default", usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
   }
 }
 

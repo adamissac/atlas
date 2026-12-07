@@ -2,6 +2,9 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): Owner: don't burn plan usage. Default Codex model is now gpt-6-luna ("Fast and affordable")
+  with low reasoning when the project names no model; if the plan refuses it, Atlas falls back to the plan's default (same
+  plan, no other billing) and says so in the steps.
 - 2026-12-07 (cloud session): **Web search works on the ChatGPT plan** (live, Mac on bdada7b): the robotics run made real
   searches and read real postings (Michigan SURE / UROP dates and deadlines). Project Overview now shows the same live line
   as the chat: "Working… N web searches · N found · N emails waiting · N sent", opening to the real steps, refreshing itself.
