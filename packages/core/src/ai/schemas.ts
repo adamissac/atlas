@@ -149,6 +149,7 @@ export const BriefSchemaJson = obj({
   how_many: { type: ["number", "null"], description: "how many results the user asked for, if they said" },
   tone: { ...nstr, description: "how emails should sound, if the user said (e.g. 'very warm and friendly')" },
   email_length: { ...nstr, description: "only if the user said how long emails should be: a word range such as '60-110 words' for short, '150-220 words' for normal; otherwise null" },
+  email_purpose: { type: ["string", "null"], enum: ["research_position", "discussion", "job", "networking", "other", null], description: "outreach only: what the emails are for. research_position = they want to get involved in the person's research (asking about undergrad research, joining a lab); discussion = only to discuss or ask about the person's work, no request for a position; job = a job, internship or role; networking = advice or a chat to learn; other = anything else. null if not outreach" },
   instructions: { ...str, description: "clear working instructions for the research/writing agent, written from the user's request and the matching past project if they referred to one" },
   based_on_project_id: { ...nstr, description: "id of the past project this one copies from, if the user referred to earlier work" },
   assumptions: { type: "array", items: str, description: "things you decided that the user did not say, each in a few plain words" },
@@ -159,7 +160,8 @@ export const BriefSchemaJson = obj({
 export const BriefZ = z.object({
   title: z.string().min(1).max(200), workflow: z.enum(["outreach", "research", "opportunities"]), objective: z.string().min(1).max(5000),
   looking_for: z.string().nullable(), where: z.string().nullable(), topics: z.string().nullable(), exclude: z.string().nullable(),
-  how_many: z.number().nullable(), tone: z.string().nullable(), email_length: z.string().max(100).nullable().optional(), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
+  how_many: z.number().nullable(), tone: z.string().nullable(), email_length: z.string().max(100).nullable().optional(),
+  email_purpose: z.enum(["research_position", "discussion", "job", "networking", "other"]).nullable().optional().catch(null), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
   assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
   attach_resume: z.boolean().optional().default(false), start_now: z.boolean().optional().default(false),
 });

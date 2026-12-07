@@ -42,9 +42,8 @@ pnpm lint             # oxlint
 ## Invariants: do not break
 
 1. **No email leaves without approval** of the exact `draft_versions` row (`email_approvals` is bound to version + content hash). Editing creates a new version.
-   The one exception is the owner's own per-project switch "Send without asking" (`email_config.auto_send`, off by default):
-   `workflow/autosend.ts` then approves, on the owner's behalf, an email Atlas wrote only when every check passed with no warning,
-   and sends it through `requestSend` (limits, do-not-contact, pause all apply). Replies never go this way. Don't widen it.
+   "Send without asking" (`email_config.auto_send`) is PAUSED since the email-first pass (Dec 2026): `workflow/autosend.ts`
+   approves and queues nothing; a project that had it on keeps the setting and its emails wait. Bringing it back needs the owner's explicit decision.
 2. **Sending goes through `outbox_jobs` only** (`requestSend` → `processOutbox`). Never call a provider's `send` elsewhere. Ambiguous results become `uncertain` and are reconciled by Message-ID before any retry.
 3. **Duplicate prevention:** run `checkDuplicateOutreach` before initial drafts and sends. Keep the partial unique index `email_drafts_one_initial_per_recipient`.
 4. **Never switch AI providers automatically**, and never invent usage limits or remaining quota. Paid API use requires a key plus a budget.

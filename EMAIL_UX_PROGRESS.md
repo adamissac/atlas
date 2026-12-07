@@ -1,0 +1,84 @@
+# Email-first pass — progress (December 7, 2026)
+
+Source: the owner's handoff (`START_CLAUDE_HERE.md`, `EMAIL_FIRST_UX_AUDIT.md`, `DESIGN_GUARDRAILS.md`, private email
+examples). Branch `claude/brave-heisenberg-lkm53e`, PR into `remediation`.
+
+How things were checked:
+- **Unit**: vitest in `packages/core` against a local Postgres. 286 tests.
+- **e2e**: `pnpm e2e`, a real browser on the local `atlas_e2e` database, with simulated AI and a simulated mailbox. All 17
+  stages pass.
+- **Demo**: `pnpm demo`, a fictional workspace on the local `atlas_demo` database. I drove it with Playwright scripts:
+  edit, save, ask for changes, previous/next, approve, Send and Skip. Send went to the simulated mailbox, which cannot send.
+- **Screens**: `scripts/screens.mjs`.
+  - Before set: `docs/screens/before`. After set: `docs/screens/after`.
+  - Both sets cover 1440, 1024 and 390 px, light and dark.
+  - 1280 and 768 px were checked for sideways scrolling (none) but not committed.
+
+Not done in this pass:
+- No real AI call.
+- No real Gmail.
+- No real email sent.
+- No production change.
+
+## Writing (the owner's style, without a template)
+
+| Item | State | Evidence |
+|---|---|---|
+| B02: no rigid global rules. The purpose decides the shape. | Done | `emailGuide({kind, purpose})` in `domain/prompt.ts`:<br>• common honesty rules<br>• separate guidance for first emails, follow-ups, replies and intro asks<br>• a purpose guide for each of research_position, discussion, job, networking and other<br>Unit tests. |
+| B01: the purpose is typed and inferred. | Part | `email_config.purpose`:<br>• `guessPurpose` sets it from the request<br>• the AI reading can change it, but only while it is still Atlas's own guess<br>Not done: no soft-ask, relationship-stage or audience fields. |
+| Paper depth plus the owner's earlier style: background, eagerness, reading papers and attending meetings, a low-pressure ask with an advice fallback, gratitude | Part | It is in the research_position purpose guide, worded as style, not as facts.<br>The private examples are not in any prompt or fixture.<br>Whether real output reads well is unrated (see B18). |
+| B03: one signature, from one place | Done | Order: `resolveSignature` takes the project, then the profile, then the sender name.<br>`signOff` removes a sign-off or name the model wrote, then adds the signature once. Replies get "Best,".<br>Used by:<br>• first emails<br>• rewrites<br>• follow-ups<br>• intro asks<br>• chat replies<br>Unit tests. The demo email ends with "Best regards, Sam Rivera" exactly once. |
+| B16: follow-ups | Part | Uses the follow-up guide and the number of days since sending; 40–120 words.<br>Not done: no new-information hook. |
+
+## Sending safety
+
+| Item | State | Evidence |
+|---|---|---|
+| B10: auto-send | Done (paused) | `autosend.ts` approves and queues nothing. A project that had it on keeps the setting; its emails wait, with a one-time note in Activity. The switch is gone from Instructions. Unit tests; e2e stage "send without asking is paused". |
+| B09 / F07: Send is bound to the version and mailbox shown | Done | `sendThisVersion`:<br>• refuses if the email changed since it was shown<br>• refuses if the mailbox is not the one shown<br>• `requestSend` re-checks `expectedVersion`<br>Attachment names are part of the content hash. The worker re-checks the approval.<br>Not done: the sender's address is not in the hash; it is bound by account id instead. |
+| B13: honest check state | Done | A missing check is "Not checked yet" and can't be sent. The count says how many checks passed. Problems show above the actions. |
+| B08: a rewrite never overwrites a newer edit | Done | Compare-and-swap on the base version. A late rewrite is kept as a suggestion with "Use the rewrite instead". Unit tests, including the conflict case. |
+| Skip is bound to the version shown | Done | Unit test. |
+| B11 / B12: mailbox coverage, and outbox fencing against Gmail-side edits | No | Not touched in this pass. |
+
+## The email workspace (one editor everywhere)
+
+| Item | State | Evidence |
+|---|---|---|
+| F05: From, To and Subject; edit in place | Done | `components/email-editor.tsx`, used by Inbox and the project person page.<br>• The subject and body are edited directly, with no folds.<br>• Save appears only when the text changed.<br>• While there are unsaved edits, Send is replaced by Save, so what is sent is always the saved version on screen.<br>• A newer version that arrives mid-edit never overwrites the edit, and saving it is refused.<br>• Leaving the page with unsaved text warns. |
+| F05: ask for changes | Done | An always-visible box. "Atlas is rewriting…" shows while the job runs; the page refreshes itself until the new version is there. Demo walkthrough; e2e. |
+| F06: one primary action | Done | **Send…** opens a confirmation listing From, To, Subject and attachments.<br>Secondary actions: Approve for later, Save to Gmail drafts, Skip (with an optional reason).<br>No key sends. |
+| F04: previous/next and auto-advance | Done | "2 of 5" with arrows, plus j/k.<br>After Send, Approve or Skip, the next email opens.<br>The list order stays put while you review.<br>Demo walkthrough: advanced after Approve, Send and Skip. |
+| Sticky action bar | Done | Sticky at the bottom (above the phone bar on phones). |
+| Ask Atlas no longer squeezes the email | Done | The review list collapses based on the content width, not the window width. With Ask Atlas open at 1440 px, the email gets the full column, with previous/next. Screenshot `review-with-ask-1440-*.png`. |
+| Phones | Done | The first email opens directly; the list is one tap away. The subject wraps. No sideways scrolling at 390 px. |
+| Sources, history | Done | "Why this person" is open by default. "Every check" and "Version history" (diff plus earlier versions) are folded. |
+| Bug found: browsers post line breaks as `\r\n` | Fixed | A saved email differed from what was typed, so the editor stayed "edited". The server now normalizes line breaks. |
+| Attachments: change from the editor | No | Shown and openable, but not changeable here. |
+| Undo to an earlier version in one click | No | Earlier versions are readable; restoring one means copying it. |
+
+## Project, Home, Ask Atlas
+
+| Item | State | Evidence |
+|---|---|---|
+| F01: the project overview leads with outcomes | Done | Order:<br>1. the next step, with a primary "Review emails"<br>2. counts: ready, sent, replied, people found<br>3. "N people you had already emailed were left out"<br>4. "Ready for you" (up to 6, each opening the editor)<br>5. "Latest replies"<br>"What Atlas understood" is folded, and open only while new or asking a question. Activity is folded. |
+| F02: one activity surface | Part | The separate Activity column is gone; it is folded at the bottom. The one-line run summary in the next-step card stays. |
+| F08: counts | Part | "Ready for your OK" includes approved-but-unsent emails.<br>Not done: "Replied" still counts any inbound thread (auto-replies included). |
+| F11: Home | Part | "No résumé yet" no longer shows when a résumé file or confirmed experience exists, and the wording is softer. |
+| F13: natural edits in chat | Done | "make it nicer n keep the question, add that im happy to read papers, dont mention my GPA" becomes a rewrite of that exact version. A "dont mention" said in passing is kept even if the model's paraphrase dropped it, and the rewrite is checked against it ("Never mention"). Unit and integration tests. |
+| B15: standalone email and replies without a project | **Blocked** | Drafts, sends and the outbox all require a project (`project_id not null` in 3 tables, more than 80 queries join on it). Making it optional needs a migration. A new migration stops the live site until it is applied (the schema guard), and the handoff says no production migration without review. Proposed design: make `project_id` nullable on `email_drafts`, `sent_messages` and `outbox_jobs`; give each draft its own `account_id`; switch joins to left joins; keep every approval and outbox rule. Needs the owner's OK to schedule the migration. |
+| F03, F09, F10, F12 (resizable panel), F14–F17 | No / Part | Not in this pass, except where noted above. |
+
+## Quality
+
+| Item | State | Evidence |
+|---|---|---|
+| B18: eval suite | Part | `pnpm eval:email` (`scripts/eval-email-quality.mts`):<br>• 10 fictional cases: research position with a paper; a messy edit with "dont mention my GPA"; a paper discussion only; a recruiter; an intro ask; a follow-up; a meeting yes; a thank-you; an extension request; a lab with no paper<br>• the same guidance and sign-off as the app<br>• mechanical checks (`domain/email-rubric.ts`, unit-tested): one signature, one sign-off, length, filler, names the work, asks a question, an ask that fits the purpose, an advice fallback, no forced paper, no invented numbers, leaves out what was excluded<br>• a blind 1–5 rating sheet<br>The simulated writer only checks the plumbing (4 checks fail on its canned text, as they should). |
+| Real-model run of the eval | **Blocked** | Needs the ChatGPT plan on the owner's Mac (`EVAL_PROVIDER=codex_local pnpm eval:email`) or an API key with explicit paid consent. Not run. |
+| B14: human quality review | **Blocked** | Needs the owner to rate the sheet. No email has been rated by the owner. |
+
+## For the owner
+
+- To use the new writing on the Mac, the worker must update. It does this by itself when GitHub is newer; or run `./atlas restart`.
+- No migration in this pass, so the live database needs nothing.
+- To judge the writing, run `EVAL_PROVIDER=codex_local pnpm eval:email` on the Mac, then fill in the ratings in `docs/eval/email-quality.md`.

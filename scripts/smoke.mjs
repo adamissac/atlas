@@ -96,7 +96,7 @@ try {
     const started = panel.getByText(/^Started “/).first();
     await started.waitFor({ timeout: 60_000 }).catch(() => {});
     check("Ask Atlas starts a project from one message", await started.isVisible().catch(() => false), (await panel.innerText()).slice(-300));
-    const send = panel.getByRole("button", { name: "Send", exact: true }).nth(1); // the first is the message box's own Send
+    const send = panel.getByRole("button", { name: "Send…", exact: true }).first(); // an email's own Send (the message box's is "Send")
     await send.waitFor({ timeout: 180_000 }).catch(() => {});
     check("its emails show up in the chat with Send", await send.isVisible().catch(() => false), (await panel.innerText()).slice(-400));
     if (process.env.SMOKE_SHOT) await panel.screenshot({ path: process.env.SMOKE_SHOT }).catch(() => {});

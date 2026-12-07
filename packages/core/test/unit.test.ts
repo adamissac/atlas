@@ -234,3 +234,84 @@ describe("Codex CLI sign-in on a machine with its own MCP servers", () => {
     expect(userMcpServersOff(home)).toEqual({ node_repl: { enabled: false }, "computer-use": { enabled: false }, quoted_one: { enabled: false } });
   });
 });
+
+describe("what an email is for, and how it ends", () => {
+  it("guesses the purpose from the user's own words", async () => {
+    const { guessPurpose } = await import("../src/domain/prompt");
+    expect(guessPurpose("find profs doing AI for education n ask about undergrad research")).toBe("research_position");
+    expect(guessPurpose("email labs, i want to get involved in research")).toBe("research_position");
+    expect(guessPurpose("i just want to ask them a question about their paper")).toBe("discussion");
+    expect(guessPurpose("reach out to recruiters about summer internships")).toBe("job");
+    expect(guessPurpose("coffee chats with alumni for career advice")).toBe("networking");
+    expect(guessPurpose("email people")).toBe("");
+  });
+  it("the guide changes the ask with the purpose, and never forces a paragraph order", async () => {
+    const { emailGuide } = await import("../src/domain/prompt");
+    const position = emailGuide({ purpose: "research_position" });
+    expect(position).toMatch(/learn and contribute/);
+    expect(position).toMatch(/advice on how to prepare/);
+    expect(position).toMatch(/discuss one concrete detail/); // the paper focus stays
+    const talk = emailGuide({ purpose: "discussion" });
+    expect(talk).toMatch(/Do not ask for a position/);
+    expect(talk).not.toMatch(/learn and contribute/);
+    for (const g of [position, talk, emailGuide()]) {
+      expect(g).not.toMatch(/No sentence that could be sent unchanged/);
+      expect(g).not.toMatch(/open with one specific thing/i);
+      expect(g).toMatch(/Never say or imply the user read a whole paper/);
+    }
+    const reply = emailGuide({ kind: "reply" });
+    expect(reply).toMatch(/Do not bring in papers/);
+    expect(reply).not.toMatch(/FIRST EMAIL/);
+    expect(emailGuide({ kind: "follow_up" })).toMatch(/never repeat it/);
+  });
+  it("the signature comes once, from one place, with a sign-off", async () => {
+    const { resolveSignature, signOff } = await import("../src/domain/prompt");
+    const body = "Dear Professor Lee,\n\nA question about your paper.\n\nThank you so much for your time!";
+    expect(resolveSignature({ email_config: {} }, { full_name: "Sam Rivera" })).toBe("Sam Rivera");
+    expect(resolveSignature({ email_config: { signature: "Sam\nExample State" } }, { full_name: "Sam Rivera", signature: "Other" })).toBe("Sam\nExample State");
+    expect(signOff(body, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    // A writer that added its own sign-off and name, or a rewrite of an already signed email: still exactly one.
+    expect(signOff(`${body}\n\nBest regards,\nSam Rivera`, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    expect(signOff(`${body}\n\nBest,\nSam Rivera`, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    expect(signOff(`${body}\n\nWarm regards,\nSam Rivera\nExample State`, "Warm regards,\nSam Rivera\nExample State")).toBe(`${body}\n\nWarm regards,\nSam Rivera\nExample State`);
+    expect(signOff("Sounds great, see you Thursday.", "Sam Rivera", { kind: "reply" })).toBe("Sounds great, see you Thursday.\n\nBest,\nSam Rivera");
+    expect(signOff(body, "")).toBe(body); // no name known: the body as written
+    expect(signOff(body, "Sam Rivera").match(/Sam Rivera/g)).toHaveLength(1);
+  });
+});
+
+describe("the email rubric catches structural mistakes", async () => {
+  const { checkEmail } = await import("../src/domain/email-rubric");
+  const s: import("../src/domain/email-rubric").EmailScenario = {
+    id: "t", kind: "initial", purpose: "research_position", ask: "email her about undergrad research",
+    recipient: { name: "Dr. Example" }, paper: { title: "Hints Within Tutoring Systems", summary: "Compares 3 hint schedules." },
+    facts: ["Ran 12 user-study sessions"], never: ["GPA"], signature: "Jordan Lee", words: [40, 200],
+  };
+  const good = `Dear Dr. Example,\n\nI read “Hints Within Tutoring Systems” and wondered how the 3 hint schedules behave for students who rarely ask for help. Does the on-demand schedule still help them?\n\nI ran 12 user-study sessions in an HCI lab and would love to contribute to undergraduate research in your group. If there is no opening, any advice on how to get involved would mean a lot.\n\nThank you so much for your time!\n\nBest regards,\nJordan Lee`;
+  const failing = (e: string, sc = s) => checkEmail({ subject: "Question", body: e }, sc).filter((c) => !c.pass).map((c) => c.name);
+  it("a good email passes every check", () => expect(failing(good)).toEqual([]));
+  it("two signatures, invented numbers and a forbidden fact are caught", () => {
+    expect(failing(`${good}\n\nJordan Lee`)).toContain("Signature once, at the end");
+    expect(failing(good.replace("12 user-study", "40 user-study"))).toContain("No invented numbers");
+    expect(failing(good.replace("Thank you", "My GPA is high. Thank you"))).toContain("Leaves out what they said not to mention");
+  });
+  it("a conversation about a paper must not ask for a position", () => {
+    expect(failing(good, { ...s, purpose: "discussion" })).toContain("No job/position ask");
+  });
+  it("a thank-you without a paper must not drag one in", () => {
+    const r: typeof s = { ...s, kind: "reply", purpose: "", paper: undefined, words: [5, 80] };
+    expect(failing("Thanks so much for the call today, and for taking time to talk about your paper.\n\nBest,\nJordan Lee", r)).toContain("No paper forced in");
+  });
+});
+
+describe("leaving things out, said in passing", async () => {
+  const { exclusionsIn, exclusionHits } = await import("../src/domain/quality");
+  it("finds what a one-off request says not to mention", () => {
+    expect(exclusionsIn("make it nicer n keep the question, add that im happy to read papers, dont mention my GPA")).toEqual(["my GPA"]);
+    expect(exclusionsIn("shorter. don't bring up the internship and make it warmer")).toEqual(["the internship"]);
+    expect(exclusionsIn("make it warmer")).toEqual([]);
+  });
+  it("and the rewrite is checked against it", () => {
+    expect(exclusionHits("I have a 3.9 GPA and love research.", exclusionsIn("dont mention my GPA"))).toEqual(["my GPA"]);
+  });
+});

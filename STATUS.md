@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session 01F3dz8P): Email-first pass from the owner's handoff. Auto-send paused. Send is bound to the
+  version and mailbox shown. Emails follow their purpose and are signed once. One editor everywhere (edit in place, ask for
+  changes, one Send, previous/next). Project overview leads with outcomes. A "dont mention" said in passing is honored.
+  Added a quality eval with a blind rating sheet. Blocked: standalone email (needs a reviewed migration), a real-model eval
+  run and the owner's ratings. See EMAIL_UX_PROGRESS.md.
+
 - 2026-12-07 (cloud session): The Mac never updated while research ran (it waited for an idle moment that step-after-step
   research never gives). Now, when GitHub or the database is newer, the worker stops taking new jobs, lets the one in hand
   finish, then updates (back to work after 15 min if the update failed). Live at the time: 82 searches, 13 results; an

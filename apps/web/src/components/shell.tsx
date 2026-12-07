@@ -141,7 +141,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
       )}
 
       <main className="min-w-0 flex-1 pb-20 md:pb-0">
-        <div className="mx-auto max-w-[1180px] px-4 py-5 md:px-8 md:py-7">{children}</div>
+        <div className="@container mx-auto max-w-[1180px] px-4 py-5 md:px-8 md:py-7">{children}</div>
       </main>
 
       {ask && <Suspense fallback={null}><AskAtlas projects={status.projects} onClose={() => toggleAsk(false)} /></Suspense>}

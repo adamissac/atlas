@@ -21,7 +21,8 @@ export default async function HomePage() {
   const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest, waiting] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
-    sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and is_default_resume) as resumes,
+    sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and (is_default_resume or category in ('resume', 'cv') or title ~* '(r[eé]sum[eé]|(^|[^a-z])cv([^a-z]|$))'))
+        + (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'confirmed' and section in ('experience', 'education', 'projects', 'research') and superseded_at is null) as resumes,
       (select count(*)::int from profile_facts where workspace_id = ${s.workspaceId} and status = 'pending_review') as unchecked,
       (select count(*)::int from follow_up_tasks where workspace_id = ${s.workspaceId} and status = 'pending' and due_at <= now()) as followups,
       (select coalesce(json_agg(x), '[]'::json) from (select pc.project_id, pc.contact_id, c.full_name, pc.next_action from project_contacts pc join contacts c on c.id = pc.contact_id
@@ -62,7 +63,7 @@ export default async function HomePage() {
   if (me.unchecked) todo.push({ tone: "accent", text: `${plural(me.unchecked, "fact", "facts")} about you to check before Atlas uses ${me.unchecked === 1 ? "it" : "them"}`, href: "/profile", go: "Check" });
   if (!aiOk) todo.push({ tone: "warn", text: "AI isn't connected, so nothing can be researched or written", href: "/integrations", go: "Connect" });
   if (!accounts.length) todo.push({ tone: "warn", text: "Gmail isn't connected, so emails can't be drafted or sent", href: "/integrations", go: "Connect" });
-  if (!me.resumes) todo.push({ tone: "warn", text: "No résumé yet, so emails can't mention your real work", href: "/profile", go: "Add it" });
+  if (!me.resumes) todo.push({ tone: "warn", text: "Add your résumé so Atlas can mention your real experience in emails", href: "/profile", go: "Add it" });
   if (!worker.macOnline) {
     todo.push(worker.cloudOnline
       ? { tone: "neutral", text: "Your Mac is off. Mail and sending still run; research waits for it", href: "/settings#diagnostics", go: "Details" }

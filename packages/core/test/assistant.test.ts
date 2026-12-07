@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
-import { validateDraftContent } from "../src/domain/drafts";
+import { addDraftVersion, validateDraftContent } from "../src/domain/drafts";
 import { createProjectFromBrief, interpretBriefRules, interpretProject, readUnderstanding } from "../src/domain/interpret";
 import { listMemory, remember, retrieveMemory } from "../src/domain/memory";
 import { addFact } from "../src/domain/profile";
@@ -11,7 +11,7 @@ import { exclusionHits, relevantPassages, similarity, support } from "../src/dom
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { answerAssistant, assistantThread, postAssistantMessage, resolveAssistantAction, startFreshConversation } from "../src/workflow/assistant";
 import { handleJob } from "../src/workflow/handlers";
-import { claimJob, completeJob } from "../src/workflow/queue";
+import { claimJob, completeJob, enqueue } from "../src/workflow/queue";
 import { startProject } from "../src/workflow/runs";
 import { freshDb } from "./helpers";
 
@@ -425,6 +425,45 @@ describe("Ask Atlas", () => {
     const [d] = await sql`select current_version, status from email_drafts where id = ${draft}`;
     expect(d.current_version).toBe(2);
     expect((await sql`select 1 from email_approvals where draft_id = ${draft} and revoked_at is null`).length).toBe(0);
+  });
+  it("an informal ask with a 'dont mention' is a new version checked against what they said to leave out", async () => {
+    const [{ current_version: before }] = await sql`select current_version from email_drafts where id = ${draft}`;
+    await ask("make it nicer n keep the question, add that im happy to read papers, dont mention my GPA", { draftId: draft });
+    const [a] = await lastActions();
+    expect([a.type, a.status]).toEqual(["revise_draft", "done"]);
+    const [job] = await sql`select payload from workflow_jobs where type = 'draft.regenerate' and status = 'queued' order by created_at desc limit 1`;
+    expect(job.payload.baseVersion).toBe(before);
+    await drain(["draft.regenerate"]);
+    const [v] = await sql`select v.version, v.validation from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${draft}`;
+    expect(v.version).toBe(before + 1);
+    expect(v.validation.checks.find((c: { name: string }) => c.name === "Never mention")?.status).toBe("pass");
+  });
+  it("a rewrite that finishes after the person edited the email does not overwrite their edit", async () => {
+    const [{ current_version: base }] = await sql`select current_version from email_drafts where id = ${draft}`;
+    await ask("make this shorter n less formal pls", { draftId: draft });
+    const [job] = await sql`select * from workflow_jobs where type = 'draft.regenerate' and status = 'queued' order by created_at desc limit 1`;
+    expect(job.payload.baseVersion).toBe(base); // the chat's rewrite carries the version it was asked about
+    // The person saves their own edit while Atlas is still writing.
+    const { SimulatedProvider } = await import("../src/ai/simulated");
+    const slow = new SimulatedProvider();
+    const run = slow.execute.bind(slow);
+    slow.execute = async (req) => {
+      const r = await run(req);
+      await addDraftVersion(sql, ws, draft, { subject: "Mine", body: "My own words, kept exactly. ".repeat(8), generatedBy: "user", validation: { passed: true, checks: [], validated_at: new Date().toISOString() }, baseVersion: base });
+      return r;
+    };
+    const claimed = await claimJob(sql, "t", 60, ["draft.regenerate"]);
+    await handleJob(sql, claimed!, { provider: slow });
+    await completeJob(sql, claimed!.id, "t");
+    const [d] = await sql`select d.current_version, v.subject, v.generated_by from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${draft}`;
+    expect([d.current_version, d.subject, d.generated_by]).toEqual([base + 1, "Mine", "user"]);
+    const [e] = await sql`select metadata from agent_events where type = 'draft.rewrite_conflict' order by created_at desc limit 1`;
+    expect(e.metadata.draftId).toBe(draft);
+    expect(e.metadata.body.length).toBeGreaterThan(10); // Atlas's text is kept as a suggestion, not lost
+    // A rewrite asked for an older version than the current one does nothing at all.
+    await enqueue(sql, { workspaceId: ws, projectId: project, type: "draft.regenerate", payload: { draftId: draft, instructions: "shorter", baseVersion: base } });
+    await drain(["draft.regenerate"]);
+    expect((await sql`select current_version from email_drafts where id = ${draft}`)[0].current_version).toBe(base + 1);
   });
   it("asks before changing every unsent email, and a second click does nothing", async () => {
     await ask("make all the unsent ones warmer", { projectId: project });

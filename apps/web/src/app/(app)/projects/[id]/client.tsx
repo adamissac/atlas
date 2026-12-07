@@ -74,7 +74,7 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
   accounts: { id: string; email: string; provider: string }[]; providers: { id: string; label: string }[];
 }) {
   const [p, setP] = useState(project);
-  const [autoSend, setAutoSend] = useState((project.email as Record<string, unknown>).auto_send === true);
+  const [autoSend] = useState((project.email as Record<string, unknown>).auto_send === true);
   const [targets, setTargets] = useState(Object.entries(project.targets).map(([k, v]) => `${k}: ${v}`).join("\n"));
   const e = (k: string, v: string | number) => setP({ ...p, email: { ...p.email, [k]: v } });
   const outreach = project.workflow === "outreach";
@@ -103,11 +103,9 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
             <option value="research_with_approved_outreach">Find, write, and send after I approve</option>
           </Select>
         </Field>
-        {p.exec.mode !== "research_only" && <label className="flex items-start gap-2.5 rounded-md border border-line p-3 text-[13px] md:col-span-2">
-          <input type="checkbox" className="mt-0.5" checked={autoSend} onChange={(ev) => setAutoSend(ev.target.checked)} aria-label="Send without asking" />
-          <span><span className="font-medium">Send without asking</span>
-            <span className="block text-muted">Emails that pass every check go out right away. Anything Atlas flags still waits for you. Replies always wait.</span></span>
-        </label>}</>}
+        {autoSend && <p className="rounded-md border border-line p-3 text-[13px] text-muted md:col-span-2">
+          <span className="font-medium text-fg">“Send without asking” is paused.</span> Every email waits for you to read it and press Send.
+        </p>}</>}
       </div>
 
       {outreach && <More title="Email details">

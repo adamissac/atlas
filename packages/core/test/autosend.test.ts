@@ -13,7 +13,6 @@ let user: string;
 let account: string;
 const at = new Date().toISOString();
 const clean: Validation = { passed: true, checks: [{ name: "Length", status: "pass", detail: "ok" }], validated_at: at };
-const warned: Validation = { passed: true, checks: [{ name: "Tone", status: "warn", detail: "flattery" }], validated_at: at };
 
 let k = 0;
 async function draft(project: string, validation: Validation, kind: "initial" | "follow_up" | "reply" | "intro" = "initial") {
@@ -31,7 +30,7 @@ beforeAll(async () => {
 });
 afterAll(async () => sql?.end());
 
-describe("send without asking", () => {
+describe("send without asking (paused)", () => {
   it("is off by default: the email waits", async () => {
     const p = await createProject(sql, ws, user, { title: "Default", objective: "x", master_prompt: "x", email_config: { account_id: account } as never, execution_config: { provider: "simulated" } as never });
     expect((await getProject(sql, ws, p)).email_config.auto_send).toBe(false);
@@ -40,48 +39,27 @@ describe("send without asking", () => {
     expect(await status(id)).toBe("pending_approval");
   });
 
-  it("when on, a clean email is approved for that exact version and queued through the outbox", async () => {
+  it("is paused: even with the switch on, a clean email is not approved or queued; it waits for the owner", async () => {
     const p = await project(true);
     const id = await draft(p, clean);
-    expect(await autoSendIfOn(sql, ws, id)).toBe("sent");
-    expect(await status(id)).toBe("queued");
-    const [a] = await sql`select a.approved_by, a.content_hash = v.content_hash as same from email_approvals a join draft_versions v on v.id = a.draft_version_id where a.draft_id = ${id}`;
-    expect([a.approved_by, a.same]).toEqual([user, true]);
-    expect((await sql`select 1 from outbox_jobs where draft_id = ${id} and action = 'send'`).length).toBe(1);
-    expect((await sql`select 1 from audit_logs where entity_id = ${id} and action = 'draft.auto_approved'`).length).toBe(1);
-    expect(await autoSendIfOn(sql, ws, id)).toBe("off"); // already on its way: nothing twice
-  });
-
-  it("anything with a warning still waits, and says why", async () => {
-    const p = await project(true);
-    const id = await draft(p, warned);
     expect(await autoSendIfOn(sql, ws, id)).toBe("waiting");
     expect(await status(id)).toBe("pending_approval");
-    const [e] = await sql`select message from agent_events where type = 'draft.auto_send_skipped' order by created_at desc limit 1`;
-    expect(e.message).toContain("tone needs a look");
+    expect((await sql`select 1 from email_approvals where draft_id = ${id}`).length).toBe(0);
+    expect((await sql`select 1 from outbox_jobs where draft_id = ${id}`).length).toBe(0);
+    // The setting itself is kept (nothing deleted) and the project is told once.
+    expect((await getProject(sql, ws, p)).email_config.auto_send).toBe(true);
+    await autoSendIfOn(sql, ws, await draft(p, clean));
+    expect((await sql`select 1 from agent_events where project_id = ${p} and type = 'draft.auto_send_paused'`).length).toBe(1);
   });
 
-  it("never sends a reply, and follow-ups and intro asks go like first emails", async () => {
+  it("never touches replies, follow-ups or intro asks either", async () => {
     const p = await project(true);
     expect(await autoSendIfOn(sql, ws, await draft(p, clean, "reply"))).toBe("off");
-    expect(await autoSendIfOn(sql, ws, await draft(p, clean, "intro"))).toBe("sent");
-  });
-
-  it("keeps the daily limit: over it, the email is approved but waits to be sent", async () => {
-    const p = await project(true, 1);
-    expect(await autoSendIfOn(sql, ws, await draft(p, clean))).toBe("sent");
-    const second = await draft(p, clean);
-    expect(await autoSendIfOn(sql, ws, second)).toBe("waiting");
-    expect(await status(second)).toBe("approved");
-  });
-
-  it("keeps the do-not-contact list", async () => {
-    const p = await project(true);
-    const id = await draft(p, clean);
-    const [v] = await sql`select to_email from draft_versions where draft_id = ${id}`;
-    await sql`insert into contact_suppressions (workspace_id, email_normalized, reason) values (${ws}, ${v.to_email}, 'asked not to be contacted')`;
-    expect(await autoSendIfOn(sql, ws, id)).toBe("waiting");
-    expect((await sql`select 1 from outbox_jobs where draft_id = ${id}`).length).toBe(0);
+    for (const kind of ["follow_up", "intro"] as const) {
+      const id = await draft(p, clean, kind);
+      expect(await autoSendIfOn(sql, ws, id)).toBe("waiting");
+      expect((await sql`select 1 from outbox_jobs where draft_id = ${id}`).length).toBe(0);
+    }
   });
 
   it("turning it off stops it, and a saved settings form keeps the value", async () => {

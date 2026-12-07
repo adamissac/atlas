@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
 import { linkProjectContact, upsertContact } from "../src/domain/contacts";
-import { approveDraft, createDraft, type Validation } from "../src/domain/drafts";
+import { addDraftVersion, approveDraft, createDraft, type Validation } from "../src/domain/drafts";
 import { processOutbox, requestSend } from "../src/domain/outbox";
 import { createProject } from "../src/domain/projects";
 import { connectSimulatedAccount, mailStatus } from "../src/email/accounts";
@@ -12,7 +12,7 @@ import { simulatedMailbox } from "../src/email/simulated";
 import { syncAccount } from "../src/email/sync";
 import { ProviderError, type EmailProvider } from "../src/email/types";
 import { answerAssistant, assistantThread, postAssistantMessage } from "../src/workflow/assistant";
-import { followProject, sendFromChat, skipFromChat } from "../src/workflow/follow";
+import { checkState, followProject, sendFromChat, sendThisVersion, skipFromChat } from "../src/workflow/follow";
 import { emitEvent } from "../src/domain/events";
 import { freshDb } from "./helpers";
 
@@ -125,5 +125,48 @@ describe("a project started in the chat is followed in the chat", () => {
     const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to: "cy@lab.example", subject: "Hi", body: "Hello, I read your recent paper and have a question about it. ".repeat(4), attachments: [], validation: ok, generatedBy: "ai" });
     await expect(sendFromChat(sql, ws, user, draftId, 1)).rejects.toThrow(/mailbox/);
     expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("pending_approval");
+  });
+});
+
+describe("one send, bound to what was shown", () => {
+  const body = "Hello, I read your recent paper and have a question about it. ".repeat(4);
+  const mkp = (title: string) => createProject(sql, ws, user, { title, master_prompt: "x", email_config: { account_id: account, follow_up_days: 7, daily_send_limit: 50 } as never, execution_config: { provider: "simulated" } as never });
+  const mkd = async (p: string, to: string, validation: unknown = ok) => {
+    const { contactId } = await upsertContact(sql, ws, { fullName: to, email: to });
+    await linkProjectContact(sql, p, contactId, {});
+    return (await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to, subject: "Hi", body, attachments: [], validation: validation as never, generatedBy: "ai" })).draftId;
+  };
+  it("checks that never ran are not a pass", () => {
+    expect(checkState(null)).toMatchObject({ checked: false, passed: false });
+    expect(checkState({ passed: true, checks: [] })).toMatchObject({ checked: true, passed: true });
+    expect(checkState({ passed: false, checks: [{ name: "Recipient", status: "fail", detail: "not verified" }] })).toMatchObject({ checked: true, passed: false, problems: ["not verified"] });
+  });
+  it("the chat card says which mailbox and which files, and an unchecked email is not shown as passed", async () => {
+    const p = await mkp("Card");
+    await mkd(p, "dee@lab.example", {});
+    const f = (await followProject(sql, ws, p))!;
+    expect(f.drafts[0]).toMatchObject({ from: ME, attachments: [], passed: false, checked: false });
+  });
+  it("an edit made after the page was shown stops the send: nothing approved, nothing queued", async () => {
+    const p = await mkp("Race");
+    const id = await mkd(p, "eve@lab.example");
+    await addDraftVersion(sql, ws, id, { subject: "Hi", body: `${body} Edited elsewhere.`, generatedBy: "user", validation: ok });
+    await expect(sendThisVersion(sql, ws, user, id, 1)).rejects.toThrow(/changed/);
+    expect(await sql`select 1 from email_approvals where draft_id = ${id}`).toHaveLength(0);
+    expect(await sql`select 1 from outbox_jobs where draft_id = ${id}`).toHaveLength(0);
+    await sendThisVersion(sql, ws, user, id, 2);
+    expect((await sql`select v.version from outbox_jobs o join draft_versions v on v.id = o.draft_version_id where o.draft_id = ${id}`)[0].version).toBe(2);
+  });
+  it("a mailbox other than the project's is refused", async () => {
+    const p = await mkp("Box");
+    const id = await mkd(p, "fay@lab.example");
+    await expect(sendThisVersion(sql, ws, user, id, 1, "00000000-0000-0000-0000-000000000000")).rejects.toThrow(/different mailbox/);
+  });
+  it("Skip on a version that changed meanwhile is refused", async () => {
+    const p = await mkp("Skip");
+    const id = await mkd(p, "gus@lab.example");
+    await addDraftVersion(sql, ws, id, { subject: "Hi", body: `${body} New.`, generatedBy: "user", validation: ok });
+    await expect(skipFromChat(sql, ws, user, id, 1)).rejects.toThrow(/changed/);
+    expect((await sql`select status from email_drafts where id = ${id}`)[0].status).toBe("pending_approval");
   });
 });

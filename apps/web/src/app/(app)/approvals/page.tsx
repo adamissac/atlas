@@ -20,7 +20,7 @@ const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent
   queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"],
 };
 
-export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string }> }) {
+export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string; list?: string }> }) {
   const s = await requireSession();
   const sp = await searchParams;
   const view = (sp.view && sp.view in VIEWS ? sp.view : "todo") as keyof typeof VIEWS;
@@ -32,7 +32,14 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           where f.workspace_id = ${s.workspaceId} and f.status = 'pending' order by f.due_at limit 50`
       : Promise.resolve([]),
   ]);
-  const selected = sp.draft ?? drafts[0]?.id;
+  // A steady order while reviewing (approving an email must not move it to the top of the list).
+  drafts.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at) || String(a.id).localeCompare(String(b.id)));
+  const selected = sp.draft && drafts.some((d) => d.id === sp.draft) ? sp.draft : drafts[0]?.id;
+  const ids = drafts.map((d) => d.id);
+  const at = selected ? ids.indexOf(selected) : -1;
+  const href = (id?: string) => (id ? `/approvals?view=${view}&draft=${id}` : undefined);
+  // After Send, Approve or Skip: the next email in the queue (or the one before, at the end of the list).
+  const nav = at < 0 ? undefined : { index: at, total: ids.length, prev: href(ids[at - 1]), next: href(ids[at + 1]), after: href(ids[at + 1] ?? ids[at - 1]) ?? `/approvals?view=${view}` };
   return (
     <>
       <PageHeader title="Inbox" sub="Nothing sends until you approve it" />
@@ -42,16 +49,17 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         <Card><Empty icon={<CheckCircle2 size={20} />} title={view === "todo" ? "You're all caught up" : "Nothing here"}>{view === "todo" ? "New emails from your projects show up here." : null}</Empty></Card>
       ) : (
         <Split
-          picked={!!sp.draft}
-          back={`/approvals?view=${view}`}
+          byWidth
+          picked={!sp.list}
+          back={`/approvals?view=${view}&list=1`}
           list={
-            <Card className="lg:max-h-[80vh] lg:overflow-y-auto">
+            <Card className="@4xl:sticky @4xl:top-4 @4xl:max-h-[85vh] @4xl:overflow-y-auto">
               <ul className="divide-y divide-line">
                 {drafts.map((d) => {
                   const [txt, tone] = STATE[d.status] ?? [d.status, "neutral"];
                   return (
                     <li key={d.id}>
-                      <Link href={`/approvals?view=${view}&draft=${d.id}`} className={cn("block px-4 py-3 hover:bg-panel-2", d.id === selected && "lg:bg-panel-2")}>
+                      <Link href={`/approvals?view=${view}&draft=${d.id}`} aria-current={d.id === selected ? "true" : undefined} className={cn("block px-4 py-3 hover:bg-panel-2", d.id === selected && "@4xl:bg-panel-2")}>
                         <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
                         <div className="truncate text-xs text-muted">{d.project_title} · {ago(d.updated_at)}</div>
                       </Link>
@@ -61,7 +69,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               </ul>
             </Card>
           }
-          detail={selected && <><Shown draftId={selected} /><DraftReview workspaceId={s.workspaceId} draftId={selected} /></>}
+          detail={selected && <><Shown draftId={selected} /><DraftReview workspaceId={s.workspaceId} draftId={selected} nav={nav} /></>}
         />
       )}
       {drafts.length > 0 && <ReviewKeys ids={drafts.map((d) => d.id)} selected={selected} base={`/approvals?view=${view}`} />}

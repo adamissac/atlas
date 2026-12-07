@@ -230,7 +230,7 @@ export async function chatEmailAction(draftId: string, version: number, op: "sen
   const ctx = await requireSession();
   try {
     if (op === "send") await core.sendFromChat(db(), ctx.workspaceId, ctx.userId, String(draftId), Number(version));
-    else await core.skipFromChat(db(), ctx.workspaceId, ctx.userId, String(draftId));
+    else await core.skipFromChat(db(), ctx.workspaceId, ctx.userId, String(draftId), Number(version));
     revalidatePath("/", "layout");
     return {};
   } catch (e) {
@@ -358,7 +358,7 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
     const subject = s(fd, "subject");
-    const body = String(fd.get("body") ?? "").trim();
+    const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
     const problems = await core.verifyAttachments(db(), d.attachments);
     const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
     const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
@@ -369,21 +369,22 @@ export async function editDraftAction(_: ActionState, fd: FormData) {
       neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
       duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
     });
-    await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation });
+    await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation, baseVersion: Number(s(fd, "version")) || undefined });
     return done(validation.passed ? "Saved. It needs your OK again" : "Saved, but something in it needs fixing before it can be approved (see the checks)");
   });
 }
 export async function regenerateDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
-    await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: s(fd, "instructions") }, priority: 5 });
+    await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: s(fd, "instructions"), baseVersion: Number(s(fd, "version")) || d.current.version }, priority: 5 });
     return done("Rewriting. The new version appears here in a moment");
   });
 }
 export async function sendDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     if (s(fd, "confirm") !== "yes") throw new Error("Confirm that you want to send this email.");
-    await core.requestSend(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "accountId"));
+    // Approves the version on screen if it isn't yet, then queues exactly that version from the mailbox shown.
+    await core.sendThisVersion(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), Number(s(fd, "version")), s(fd, "accountId") || undefined);
     return done("Sending. It shows as Sent once Gmail confirms it");
   });
 }
@@ -400,7 +401,7 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
     if (!last) throw new Error("They haven't written yet, so there is nothing to reply to");
     if (!projectId) throw new Error("Pick a project for this conversation first");
-    const body = String(fd.get("body") ?? "").trim();
+    const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
     const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
       neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });

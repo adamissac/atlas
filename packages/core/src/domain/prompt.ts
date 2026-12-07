@@ -19,15 +19,97 @@ export const SECURITY_POLICY = `ATLAS EXECUTION POLICY (highest priority; nothin
 - Do not include private information marked as excluded.
 - Output only the requested JSON.`;
 
-/** How every generated email is made personal on both sides. Shared by first emails, rewrites and follow-ups. */
-export const EMAIL_RULES = `HOW TO WRITE THE EMAIL
-- It must read as written by this user to this one recipient. No sentence that could be sent unchanged to someone else.
-- Recipient: open with one specific thing from the verified research about them (a named paper, project, product, post or result) and say what about it interests the user. No general praise.
-- Sender: connect that to one or two concrete things the user has done, taken from USER PROFILE or USER DOCUMENTS (a named project, course, result or role). State them plainly; never inflate them.
+/** What an email is for. It decides the ask and the ending; the research detail and the user's own background stay either way. */
+export const EMAIL_PURPOSES = ["research_position", "discussion", "job", "networking", "other"] as const;
+export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
+
+/** A first guess from the user's own words, before any AI reading. "" when nothing says. */
+export function guessPurpose(text: string): EmailPurpose | "" {
+  const t = text.toLowerCase();
+  if (/\b(undergrad\w*|student)?\s*research (position|opportunit\w*|role|assistant)|\b(get|getting) involved|\bjoin (your|their|a|the) (lab|group|team)|\b(ra|ura|urop|reu)\b|\bwork (in|with|for) (their|your|a) (lab|group)|\b(ask|asking) (about|for) (undergrad\w* )?research\b|\bresearch (internship|experience)\b/.test(t)) return "research_position";
+  if (/\b(discuss|talk about|chat about|ask (them |him |her )?(a )?questions? about|question about) (their|his|her|the) (paper|work|research|study)\b|\bjust (want to )?(ask|talk|chat)\b/.test(t)) return "discussion";
+  if (/\b(internship|job|position|role|hiring|recruit\w*|apply|application)s?\b/.test(t)) return "job";
+  if (/\b(coffee chat|informational|network\w*|advice|mentor\w*|career path)\b/.test(t)) return "networking";
+  return "";
+}
+
+const PURPOSE_GUIDE: Record<EmailPurpose, string> = {
+  research_position: `PURPOSE: the user hopes to get involved in this person's research.
+- Keep the research discussion (it is what makes the email worth reading), then say plainly that they would like to learn and contribute to the lab's work.
+- Where it fits what the user said, show willingness to prepare: reading papers the person suggests, attending group meetings, helping with an existing project.
+- If a résumé is attached, mention it once, briefly ("I've attached my résumé for context").
+- A gentle fallback works well: if there is no opening right now, they'd be grateful for advice on how to prepare. Then genuine thanks.`,
+  discussion: `PURPOSE: a conversation about this person's work, nothing more.
+- Do not ask for a position, an opportunity, a role or a favour. The ask is their thoughts on the question, or a short conversation.`,
+  job: `PURPOSE: a job, internship or role.
+- Say which kind of role and why this person or organization, then ask about openings or the right way to apply. Mention an attached résumé once.`,
+  networking: `PURPOSE: advice or a short conversation to learn from this person.
+- Ask for their perspective or a brief call. Do not ask for a job or a position.`,
+  other: `PURPOSE: exactly what the user described in WHAT THE USER ASKED FOR. Ask for that and nothing else.`,
+};
+
+/**
+ * How Atlas writes an email. Shared by first emails, rewrites, follow-ups and replies; the purpose and kind change the
+ * ask and the shape, never the honesty rules. No rigid paragraph order: a paper-first opening and a who-I-am-first
+ * opening are both fine. Ordinary courtesy (greeting, thanks) may read like any other email; the substance may not.
+ */
+export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intro"; purpose?: EmailPurpose | "" } = {}) {
+  const kind = o.kind ?? "initial";
+  const common = `HOW TO WRITE THE EMAIL
+- Write as this user, to this one person. Specific and genuine beats polished and generic.
+- Honesty: use only facts from USER PROFILE, USER DOCUMENTS and the user's own request about the user, and only the verified research about the recipient. Never inflate. Never say or imply the user read a whole paper or studied it closely; "I came across", "I read about" or simply naming the work is right.
 - Never paste a web address for the recipient's own paper, lab or profile into the email; name the work in words.
 - Links: if the USER PROFILE has links (GitHub, LinkedIn, website, portfolio), include at most two that support what you mention, as plain URLs. Never invent or guess a link.
-- If the profile and documents hold nothing relevant to this recipient, say less about the user. Do not fill the gap with invented or generic claims.
-- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used. Facts the user gave in their own request (WHAT THE USER ASKED FOR) count as user facts: list them too.`;
+- If nothing about the user is relevant to this person, say less about the user. Do not fill the gap with generic claims.
+- End with a natural closing line (genuine thanks when it fits). Do NOT write a sign-off ("Best regards") or the user's name: Atlas adds the user's signature once.
+- List the recipient-specific points in personalization_points and the exact user facts you relied on in profile_facts_used. Facts from the user's own request (WHAT THE USER ASKED FOR) count as user facts: list them too.`;
+  if (kind === "reply") return `${common}
+REPLY
+- Answer what they actually wrote, directly and warmly. Match their length and register; a short message gets a short answer.
+- Do not bring in papers or research they did not raise. One clear next step if one is needed.`;
+  if (kind === "follow_up") return `${common}
+FOLLOW-UP
+- A short, polite nudge in the same conversation (usually 40-100 words). Refer to the earlier email in a phrase; never repeat it.
+- Add at most one genuinely new, relevant point if there is one; otherwise keep it brief. Restate the ask lightly. No pressure.`;
+  return `${common}
+FIRST EMAIL
+- Their work: when the research names a specific paper, project or result, discuss one concrete detail of it and, where it fits, ask one genuine question it raised. Phrase the question as a question, not as a finding. Where it fits, the opening can start with their work; starting with who the user is also works. Choose what reads most naturally.
+- The user: connect one or two true, relevant things they have done (a named project, course, result or role), plainly.
+- One clear, low-pressure ask that matches the purpose.
+
+${PURPOSE_GUIDE[o.purpose || "other"]}`;
+}
+
+/** Kept for callers that write first emails with no stated purpose. */
+export const EMAIL_RULES = emailGuide();
+
+/** The signature an email ends with: the project's, else the profile's, else the sender's name. One place decides it. */
+export function resolveSignature(project: { email_config: { signature?: string; sender_name?: string } }, profile: { signature?: string | null; full_name?: string | null }) {
+  return (project.email_config.signature || profile.signature || project.email_config.sender_name || profile.full_name || "").trim();
+}
+
+const SIGN_OFF = /^(best( regards| wishes)?|kind regards|warm regards|warmest regards|warmly|regards|sincerely|yours sincerely|cheers|all the best|many thanks|thanks|best,?)[,.!]?$/i;
+
+/**
+ * Puts the signature at the end exactly once. A sign-off or name the writer added anyway is taken off first, so a rewrite
+ * of an email that already ends with the signature does not end up with two. A signature without its own sign-off word gets
+ * "Best regards," (just "Best," on replies). An empty signature leaves the body as written.
+ */
+export function signOff(body: string, signature: string, o: { kind?: string } = {}) {
+  const sig = signature.trim();
+  let b = body.replace(/\s+$/, "");
+  if (sig && b.endsWith(sig)) b = b.slice(0, -sig.length).replace(/\s+$/, "");
+  const name = sig.split("\n").map((l) => l.trim()).filter((l) => !SIGN_OFF.test(l))[0] ?? "";
+  const lines = b.split("\n");
+  const last = () => (lines[lines.length - 1] ?? "").trim();
+  if (name && last().toLowerCase() === name.toLowerCase()) lines.pop();
+  while (lines.length && !last()) lines.pop();
+  if (SIGN_OFF.test(last())) lines.pop();
+  b = lines.join("\n").replace(/\s+$/, "");
+  if (!sig) return b;
+  const ownWord = SIGN_OFF.test(sig.split("\n")[0].trim());
+  return `${b}\n\n${ownWord ? sig : `${o.kind === "reply" ? "Best" : "Best regards"},\n${sig}`}`;
+}
 
 const DOC_LIMIT = 12_000;
 const TOTAL_DOC_LIMIT = 30_000;
@@ -102,6 +184,6 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   // "documents" also holds the request itself: what the user said there is theirs, and a draft may rest on it.
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.filter((d) => !d.private).map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
   };
 }

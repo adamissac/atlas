@@ -10,8 +10,9 @@ import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, updateProject, type ProjectRow } from "../domain/projects";
 import { emitEvent } from "../domain/events";
-import { SECURITY_POLICY } from "../domain/prompt";
-import { keywords } from "../domain/quality";
+import { resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
+import { getAgentProfileContext } from "../domain/profile";
+import { exclusionsIn, keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
 import { warmPaths } from "../domain/contacts";
 import { replyInsight, waitsOnYou } from "../domain/stats";
@@ -258,6 +259,13 @@ function inTheirWords(text: string, said: string, keepNegation = true) {
   return want.length > 0 && want.every((w) => have.has(w)) && (!keepNegation || no(text) === no(said));
 }
 
+/** A rewrite request as the model put it, plus anything the user said to leave out that it dropped ("dont mention my GPA"). */
+function withTheirExclusions(text: string, said: string) {
+  const have = exclusionsIn(text).map((x) => x.toLowerCase());
+  const missing = exclusionsIn(said).filter((x) => !have.includes(x.toLowerCase()) && !text.toLowerCase().includes(x.toLowerCase()));
+  return missing.length ? `${text} Don't mention ${missing.join(", ")}.` : text;
+}
+
 /** Checks one requested action against the workspace and returns a plan for it. Throws, in the user's language, when it cannot be done. */
 async function plan(sql: Sql, workspaceId: string, userId: string | null, a: AssistantAction, ctx: AssistantContext, turn: Turn): Promise<Plan> {
   const text = (a.text ?? "").trim();
@@ -321,7 +329,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         summary: `Rewrite the email to ${d.current.to_email}: ${text}`,
         pin: `${d.draft.id}@${d.current.version}`,
         run: async () => {
-          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
+          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: withTheirExclusions(text, turn.said), baseVersion: d.current.version }, priority: 5 });
           return { result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
         },
       };
@@ -329,14 +337,14 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
     case "revise_unsent_drafts": {
       needText();
       const p = await inProject();
-      const drafts = await sql`select id from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
+      const drafts = await sql`select id, current_version from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
       if (!drafts.length) throw new Error("There are no unsent emails in this project.");
       return {
         summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${text}`,
         ask: true,
         pin: drafts.map((d) => d.id).sort().join(","),
         run: async () => {
-          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
+          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: withTheirExclusions(text, turn.said), baseVersion: d.current_version }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
         },
       };
@@ -475,8 +483,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         pin: `${tid}:${last.id}`,
         run: async () => {
           const p = await getProject(sql, workspaceId, pid);
-          const sig = (p.email_config.signature || "").trim();
-          const body = sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+          const body = signOff(text, resolveSignature(p, await getAgentProfileContext(sql, workspaceId)), { kind: "reply" });
           const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
           const never = (await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value);
           const validation = validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });
