@@ -38,6 +38,9 @@ export function codexEnv(src: NodeJS.ProcessEnv = process.env) {
 }
 
 /** Codex tools Atlas never needs for research. Web search stays on. */
+const BLOCKED = "The agent tried to run a local command or tool; the turn was stopped.";
+const NO_TOOLS = "IMPORTANT: You have no shell, no files and no tools here. Do not run commands, read or write files, or call any tool. Use web search only, then answer with the JSON.";
+
 export const CODEX_LOCKDOWN = {
   mcp_servers: {},
   features: {
@@ -147,7 +150,21 @@ export class CodexLocalProvider implements AIProvider {
     return { ok: true, detail: `${d.version} — ${d.detail}`, account: d.authMode };
   }
 
+  /**
+   * A research turn may only search the web. If Codex reaches for a command or tool, that attempt is stopped (nothing ran)
+   * and the turn is tried once more with a plain reminder; only a second reach fails the step.
+   */
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
+    try {
+      return await this.executeOnce(req);
+    } catch (e) {
+      if (!(e instanceof AIProviderError && e.message === BLOCKED) || req.signal?.aborted) throw e;
+      await req.onEvent?.({ type: "agent.retry", message: "Trying that step again, web search only." });
+      return this.executeOnce({ ...req, sessionId: undefined, instructions: `${req.instructions}\n\n${NO_TOOLS}` });
+    }
+  }
+
+  private async executeOnce(req: ExecuteRequest): Promise<ExecuteResult> {
     const started = Date.now();
     const auth = await resolveCodexAuth(this.ctx.sql, this.ctx.workspaceId, () => this.detect());
     const { Codex } = await import("@openai/codex-sdk");
@@ -189,7 +206,7 @@ export class CodexLocalProvider implements AIProvider {
         if (ev.type === "item.started" && ["command_execution", "mcp_tool_call", "file_change"].includes(ev.item.type)) {
           guard.abort();
           await req.onEvent?.({ type: "security.blocked", message: `Stopped the agent: it tried to use a ${ev.item.type.replace(/_/g, " ")}${ev.item.type === "mcp_tool_call" ? ` (${ev.item.server}.${ev.item.tool})` : ""}, which research turns are not allowed to do.` });
-          throw new AIProviderError("The agent tried to run a local command or tool; the turn was stopped.", "other");
+          throw new AIProviderError(BLOCKED, "other");
         }
         if (ev.type === "thread.started") threadId = ev.thread_id;
         else if (ev.type === "item.completed") {
