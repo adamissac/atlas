@@ -35,9 +35,13 @@ async function deepCheck(sql: core.Sql) {
     const [ws] = await tx<{ id: string }[]>`select id from workspaces order by created_at limit 1`;
     if (!ws) { out.workspace = "none yet"; throw ROLLBACK; }
     const id = ws.id;
+    const ms: Record<string, number> = {};
+    out.ms = ms;
+    const p0 = Date.now(); await tx`select 1`; ms.db_round_trip = Date.now() - p0;
     const step = async (name: string, f: () => Promise<unknown>) => {
       await tx`savepoint s`;
-      try { await f(); out[name] = "ok"; await tx`release savepoint s`; }
+      const t0 = Date.now();
+      try { await f(); out[name] = "ok"; ms[name] = Date.now() - t0; await tx`release savepoint s`; }
       catch (e) { out[name] = `failed: ${core.redact((e as Error).message).slice(0, 160)}`; await tx`rollback to savepoint s`; }
     };
     await step("home", () => Promise.all([core.overviewStats(tx, id), core.homeDigest(tx, id, new Date()), core.dueReminders(tx, id), core.repliesWaiting(tx, id), core.replyInsight(tx, id), core.listProjects(tx, id), core.listEmailAccounts(tx, id), core.listAIConnections(tx, id)]));
@@ -68,6 +72,18 @@ async function deepCheck(sql: core.Sql) {
       // The last few checks, numbers only: proof that mail is really being read (looked at / kept about projects / failed).
       last_checks: accounts.flatMap((a) => a.checks).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 5)
         .map((c) => ({ minutes_ago: Math.round((Date.now() - Date.parse(c.at)) / 60000), full: c.full, looked: c.looked, kept: c.stored, failed: !!c.error })),
+    };
+    // The job queue: what is waiting, for how long, and what failed lately (type and a short reason only).
+    out.jobs = {
+      waiting: await tx`select type, count(*)::int as n, round(extract(epoch from now() - min(run_at)) / 60)::int as oldest_minutes
+        from workflow_jobs where workspace_id = ${id} and status = 'queued' and run_at <= now() group by type order by n desc`,
+      running: await tx`select type, round(extract(epoch from now() - updated_at) / 60)::int as minutes, attempts, split_part(locked_by, '-', 1) as worker
+        from workflow_jobs where workspace_id = ${id} and status = 'running' order by 2 desc limit 10`,
+      failed_24h: (await tx<{ type: string; error: string | null; at: Date }[]>`select type, last_error as error, updated_at as at from workflow_jobs
+        where workspace_id = ${id} and (status = 'failed' or (status = 'queued' and attempts > 0 and last_error is not null)) and updated_at > now() - interval '24 hours' order by updated_at desc limit 8`)
+        .map((j) => ({ type: j.type, minutes_ago: Math.round((Date.now() - j.at.getTime()) / 60000), error: core.redact(String(j.error ?? "")).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "(address)").slice(0, 140) })),
+      done_1h: await tx`select type, count(*)::int as n, round(avg(extract(epoch from updated_at - created_at)))::int as avg_seconds_asked_to_done
+        from workflow_jobs where workspace_id = ${id} and status = 'succeeded' and updated_at > now() - interval '3 hours' group by type`,
     };
     throw ROLLBACK;
   }).catch((e) => { if (e !== ROLLBACK) throw e; });
