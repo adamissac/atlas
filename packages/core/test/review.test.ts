@@ -86,5 +86,9 @@ describe("Codex tool guard", () => {
     expect(harmlessLookup({ type: "mcp_tool_call", server: "codex", tool: "read_mcp_resource" })).toBe(false);
     expect(harmlessLookup({ type: "mcp_tool_call", server: "github", tool: "list_mcp_resources" })).toBe(false);
     expect(harmlessLookup({ type: "command_execution" })).toBe(false);
+    // The plan's models only get web search when the provider says it supports standalone search; no refused model is forced.
+    const { CHATGPT_PLAN_PROVIDER, CODEX_DEFAULT_MODEL } = await import("../src/ai/codex");
+    expect(CHATGPT_PLAN_PROVIDER.model_providers.openai_chatgpt_plan.supports_standalone_web_search).toBe(true);
+    expect(CODEX_DEFAULT_MODEL).toBeUndefined();
   });
 });

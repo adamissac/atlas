@@ -505,4 +505,16 @@ describe("research that ran blind", () => {
     expect((await run(okP)).status).toBe("completed");
     expect(await restartBlindRuns(sql)).toBe(0); // the new run has no usage yet; the old one is marked
   });
+  it("a run the plan refused (model not supported) is started again once", async () => {
+    const { restartBlindRuns } = await import("../src/workflow/runs");
+    const p = await newProject();
+    await startProject(sql, ws, p);
+    const r = await run(p);
+    await sql`update workflow_jobs set status = 'failed', last_error = 'The ''gpt-5.5'' model is not supported when using Codex with a ChatGPT account.' where project_id = ${p}`;
+    await sql`update ai_runs set status = 'paused' where id = ${r.id}`;
+    expect(await restartBlindRuns(sql)).toBe(1);
+    expect(["queued", "running"]).toContain((await run(p)).status); // the paused run carries on
+    await sql`update workflow_jobs set status = 'cancelled' where project_id = ${p} and status = 'queued'`;
+    expect(await restartBlindRuns(sql)).toBe(0); // marked: never restarted twice
+  });
 });

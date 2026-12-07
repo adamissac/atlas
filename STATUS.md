@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **gpt-5.5 is refused on a ChatGPT account** (live, right after the Mac updated). Real cause of
+  "no web search": the plan's models (gpt-6.2-sol etc.) are `code_mode_only`; their tools come in an `additional_tools`
+  input item (my earlier capture only read `tools`), and web search (`web__run`) is among them only when the provider sets
+  `supports_standalone_web_search: true`. Then each search arrives as a plain `web_search` item (verified end to end against
+  a fake server: Codex calls `/v1/alpha/search`). Atlas now sets that, forces no model, and on start resumes, once, a run
+  the plan refused. Not yet verified against the real ChatGPT plan: that happens when the Mac picks this up.
 - 2026-12-07 (cloud session): **Why the Mac didn't update itself:** health now shows it runs d381f5b, started 90 min
   earlier. `./atlas update` refuses when the folder has local changes, and every website build rewrites
   `apps/web/next-env.d.ts`, so each automatic update after the first stopped at once. The launcher and worker now restore

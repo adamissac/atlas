@@ -48,11 +48,11 @@ export function harmlessLookup(item: { type: string; server?: string; tool?: str
 }
 
 /**
- * The model Atlas asks Codex for when the project names none. Codex 0.173's default (gpt-6.2-sol), and every newer model,
- * reached Atlas's turns with no tools at all, web search included: research ran blind and found nothing (checked by
- * capturing Codex's request: only gpt-5.5 carries the web_search tool). A model set on the project still wins.
+ * No model is forced: Codex uses the plan's default (gpt-5.5 is refused for ChatGPT accounts). The newer models reach tools
+ * through Codex's code runner, and web search is among them only when the provider says it supports standalone web search
+ * (see CHATGPT_PLAN_PROVIDER). Each search then arrives as a plain web_search item. A model set on the project still wins.
  */
-export const CODEX_DEFAULT_MODEL = "gpt-5.5";
+export const CODEX_DEFAULT_MODEL: string | undefined = undefined;
 
 const BLOCKED = "The agent tried to run a local command or tool; the turn was stopped.";
 const NO_TOOLS = "IMPORTANT: You have no shell, no files and no tools here. Do not run commands, read or write files, or call any tool. Use web search only, then answer with the JSON.";
@@ -91,6 +91,8 @@ export const CHATGPT_PLAN_PROVIDER = {
     openai_chatgpt_plan: {
       name: "ChatGPT plan", base_url: "https://api.openai.com/v1", env_key: "ACCESS_TOKEN", wire_api: "responses",
       requires_openai_auth: false, supports_websockets: false,
+      // Without this the plan's models get no web search at all (checked by capturing Codex 0.173's requests): research ran blind.
+      supports_standalone_web_search: true,
     },
   },
 };
@@ -253,7 +255,7 @@ export class CodexLocalProvider implements AIProvider {
     } catch {
       throw new AIProviderError("Codex did not return valid structured output", "bad_output");
     }
-    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || CODEX_DEFAULT_MODEL, usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
+    return { output, rawText: finalText, sessionId: thread.id ?? threadId, model: req.model || CODEX_DEFAULT_MODEL || "chatgpt-plan-default", usage, usageSource: usage ? "provider_reported" : "unavailable", toolCalls, durationMs: Date.now() - started };
   }
 }
 
