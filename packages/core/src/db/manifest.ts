@@ -22,6 +22,7 @@ export const MIGRATIONS = [
   "0019_budget_reservations.sql",
   "0020_thread_done.sql",
   "0021_one_reply_per_question.sql",
+  "0022_mail_checks.sql",
 ] as const;
 
 /** The newest migration this code needs. */

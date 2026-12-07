@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
-import { assignThreadAction, createReplyDraftAction, emailAccountAction, briefAction, markThreadReadAction, threadDoneAction } from "@/app/actions";
+import { assignThreadAction, createReplyDraftAction, briefAction, markThreadReadAction, threadDoneAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
+import { MailStatus } from "@/components/mail-status";
 import { OpenAsk } from "@/components/open-ask";
 import { Shown } from "@/components/selection";
 import { Badge, Button, Card, cn, Empty, Input, Notice, PageHeader, SectionTabs, Segments, Select, Split, Textarea } from "@/components/ui";
@@ -44,10 +45,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
   return (
     <>
-      <PageHeader title="Inbox" actions={accounts.map((a) => (
-        <ActionButton key={a.id} action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="secondary" title={`${a.email} · last synced ${ago(a.last_incremental_at)}`}>Sync now</ActionButton>
-      ))} />
+      <PageHeader title="Inbox" />
       <SectionTabs section="inbox" active="/inbox" counts={{ "/approvals": waiting }} />
+      <MailStatus workspaceId={s.workspaceId} />
       {!accounts.length && <div className="mb-4"><Notice tone="warn"><Link href="/integrations" className="underline">Connect Gmail</Link> to see replies here.</Notice></div>}
       <Segments items={FILTERS.map(([k, l]) => ({ href: qs({ filter: k, thread: undefined }), label: l, active: k === filter }))} />
       <Split

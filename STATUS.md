@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **You can see Atlas work.** Ask Atlas shows "Working… ▾" with the real steps of each turn
+  (reading your records, which AI, each web search, doing what you asked) and folds to "Worked for 12s ▸". Inbox opens with
+  one mail line ("● Gmail connected · checked 3 min ago ▸") that expands to what each of the last 12 checks did (looked at N,
+  kept M about your projects, or the error), emails going out, and failures; "Check now" beside it. Migration 0022 (additive:
+  `email_sync_state.recent_checks`). Mail send → reply → check tested on the simulated mailbox; smoke now checks both.
 - 2026-12-07 (cloud session): **Releases are now safe and automatic.** The live site's database was NOT the empty Supabase
   project ppzzydsceaimsivnzwyq (my earlier 0007–0011 there changed nothing that mattered); the real one is reachable only
   through Vercel's DATABASE_URL and the Mac. Every hosted build now runs `packages/core` `release` first: wrong key/database
