@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
@@ -89,12 +89,26 @@ async function loop(slot: number) {
  * Mac catches up by itself. Off with ATLAS_AUTO_UPDATE=0, and only when started by the ./atlas launcher.
  */
 let updateStarted = false;
+/** Commits on this checkout's branch on GitHub that this Mac doesn't have yet (0 when it can't tell: no upstream, offline). */
+function commitsBehind(root: string) {
+  try {
+    execFileSync("git", ["fetch", "-q"], { cwd: root, timeout: 60_000, stdio: "ignore" });
+    return Number(execFileSync("git", ["rev-list", "--count", "HEAD..@{u}"], { cwd: root, encoding: "utf8", timeout: 10_000 }).trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function updateIfBehind() {
   if (updateStarted || process.env.ATLAS_AUTO_UPDATE === "0" || process.env.ATLAS_LAUNCHER !== "1") return;
-  const s = await schemaStatus(sql);
-  if (!s.newer.length) return;
   const root = repoRoot();
   if (!existsSync(resolve(root, "atlas"))) return;
+  const s = await schemaStatus(sql);
+  // Newer code on GitHub counts as well as a newer database: the Mac then runs the same version as the website without anyone
+  // typing ./atlas update. Not while a job runs here, so nothing is cut off midway.
+  const behind = s.newer.length ? 0 : active.size ? 0 : commitsBehind(root);
+  if (!s.newer.length && !behind) return;
+  if (!s.newer.length) s.newer.push(`${behind} new commit(s)`);
   // Try once per code version: if an update already ran from this commit for these migrations and the pull brought
   // nothing new (the migration comes from another branch), don't restart again and again. Just say so.
   const mark = resolve(config.dataDir, "update-attempt.json");
