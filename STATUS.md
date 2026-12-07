@@ -2,6 +2,12 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **Research ran blind: the model had no web search.** Live run: 20 AI turns, 0 web searches,
+  0 results; the model said it "couldn't access" the sources. Capturing Codex 0.173's request against a fake server: with
+  its default model (gpt-6.2-sol) and every newer one, Atlas's turns carry no tools at all; with gpt-5.5 they carry
+  web_search. Atlas now asks for gpt-5.5 when the project names no model (`CODEX_DEFAULT_MODEL`), and a run with two steps
+  in a row of no search and no results pauses with "The AI couldn't search the web" instead of looping. A new run clears
+  the old "Paused: …" line. Health shows the latest run's searches/results/turns. Needs `./atlas update` on the Mac.
 - 2026-12-07 (cloud session): **Why "nothing works": every project research step failed.** Measured live (new
   `/api/health?deep=1` timings + job queue): pages are fast (2 ms database, <60 ms per page); mail checks fine. But each
   `project.step` died with "tried to run a local command or tool": the model calls Codex's built-in

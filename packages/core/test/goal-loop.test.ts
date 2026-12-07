@@ -33,6 +33,7 @@ class Scripted implements AIProvider {
   readonly id = "simulated" as const;
   research: unknown[] = [];
   emailFailures = 0;
+  searches = 1; // web searches each research turn reports; 0 = the model had no web search
   calls: { schema: string; input: string }[] = [];
   getCapabilities() { return { persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true, usageReporting: "none" as const, costReporting: "none" as const, subscriptionBased: false, unsupported: [] }; }
   async validateConnection() { return { ok: true, detail: "scripted" }; }
@@ -44,7 +45,7 @@ class Scripted implements AIProvider {
       if (this.emailFailures-- > 0) throw new AIProviderError("model returned garbage", "other");
       output = { subject: "Undergraduate research question", body: "Dear Professor, I have a question about your research area. ".repeat(6), personalization_points: [], profile_facts_used: [], rationale: "r" };
     } else output = { reply: "ok", suggested_permanent_change: null };
-    return { output, rawText: "", sessionId: null, model: "scripted", usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 0, reasoning_tokens: 0 }, usageSource: "provider_reported", toolCalls: 0, durationMs: 1 };
+    return { output, rawText: "", sessionId: null, model: "scripted", usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 0, reasoning_tokens: 0 }, usageSource: "provider_reported", toolCalls: req.schemaName === "research_candidates" ? this.searches : 0, durationMs: 1 };
   }
   count(schema: string) { return this.calls.filter((c) => c.schema === schema).length; }
 }
@@ -152,6 +153,21 @@ describe("F09 persistent discovery frontier", () => {
     await runStep(p, ai);
     expect((await run(p)).status).toBe("completed");
     expect((await sql`select status from discovery_frontier where project_id = ${p}`).every((r) => r.status === "exhausted")).toBe(true);
+  });
+
+  it("a run whose AI can't search the web stops after two blind steps and says why", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.searches = 0;
+    for (let i = 0; i < 5; i++) ai.research.push(research([], { sources: [{ kind: "institution", name: `Uni ${i}`, url: null }] }));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    expect((await run(p)).status).toBe("running");
+    await runStep(p, ai);
+    const r = await run(p);
+    expect(r.status).toBe("paused");
+    expect(r.stop_reason).toMatch(/couldn't search the web/);
+    expect(ai.count("research_candidates")).toBe(2);
   });
 
   it("the same person is recognised across name and affiliation spellings", async () => {

@@ -43,10 +43,25 @@ export interface StepDeps {
   shouldAbort?: () => Promise<boolean>;
 }
 
+const BLIND_STOP = "The AI couldn't search the web, so it can't find anything. Nothing was lost; start again once it can search (Atlas now asks Codex for a model that has web search).";
+/**
+ * A research step that made no web search and found nothing ran blind (its model was given no web search). Two in a row
+ * stop the run and say why, instead of spending every step on "no new results".
+ */
+async function blind(sql: Sql, run: Record<string, any>, cp: Checkpoint, out: ExecuteResult, added: number) {
+  cp.blind_streak = out.toolCalls === 0 && added === 0 ? (cp.blind_streak ?? 0) + 1 : 0;
+  if (cp.blind_streak < 2) return false;
+  await sql`update ai_runs set checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
+  await stopRun(sql, run, "paused", BLIND_STOP, "run.blind", "error", false);
+  return true;
+}
+
 /** Small summary kept on the run. The real progress lives in project_candidates and discovery_frontier. */
 interface Checkpoint {
   step: number; qualified: number; exhausted: boolean; last_summary?: string; started_at?: string;
   no_new_streak?: number; outcome?: "new" | "no_new" | "resumed" | "exhausted";
+  /** Steps in a row in which the AI made no web search and found nothing: it is working blind (see blind()). */
+  blind_streak?: number;
   /** A scheduled re-check (monitor.ts): look for up to `want` results beyond the `base` already held, then stop quietly. */
   monitor?: { base: number; want: number; was?: string };
 }
@@ -291,6 +306,7 @@ In sources_to_explore, list other organizations worth exploring later (kind "ins
       outcome = (parsed.data.exhausted && left === 0) || (cp.no_new_streak >= MAX_NO_NEW_STREAK && left === 0) ? "exhausted" : "no_new";
     }
     await log("research.result", outcome === "new" ? `Found ${added} new ${added === 1 ? "person" : "people"}` : outcome === "exhausted" ? "No new people found and nothing left to explore" : `No new people this step; ${left} source(s) left to explore`, { added, left });
+    if (await blind(sql, run, cp, research, added)) return;
     batch = await pendingCandidates(sql, run.project_id, cfg.max_candidates_per_step);
   }
 
@@ -568,6 +584,7 @@ Never invent results, deadlines or URLs. In sources_to_explore, list other sourc
     outcome = (parsed.data.exhausted && left === 0) || (cp.no_new_streak >= MAX_NO_NEW_STREAK && left === 0) ? "exhausted" : "no_new";
   }
   if (outcome !== "new") await log("research.result", outcome === "exhausted" ? `No new ${noun} and nothing left to explore` : `No new ${noun} this step; ${left} source(s) left to explore`, { added, left });
+  if (await blind(sql, run, cp, out, added)) return;
 
   // ── CHECKPOINT ── fenced like the outreach loop
   cp.step = stepNo;

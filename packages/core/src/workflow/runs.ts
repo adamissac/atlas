@@ -31,6 +31,8 @@ export async function startProject(sql: Sql, workspaceId: string, projectId: str
           ${tx.json({ step: 0, qualified: 0, exhausted: false })}, 1) returning *`;
       await emitEvent(tx, { workspaceId, projectId, runId: run.id, type: "project.started", message: `Agent run started with ${p.execution_config.provider.replace("_", " ")}` });
     }
+    // The line under the title said why the last run stopped ("Paused: …") until the first step wrote over it.
+    await tx`update projects set current_step = 'Starting' where id = ${projectId}`;
     if (p.status !== "active") {
       await tx`update projects set status = 'active', updated_at = now() where id = ${projectId}`;
     }
