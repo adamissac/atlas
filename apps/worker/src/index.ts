@@ -85,6 +85,7 @@ async function runJob(job: Job) {
 async function loop(slot: number) {
   while (!stopping) {
     let job: Job | null = null;
+    if (draining) { await new Promise((r) => setTimeout(r, 2000)); continue; }
     try {
       job = await claimJob(sql, WORKER_ID, LEASE_SECONDS, claimable);
     } catch (e) {
@@ -106,6 +107,7 @@ async function loop(slot: number) {
  * Mac catches up by itself. Off with ATLAS_AUTO_UPDATE=0, and only when started by the ./atlas launcher.
  */
 let updateStarted = false;
+let draining = false; // an update is waiting for the job in hand to finish: take no new ones
 /** Commits on this checkout's branch on GitHub that this Mac doesn't have yet (0 when it can't tell: no upstream, offline). */
 function commitsBehind(root: string) {
   try {
@@ -122,16 +124,23 @@ async function updateIfBehind() {
   if (!existsSync(resolve(root, "atlas"))) return;
   const s = await schemaStatus(sql);
   // Newer code on GitHub counts as well as a newer database: the Mac then runs the same version as the website without anyone
-  // typing ./atlas update. Not while a job runs here, so nothing is cut off midway.
-  const behind = s.newer.length ? 0 : active.size ? 0 : commitsBehind(root);
+  // typing ./atlas update. A job in hand is never cut off: new jobs stop being taken, and the update runs once it finishes
+  // (research runs step after step, so waiting for an idle moment alone could wait for hours).
+  const behind = s.newer.length ? 0 : commitsBehind(root);
   if (!s.newer.length && !behind) return;
+  updateStarted = true; // one update at a time, even while waiting below
+  if (active.size) {
+    draining = true;
+    while (active.size && !stopping) await new Promise((r) => setTimeout(r, 1000));
+    if (stopping) return;
+  }
   if (!s.newer.length) s.newer.push(`${behind} new commit(s)`);
   // Try once per code version: if an update already ran from this commit for these migrations and the pull brought
   // nothing new (the migration comes from another branch), don't restart again and again. Just say so.
   const mark = resolve(config.dataDir, "update-attempt.json");
   const attempt = `${process.env.ATLAS_GIT_SHA ?? ""}|${s.newer.join(",")}`;
-  updateStarted = true;
   if (existsSync(mark) && readFileSync(mark, "utf8") === attempt) {
+    draining = false; // nothing to update to: carry on working
     log(`⚠ The database has migrations this code doesn't know (${s.newer.join(", ")}), and ./atlas update found no newer code. Check which branch this Mac runs.`);
     return;
   }
@@ -142,6 +151,8 @@ async function updateIfBehind() {
   for (const w of await sql`select id from workspaces`) await emitEvent(sql, { workspaceId: w.id, type: "worker.update_started", message: `Updating this Mac's Atlas (${s.newer.join(", ")})` }).catch(() => {});
   try { execFileSync("git", ["checkout", "--", "apps/web/next-env.d.ts"], { cwd: root, stdio: "ignore" }); } catch { /* not tracked here */ } // rewritten by every build; never blocks an update
   spawn("bash", ["./atlas", "update"], { cwd: root, detached: true, stdio: ["ignore", out, out], env: { ...process.env, ATLAS_NO_OPEN: "1" } }).unref();
+  // A good update restarts this worker within minutes. If it is still here, the update failed: go back to work.
+  setTimeout(() => { draining = false; }, 15 * 60_000).unref();
 }
 
 async function main() {
