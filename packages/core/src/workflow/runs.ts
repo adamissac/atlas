@@ -106,34 +106,29 @@ export async function resumeAllOutreach(sql: Sql, workspaceId: string) {
   await emitEvent(sql, { workspaceId, type: "workspace.resumed", message: "Outreach resumed" });
 }
 
+/** Bumped when a fix changes whether research can reach the web; each project whose last run found nothing gets one rerun per fix. */
+export const SEARCH_FIX = "hosted-web-search";
+
 /**
- * Research that ran blind (its AI had no web search: several turns, not one search, nothing found) is started again once,
- * on a worker whose code has the fix. Only research restarts: every email still waits for the owner's OK. Each blind run
- * is restarted at most once (marked on the run), and only within a day of it ending.
+ * On a worker start with new code: the latest run of a project that found nothing (no results, no new people, at least
+ * three AI turns) because the AI couldn't search, or that the plan refused (model not supported), is started again, once
+ * per SEARCH_FIX. A run that found anything is left alone. Never sends anything: research only.
  */
 export async function restartBlindRuns(sql: Sql) {
   const runs = await sql<{ id: string; workspace_id: string; project_id: string }[]>`
     select r.id, r.workspace_id, r.project_id from ai_runs r join projects p on p.id = r.project_id
     where r.status in ('completed', 'paused', 'failed') and coalesce(r.ended_at, r.created_at) > now() - interval '24 hours'
-      and not (r.checkpoint ? 'restarted_after_blind') and p.status not in ('archived', 'draft')
-      and r.id = (select r2.id from ai_runs r2 where r2.project_id = r.project_id order by r2.created_at desc limit 1)
-      and (select count(*) from usage_records u where u.run_id = r.id) >= 3
-      and not exists (select 1 from usage_records u where u.run_id = r.id and u.tool_calls > 0)
-      and not exists (select 1 from research_items i where i.run_id = r.id)
-      and not exists (select 1 from project_candidates c where c.project_id = r.project_id and c.created_at >= r.created_at)`;
-  // Also a run that stopped because the plan refused the model Atlas asked for (gpt-5.5 on a ChatGPT account), once.
-  const refused = await sql<{ id: string; workspace_id: string; project_id: string }[]>`
-    select r.id, r.workspace_id, r.project_id from ai_runs r join projects p on p.id = r.project_id
-    where r.status in ('paused', 'failed', 'running') and r.created_at > now() - interval '24 hours'
-      and not (r.checkpoint ? 'restarted_after_blind') and p.status not in ('archived', 'draft')
+      and coalesce(r.checkpoint->>'restarted_for', '') <> ${SEARCH_FIX} and p.status not in ('archived', 'draft')
       and r.id = (select r2.id from ai_runs r2 where r2.project_id = r.project_id order by r2.created_at desc limit 1)
       and not exists (select 1 from workflow_jobs j where j.project_id = r.project_id and j.status in ('queued', 'running'))
-      and exists (select 1 from workflow_jobs j where j.project_id = r.project_id and j.updated_at >= r.created_at and j.last_error ilike '%model is not supported%')`;
-  for (const r of refused) if (!runs.some((x) => x.id === r.id)) runs.push(r);
+      and not exists (select 1 from research_items i where i.run_id = r.id)
+      and not exists (select 1 from project_candidates c where c.project_id = r.project_id and c.created_at >= r.created_at)
+      and ((select count(*) from usage_records u where u.run_id = r.id) >= 3
+        or exists (select 1 from workflow_jobs j where j.project_id = r.project_id and j.updated_at >= r.created_at and j.last_error ilike '%model is not supported%'))`;
   for (const r of runs) {
-    await sql`update ai_runs set checkpoint = checkpoint || '{"restarted_after_blind": true}'::jsonb where id = ${r.id}`;
+    await sql`update ai_runs set checkpoint = checkpoint || ${sql.json({ restarted_for: SEARCH_FIX })} where id = ${r.id}`;
     await startProject(sql, r.workspace_id, r.project_id);
-    await emitEvent(sql, { workspaceId: r.workspace_id, projectId: r.project_id, type: "project.restarted", message: "Started again: the last run's AI couldn't search the web, and that is fixed." });
+    await emitEvent(sql, { workspaceId: r.workspace_id, projectId: r.project_id, type: "project.restarted", message: "Started again: the last run couldn't search the web, and that is fixed." });
   }
   return runs.length;
 }
