@@ -2,6 +2,11 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **Why "nothing works": every project research step failed.** Measured live (new
+  `/api/health?deep=1` timings + job queue): pages are fast (2 ms database, <60 ms per page); mail checks fine. But each
+  `project.step` died with "tried to run a local command or tool": the model calls Codex's built-in
+  `codex.list_mcp_resources`, which the tool guard stopped. Those two listing calls are now allowed (everything else still
+  stopped) and a blocked step is retried once, web search only. PR #12–#14. Needs `./atlas update` on the Mac to apply.
 - 2026-12-07 (cloud session): **You can see Atlas work.** Ask Atlas shows "Working… ▾" with the real steps of each turn
   (reading your records, which AI, each web search, doing what you asked) and folds to "Worked for 12s ▸". Inbox opens with
   one mail line ("● Gmail connected · checked 3 min ago ▸") that expands to what each of the last 12 checks did (looked at N,
