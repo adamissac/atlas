@@ -85,6 +85,10 @@ async function deepCheck(sql: core.Sql) {
       done_1h: await tx`select type, count(*)::int as n, round(avg(extract(epoch from updated_at - created_at)))::int as avg_seconds_asked_to_done
         from workflow_jobs where workspace_id = ${id} and status = 'succeeded' and updated_at > now() - interval '3 hours' group by type`,
     };
+    // What the AI was stopped from doing lately (the kind of tool only; the message is written by Atlas, not the model).
+    out.ai_blocked_24h = (await tx<{ message: string; at: Date }[]>`select message, created_at as at from agent_events
+      where workspace_id = ${id} and type = 'security.blocked' and created_at > now() - interval '24 hours' order by created_at desc limit 5`)
+      .map((e) => ({ minutes_ago: Math.round((Date.now() - e.at.getTime()) / 60000), what: e.message.replace(/^Stopped the agent: it tried to use an? /, "").replace(/, which.*$/, "").slice(0, 120) }));
     throw ROLLBACK;
   }).catch((e) => { if (e !== ROLLBACK) throw e; });
   return out;
