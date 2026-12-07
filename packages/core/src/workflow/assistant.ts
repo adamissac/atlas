@@ -321,7 +321,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         summary: `Rewrite the email to ${d.current.to_email}: ${text}`,
         pin: `${d.draft.id}@${d.current.version}`,
         run: async () => {
-          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text }, priority: 5 });
+          await enqueue(sql, { workspaceId, projectId: d.draft.project_id, type: "draft.regenerate", payload: { draftId: d.draft.id, instructions: text, baseVersion: d.current.version }, priority: 5 });
           return { result: "Rewriting now. The new version replaces this one and needs your OK again.", link: `/approvals?draft=${d.draft.id}` };
         },
       };
@@ -329,14 +329,14 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
     case "revise_unsent_drafts": {
       needText();
       const p = await inProject();
-      const drafts = await sql`select id from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
+      const drafts = await sql`select id, current_version from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
       if (!drafts.length) throw new Error("There are no unsent emails in this project.");
       return {
         summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${text}`,
         ask: true,
         pin: drafts.map((d) => d.id).sort().join(","),
         run: async () => {
-          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text }, priority: 6 });
+          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: text, baseVersion: d.current_version }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
         },
       };

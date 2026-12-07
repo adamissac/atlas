@@ -21,7 +21,7 @@ function ChatEmail({ d, onDone }: { d: FollowDraft; onDone: (error?: string) => 
   const [busy, setBusy] = useState<"send" | "skip" | null>(null);
   const out = d.status === "queued" || d.status === "sending";
   async function act(op: "send" | "skip") {
-    if (op === "send" && !window.confirm(`Send this email to ${d.name ? `${d.name} (${d.to})` : d.to} now?`)) return;
+    if (op === "send" && !window.confirm(`Send this email now?\n\nFrom: ${d.from}\nTo: ${d.name ? `${d.name} <${d.to}>` : d.to}\nSubject: ${d.subject}${d.attachments.length ? `\nAttached: ${d.attachments.join(", ")}` : ""}`)) return;
     setBusy(op);
     const r = await chatEmailAction(d.id, d.version, op);
     setBusy(null);
@@ -30,14 +30,17 @@ function ChatEmail({ d, onDone }: { d: FollowDraft; onDone: (error?: string) => 
   return (
     <div className="rounded-md border border-line bg-panel p-2.5">
       <div className="text-xs text-muted">To <span className="text-fg">{d.name ?? d.to}</span>{d.name && <> · {d.to}</>}</div>
+      <div className="text-xs text-muted">From {d.from ? <span className="text-fg">{d.from}</span> : <span className="text-warn">no mailbox chosen yet</span>}</div>
       <div className="mt-0.5 font-medium">{d.subject}</div>
       <p className={cn("mt-1 whitespace-pre-wrap break-words text-xs text-muted", !open && "line-clamp-4")}>{d.body}</p>
       {d.body.length > 240 && <button type="button" onClick={() => setOpen(!open)} className="text-xs text-accent">{open ? "Show less" : "Read all"}</button>}
-      {!d.passed && <p className="mt-1 text-xs text-err">Needs a fix before it can go: {d.problems.join("; ") || "open it to see what"}</p>}
+      {d.attachments.length > 0 && <div className="mt-1 text-xs text-muted">Attached: <span className="text-fg">{d.attachments.join(", ")}</span></div>}
+      {!d.checked ? <p className="mt-1 text-xs text-warn">Not checked yet. Open it to run the checks before sending.</p>
+        : !d.passed && <p className="mt-1 text-xs text-err">Needs a fix before it can go: {d.problems.join("; ") || "open it to see what"}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {out ? <span className="inline-flex items-center gap-1 text-xs text-muted"><Check size={13} className="text-ok" /> Sending…</span> : <>
-          <Button variant="primary" disabled={!d.passed || !!busy} onClick={() => act("send")}>{busy === "send" ? "Sending…" : "Send"}</Button>
-          <Link href={`/approvals?draft=${d.id}`} className="h-8 rounded-md px-2 text-xs leading-8 text-accent hover:bg-panel-2">Edit</Link>
+          {d.passed && d.from && <Button variant="primary" disabled={!!busy} onClick={() => act("send")}>{busy === "send" ? "Sending…" : "Send…"}</Button>}
+          <Link href={`/approvals?draft=${d.id}`} className="h-8 rounded-md px-2 text-xs leading-8 text-accent hover:bg-panel-2">Open to edit</Link>
           <Button variant="ghost" disabled={!!busy} onClick={() => act("skip")}>Skip</Button>
         </>}
       </div>

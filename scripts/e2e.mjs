@@ -289,16 +289,10 @@ async function main() {
   await main.locator("li", { hasText: "call the landlord" }).getByRole("button", { name: "Done" }).click();
   await main.getByText("call the landlord").first().waitFor({ state: "detached" });
 
-  say("send without asking: one switch per project, off until turned on");
-  ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should start off");
+  say("send without asking is paused: no switch, and the setting stays off");
+  ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should be off");
   await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);
-  const sw = main.getByRole("checkbox", { name: "Send without asking" });
-  await sw.check();
-  await main.locator("form", { has: page.getByRole("checkbox", { name: "Send without asking" }) }).getByRole("button", { name: "Save" }).click();
-  for (let i = 0; i < 50 && q(`select email_config->>'auto_send' from projects where id = '${outreach}'`) !== "true"; i++) await page.waitForTimeout(100);
-  ok(q(`select email_config->>'auto_send' from projects where id = '${outreach}'`) === "true", "the switch should be saved on the project");
-  await page.reload();
-  ok(await main.getByRole("checkbox", { name: "Send without asking" }).isChecked(), "the switch should stay on after a reload");
+  ok((await main.getByRole("checkbox", { name: "Send without asking" }).count()) === 0, "the send-without-asking switch should be gone while it is paused");
 
   say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
   await page.setViewportSize({ width: 375, height: 812 });

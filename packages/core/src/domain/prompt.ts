@@ -102,6 +102,6 @@ export async function assembleContext(sql: Db, workspaceId: string, projectId: s
   // "documents" also holds the request itself: what the user said there is theirs, and a draft may rest on it.
   return {
     project, promptVersion: prompt.version, masterPrompt: prompt.content, sections, text,
-    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
+    used: { facts: memory.facts.map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label}: ${f.value}`)), rules: memory.rules.map((r) => r.value), never, documents: [...docs.filter((d) => !d.private).map((d) => d.text ?? ""), project.brief ?? "", project.objective ?? ""].filter(Boolean), examples: memory.examples.map((e) => e.value) },
   };
 }

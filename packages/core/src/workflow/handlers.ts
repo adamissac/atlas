@@ -4,7 +4,7 @@ import { startDueMonitors } from "./monitor";
 import { getProvider } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
-import { addDraftVersion, createDraft, getDraft, validateDraftContent } from "../domain/drafts";
+import { addDraftVersion, createDraft, getDraft, StaleVersionError, validateDraftContent } from "../domain/drafts";
 import { autoSendIfOn } from "./autosend";
 import { rescueBounce } from "./bounce";
 import { verifyAttachments } from "../domain/documents";
@@ -50,7 +50,7 @@ export async function handleJob(sql: Sql, job: Job, deps: StepDeps = {}) {
     case "followups.scan":
       return scanFollowUps(sql, job.workspace_id, deps);
     case "draft.regenerate":
-      return regenerateDraft(sql, job.workspace_id, job.payload.draftId as string, String(job.payload.instructions ?? ""), deps);
+      return regenerateDraft(sql, job.workspace_id, job.payload.draftId as string, String(job.payload.instructions ?? ""), deps, job.payload.baseVersion === undefined ? undefined : Number(job.payload.baseVersion));
     case "memory.extract": {
       // The pasted text is personal. It lives in the job only until it has been read (or the last attempt has failed).
       const forget = () => sql`update workflow_jobs set payload = '{}'::jsonb where id = ${job.id}`;
@@ -103,8 +103,14 @@ async function generateEmail(sql: Sql, workspaceId: string, projectId: string, t
   return { email: g.data, ctx };
 }
 
-async function regenerateDraft(sql: Sql, workspaceId: string, draftId: string, instructions: string, deps: StepDeps) {
-  const { draft, current, attachments, claims } = await getDraft(sql, workspaceId, draftId);
+async function regenerateDraft(sql: Sql, workspaceId: string, draftId: string, instructions: string, deps: StepDeps, baseVersion?: number) {
+  const { draft, current: latest, versions, attachments, claims } = await getDraft(sql, workspaceId, draftId);
+  // Rewrite the version the person asked about. If it is already gone, there is nothing to rewrite.
+  const current = baseVersion !== undefined ? versions.find((v) => v.version === baseVersion) ?? latest : latest;
+  if (baseVersion !== undefined && latest.version !== baseVersion) {
+    await emitEvent(sql, { workspaceId, projectId: draft.project_id, type: "draft.rewrite_skipped", message: `Didn't rewrite the email to ${latest.to_email}: it changed before Atlas started.`, metadata: { draftId }, severity: "warning" });
+    return;
+  }
   await assertOutreachAllowed(sql, { workspaceId, projectId: draft.project_id, email: current.to_email, contactId: draft.contact_id });
   const task = `Rewrite this email draft. ${instructions ? `The user asked (informal wording is normal; do what they mean): ${instructions}` : "Improve specificity and concision."}
 Change only what they asked for. Keep the recipient, the ask, every true fact and anything they did not mention. Keep only facts that are supported by the sources below and the user profile.
@@ -122,7 +128,15 @@ ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
     attachmentProblems: problems, referenceTitles: [], targetLength: ctx.project.email_config.target_length, kind: draft.kind, neverMention: ctx.used.never,
     lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...ctx.used.facts, ...ctx.used.documents, sig, ...(current.generated_by === "user" ? [current.body_text] : [])], researchSources: claims.map((c) => c.claim),
   });
-  await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion });
+  try {
+    await addDraftVersion(sql, workspaceId, draftId, { subject: email.subject, body, generatedBy: "ai", validation, rationale: email.rationale, promptVersion: ctx.promptVersion, baseVersion: current.version });
+  } catch (e) {
+    if (!(e instanceof StaleVersionError)) throw e;
+    // The person edited it while Atlas was writing: their version stays. The rewrite is kept as a suggestion they can take.
+    await emitEvent(sql, { workspaceId, projectId: draft.project_id, type: "draft.rewrite_conflict", severity: "warning",
+      message: `Atlas's rewrite of the email to ${current.to_email} arrived after you changed it, so your version was kept.`,
+      metadata: { draftId, forVersion: e.current, fromVersion: current.version, subject: email.subject, body, instructions } });
+  }
 }
 
 /**

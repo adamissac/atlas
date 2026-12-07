@@ -13,8 +13,13 @@ import { assertTransition, DraftTransitions } from "./state";
 export interface Check { name: string; status: "pass" | "warn" | "fail"; detail: string }
 export interface Validation { passed: boolean; checks: Check[]; validated_at: string }
 
-export function contentHash(v: { to: string; subject: string; body: string; attachmentShas: string[] }) {
-  return sha256(JSON.stringify({ to: normalizeEmail(v.to), subject: v.subject, body: v.body, att: [...v.attachmentShas].sort() }));
+/**
+ * What an approval is bound to: recipient, subject, body and each attached file (its bytes' hash and, for versions made
+ * from now on, the name it is sent under). Approvals compare stored hashes, so older versions keep their older hash.
+ */
+export function contentHash(v: { to: string; subject: string; body: string; attachmentShas: string[]; attachmentNames?: string[] }) {
+  const base = { to: normalizeEmail(v.to), subject: v.subject, body: v.body, att: [...v.attachmentShas].sort() };
+  return sha256(JSON.stringify(v.attachmentNames ? { ...base, names: [...v.attachmentNames].sort() } : base));
 }
 
 const FLATTERY = [/\bgroundbreaking\b/i, /\brenowned\b/i, /\bworld[- ]class\b/i, /\bI(?:'| a)m a huge fan\b/i, /\bincredible work\b/i, /\bamazing research\b/i, /\bpioneer(ing)?\b/i, /\blegendary\b/i];
@@ -154,7 +159,7 @@ export async function createDraft(
     return await sql.begin(async (tx) => {
       const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id, intro_for_contact_id)
         values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}, ${d.introForContactId ?? null}) returning id`;
-      const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256) });
+      const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256), attachmentNames: d.attachments.map((a) => a.filename) });
       const [v] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
         values (${draft.id}, 1, ${d.to}, ${d.subject}, ${d.body}, ${hash}, ${tx.json(d.validation as never)}, ${d.rationale ?? null},
           ${d.supportingClaimIds ?? []}, ${d.promptVersion ?? null}, ${d.generatedBy}) returning id`;
@@ -240,15 +245,18 @@ export async function rejectDraft(sql: Sql, workspaceId: string, userId: string,
  * Store a new version (user edit or AI regeneration). Any approval of an earlier version is revoked,
  * and the draft returns to pending_approval.
  */
-export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: string, v: { subject: string; body: string; generatedBy: "ai" | "user"; validation: Validation; rationale?: string; promptVersion?: number }) {
+export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: string, v: { subject: string; body: string; generatedBy: "ai" | "user"; validation: Validation; rationale?: string; promptVersion?: number;
+  /** The version this one was made from. If the email has moved on since (another edit or rewrite), nothing is saved. */
+  baseVersion?: number }) {
   return sql.begin(async (tx) => {
     const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
     if (!d) throw new Error("Draft not found");
+    if (v.baseVersion !== undefined && d.current_version !== v.baseVersion) throw new StaleVersionError(d.current_version);
     if (!["pending_approval", "approved", "rejected", "failed"].includes(d.status)) throw new Error(`Cannot edit a draft that is ${d.status}.`);
     const [cur] = await tx`select * from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id });
     const atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
-    const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256) });
+    const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256), attachmentNames: atts.map((a) => a.filename) });
     const next = d.current_version + 1;
     const [nv] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
       values (${draftId}, ${next}, ${cur.to_email}, ${v.subject}, ${v.body}, ${hash}, ${tx.json(v.validation as never)}, ${v.rationale ?? cur.rationale},
@@ -272,6 +280,11 @@ export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: st
 }
 
 /** The latest non-revoked approval must match the current version's content hash exactly. */
+/** A change was made from a version that is no longer the current one. */
+export class StaleVersionError extends Error {
+  constructor(public current: number) { super("This email changed while you were working on it. Your change wasn't saved over the newer version."); }
+}
+
 export async function getValidApproval(sql: Db, draftId: string) {
   const [r] = await sql`select a.*, v.content_hash as current_hash from email_drafts d
     join draft_versions v on v.draft_id = d.id and v.version = d.current_version

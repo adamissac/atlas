@@ -29,11 +29,14 @@ async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_t
  * Transactional outbox. The HTTP request only records intent (an outbox row with an idempotency key derived
  * from the immutable draft version); the worker performs the provider call and reconciles ambiguous results.
  */
-export async function requestSend(sql: Sql, workspaceId: string, userId: string, draftId: string, accountId: string) {
+export async function requestSend(sql: Sql, workspaceId: string, userId: string, draftId: string, accountId: string, opts: { expectedVersion?: number } = {}) {
   return sql.begin(async (tx) => {
     const [d] = await tx`select d.*, p.email_config, p.execution_config from email_drafts d join projects p on p.id = d.project_id
       where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d, p`;
     if (!d) throw new Error("Draft not found");
+    // The person pressed Send on one version. If the email changed in between (an edit in another tab, a rewrite that
+    // just finished), nothing is queued: they look at the new version first.
+    if (opts.expectedVersion !== undefined && d.current_version !== opts.expectedVersion) throw new Error("This email changed since you saw it. Look at the new version first.");
     if (d.status !== "approved") throw new Error(`Only approved drafts can be sent (current status: ${d.status}).`);
     const approval = await getValidApproval(tx, draftId);
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");

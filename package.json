@@ -15,7 +15,8 @@
     "lint": "oxlint --deny-warnings apps packages",
     "e2e": "node scripts/e2e.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:local": "node scripts/smoke-local.mjs"
+    "smoke:local": "node scripts/smoke-local.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "engines": {
     "node": ">=22"

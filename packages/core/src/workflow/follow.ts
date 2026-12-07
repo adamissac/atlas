@@ -7,7 +7,13 @@ import { audit } from "../domain/events";
 import { requestSend } from "../domain/outbox";
 
 export type FollowStep = { text: string; at: string; tone?: "ok" | "warn" | "err" };
-export type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; problems: string[] };
+export type FollowDraft = {
+  id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string;
+  /** Checked and passed. An email whose checks never ran is not "passed". */
+  passed: boolean; checked: boolean; problems: string[];
+  /** The mailbox it goes out from (null: none chosen or that mailbox isn't connected) and the files it carries. */
+  from: string | null; attachments: string[];
+};
 export type ProjectFollow = {
   id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean;
   searches: number; results: number; steps: FollowStep[]; drafts: FollowDraft[]; sent: number; waiting: number;
@@ -32,8 +38,11 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
       (select count(*)::int from agent_events where workspace_id = ${workspaceId} and project_id = ${projectId} and type = 'tool.web_search' ${run ? sql`and run_id = ${run.id}` : sql``}) as searches,
       (select count(*)::int from research_items where project_id = ${projectId} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity')) +
       (select count(*)::int from project_contacts where project_id = ${projectId}) as results`;
-  const drafts = await sql`select d.id, d.current_version as version, d.status, v.to_email, c.full_name, v.subject, v.body_text, v.validation
-    from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
+  const drafts = await sql`select d.id, d.current_version as version, d.status, v.to_email, c.full_name, v.subject, v.body_text, v.validation,
+      (select a.email from email_accounts a where a.workspace_id = d.workspace_id and a.status = 'connected'
+        and a.id = coalesce((select t.account_id from email_threads t where t.id = d.reply_to_thread_id), nullif(p.email_config->>'account_id', '')::uuid)) as from_email,
+      coalesce((select array_agg(x.filename order by x.filename) from draft_attachments x where x.draft_version_id = v.id), '{}') as files
+    from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id
     where d.project_id = ${projectId} and d.workspace_id = ${workspaceId} and d.status in ('pending_approval', 'approved', 'queued', 'sending')
     order by d.created_at limit 10`;
   const [o] = await sql`select count(*) filter (where d.status = 'sent')::int as sent, count(*) filter (where d.status in ('pending_approval', 'approved'))::int as waiting
@@ -43,10 +52,10 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
     id: p.id, title: p.title, status: p.status, running: run?.status === "running" || run?.status === "queued" || reading, question: u.question ?? null, reading,
     searches: Number(c.searches), results: Number(c.results), steps,
     drafts: drafts.map((d) => {
-      const v = (d.validation ?? {}) as Partial<Validation>;
+      const v = checkState(d.validation);
       return {
-        id: d.id, version: d.version, status: d.status, to: d.to_email, name: d.full_name, subject: d.subject ?? "", body: d.body_text ?? "", passed: v.passed !== false,
-        problems: (v.checks ?? []).filter((x) => x.status === "fail").map((x) => x.detail || x.name).filter(Boolean).slice(0, 3),
+        id: d.id, version: d.version, status: d.status, to: d.to_email, name: d.full_name, subject: d.subject ?? "", body: d.body_text ?? "",
+        passed: v.passed, checked: v.checked, problems: v.problems, from: d.from_email ?? null, attachments: d.files ?? [],
       };
     }),
     sent: o.sent, waiting: o.waiting,
@@ -54,22 +63,47 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
 }
 
 /**
- * Send pressed under an email in the chat. The owner saw version `version`; that exact version is approved (refused if it
- * changed) and handed to the outbox, with every usual check: limits, do-not-contact, duplicates, pause.
+ * What an email's checks say, the same way everywhere (review screen, chat, project page). Checks that never ran are not
+ * a pass: "checked" is false and the email can't be sent until they run.
  */
-export async function sendFromChat(sql: Sql, workspaceId: string, userId: string, draftId: string, version: number) {
-  const [d] = await sql`select d.status, d.current_version, p.email_config->>'account_id' as account from email_drafts d join projects p on p.id = d.project_id
-    where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
-  if (!d) throw new Error("That email is gone.");
-  if (d.current_version !== version) throw new Error("This email changed since you saw it. Look at the new version first.");
-  if (!d.account) throw new Error("Pick which mailbox this project sends from (open the project, Settings), then press Send again.");
-  if (d.status === "pending_approval") await approveDraft(sql, workspaceId, userId, draftId, version);
-  else if (d.status !== "approved") throw new Error(`That email is already ${String(d.status).replace(/_/g, " ")}.`);
-  await requestSend(sql, workspaceId, userId, draftId, d.account);
-  await audit(sql, { workspaceId, userId, action: "email.sent_from_chat", entity: "draft", entityId: draftId, metadata: { version } });
+export function checkState(validation: unknown): { checked: boolean; passed: boolean; problems: string[]; warnings: string[] } {
+  const v = (validation ?? {}) as Partial<Validation>;
+  const checked = typeof v.passed === "boolean" && Array.isArray(v.checks);
+  const list = (status: "fail" | "warn") => (v.checks ?? []).filter((x) => x.status === status).map((x) => x.detail || x.name).filter(Boolean).slice(0, 5);
+  return { checked, passed: checked && v.passed === true, problems: list("fail"), warnings: list("warn") };
 }
 
-/** Skip pressed: the email is not sent (rejected, with no reason). */
-export async function skipFromChat(sql: Sql, workspaceId: string, userId: string, draftId: string) {
+/**
+ * Send pressed on one email (review screen or chat). The person saw version `version`; that exact version is approved
+ * (refused if it changed) and handed to the outbox, with every usual check: limits, do-not-contact, duplicates, pause.
+ * It goes out from the mailbox that owns the conversation (replies) or the one chosen for the project; `accountId`, when
+ * given, must be that same mailbox.
+ */
+export async function sendThisVersion(sql: Sql, workspaceId: string, userId: string, draftId: string, version: number, accountId?: string) {
+  const [d] = await sql`select d.status, d.current_version, d.reply_to_thread_id, p.email_config->>'account_id' as project_account,
+      (select t.account_id from email_threads t where t.id = d.reply_to_thread_id and t.workspace_id = d.workspace_id) as thread_account
+    from email_drafts d join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
+  if (!d) throw new Error("That email is gone.");
+  if (d.current_version !== version) throw new Error("This email changed since you saw it. Look at the new version first.");
+  const account = d.reply_to_thread_id ? d.thread_account : d.project_account;
+  if (!account) throw new Error("Pick which mailbox this project sends from (open the project, Settings), then press Send again.");
+  if (accountId && accountId !== account) throw new Error("This email goes out from a different mailbox than the one shown. Reload and look again.");
+  if (d.status === "pending_approval") await approveDraft(sql, workspaceId, userId, draftId, version);
+  else if (d.status !== "approved") throw new Error(`That email is already ${String(d.status).replace(/_/g, " ")}.`);
+  await requestSend(sql, workspaceId, userId, draftId, account, { expectedVersion: version });
+  await audit(sql, { workspaceId, userId, action: "email.send_confirmed", entity: "draft", entityId: draftId, metadata: { version } });
+}
+
+/** Send pressed under an email in the chat: the same as on the review screen. */
+export async function sendFromChat(sql: Sql, workspaceId: string, userId: string, draftId: string, version: number) {
+  await sendThisVersion(sql, workspaceId, userId, draftId, version);
+}
+
+/** Skip pressed: the email is not sent (rejected, with no reason). Refused if it changed since it was shown. */
+export async function skipFromChat(sql: Sql, workspaceId: string, userId: string, draftId: string, version?: number) {
+  if (version !== undefined) {
+    const [d] = await sql`select current_version from email_drafts where id = ${draftId} and workspace_id = ${workspaceId}`;
+    if (d && d.current_version !== version) throw new Error("This email changed since you saw it. Look at the new version first.");
+  }
   await rejectDraft(sql, workspaceId, userId, draftId, "");
 }

@@ -91,13 +91,13 @@ describe("an email that bounced", () => {
     expect(other.blockers.filter((b) => !/already pending approval/.test(b))).toEqual([]);
   });
 
-  it("with Send without asking on, it goes out by itself", async () => {
+  it("even with Send without asking on (paused), the new email waits for the owner", async () => {
     const p = await project(true);
     const { contactId, thread } = await sentTo(p, "Grace Hopper", "grace@navy.example");
     await bounce(thread, "grace@navy.example");
     await drain();
     const [d] = await sql`select status from email_drafts where contact_id = ${contactId} and recipient_email_normalized = 'grace.new@navy.example'`;
-    expect(["queued", "sending", "sent"]).toContain(d.status);
+    expect(d.status).toBe("pending_approval");
   });
 
   it("an address the page does not show is never used", async () => {
