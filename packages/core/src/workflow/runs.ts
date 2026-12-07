@@ -121,6 +121,15 @@ export async function restartBlindRuns(sql: Sql) {
       and not exists (select 1 from usage_records u where u.run_id = r.id and u.tool_calls > 0)
       and not exists (select 1 from research_items i where i.run_id = r.id)
       and not exists (select 1 from project_candidates c where c.project_id = r.project_id and c.created_at >= r.created_at)`;
+  // Also a run that stopped because the plan refused the model Atlas asked for (gpt-5.5 on a ChatGPT account), once.
+  const refused = await sql<{ id: string; workspace_id: string; project_id: string }[]>`
+    select r.id, r.workspace_id, r.project_id from ai_runs r join projects p on p.id = r.project_id
+    where r.status in ('paused', 'failed', 'running') and r.created_at > now() - interval '24 hours'
+      and not (r.checkpoint ? 'restarted_after_blind') and p.status not in ('archived', 'draft')
+      and r.id = (select r2.id from ai_runs r2 where r2.project_id = r.project_id order by r2.created_at desc limit 1)
+      and not exists (select 1 from workflow_jobs j where j.project_id = r.project_id and j.status in ('queued', 'running'))
+      and exists (select 1 from workflow_jobs j where j.project_id = r.project_id and j.updated_at >= r.created_at and j.last_error ilike '%model is not supported%')`;
+  for (const r of refused) if (!runs.some((x) => x.id === r.id)) runs.push(r);
   for (const r of runs) {
     await sql`update ai_runs set checkpoint = checkpoint || '{"restarted_after_blind": true}'::jsonb where id = ${r.id}`;
     await startProject(sql, r.workspace_id, r.project_id);
