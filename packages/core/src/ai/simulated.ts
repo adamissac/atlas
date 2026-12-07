@@ -1,4 +1,5 @@
 import type { AIProvider, Capabilities, ExecuteRequest, ExecuteResult } from "./types";
+import { guessPurpose } from "../domain/prompt";
 
 /**
  * Deterministic provider for automated tests and offline demos. Output is obviously fictional
@@ -102,7 +103,10 @@ export class SimulatedProvider implements AIProvider {
       const last = name.split(" ").pop();
       output = {
         subject: `Undergraduate research inquiry — ${paper}`.slice(0, 120),
-        body: `Dear Professor ${last},\n\nI am an undergraduate studying computer science and mathematics. I came across “${paper}” and was interested in how it approaches adaptive step sizes for large-scale training; the question of when those methods stay stable at scale is one I have been thinking about.\n\nIn a recent project I implemented and benchmarked several optimizers on small transformer models, which made me want to learn how these ideas are studied rigorously. I would be glad to help with implementations, experiments, benchmarking, or literature reviews.\n\nI understand you may not have openings, and if so I would still appreciate any advice on how an undergraduate could best contribute to this area. My résumé is attached.\n\nThank you for your time,`,
+        // Follows the purpose it was given, like a real writer: only a research-position email asks to get involved.
+        body: /PURPOSE: a conversation about this person's work/.test(req.instructions)
+          ? `Dear Professor ${last},\n\nI came across “${paper}” and was interested in how it approaches adaptive step sizes for large-scale training. It made me wonder: when do those methods stop being stable as models grow?\n\nIn a recent project I implemented and benchmarked several optimizers on small transformer models, so the question has been on my mind. I'd love to hear how you think about it, or have a short conversation if you have time.\n\nThank you so much for your time!`
+          : `Dear Professor ${last},\n\nI am an undergraduate studying computer science and mathematics. I came across “${paper}” and was interested in how it approaches adaptive step sizes for large-scale training; the question of when those methods stay stable at scale is one I have been thinking about.\n\nIn a recent project I implemented and benchmarked several optimizers on small transformer models, which made me want to learn how these ideas are studied rigorously. I would be glad to help with implementations, experiments, benchmarking, or literature reviews.\n\nI understand you may not have openings, and if so I would still appreciate any advice on how an undergraduate could best contribute to this area. My résumé is attached.\n\nThank you so much for your time!`,
         personalization_points: [`References ${paper}`],
         profile_facts_used: ["Benchmarked optimizers on small transformer models (simulated)"],
         rationale: "Simulated email for tests.",
@@ -114,6 +118,7 @@ export class SimulatedProvider implements AIProvider {
         title: "Simulated project", workflow: out ? "outreach" : /internship|scholarship|job|apartment/i.test(brief) ? "opportunities" : "research",
         objective: `Simulated reading of: ${brief.slice(0, 200)}`, looking_for: out ? "professors" : null, where: null, topics: null, exclude: null, how_many: null,
         tone: /nice|warm|kind/i.test(brief) ? "very warm" : null, email_length: /\bshort\b/i.test(brief) ? "60-110 words" : null, instructions: "Simulated instructions for tests.",
+        email_purpose: out ? (guessPurpose(brief) || "other") : null,
         // "like the X one before": the first past project whose line mentions X (simulated stand-in for the model's judgement).
         based_on_project_id: (() => { const w = brief.match(/like the (\w+) (?:one|ones|project)/i)?.[1]; return w ? req.input.match(new RegExp(`- id ([0-9a-f-]{36}) \\|[^\\n]*${w}`, "i"))?.[1] ?? null : null; })(),
         assumptions: ["Simulated assumption"], question: /\bQUESTION_FOR_TESTS\b/.test(brief) ? "Which field do you mean?" : null,

@@ -5,7 +5,8 @@ import { EmailSchemaJson, EmailZ } from "../ai/schemas";
 import { warmPaths } from "../domain/contacts";
 import { createDraft, validateDraftContent } from "../domain/drafts";
 import { emitEvent, notify } from "../domain/events";
-import { assembleContext, SECURITY_POLICY } from "../domain/prompt";
+import { assembleContext, resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
+import { getAgentProfileContext } from "../domain/profile";
 import { stripQuoted } from "../email/classify";
 import { autoSendIfOn } from "./autosend";
 import type { StepDeps } from "./goal-loop";
@@ -63,8 +64,8 @@ ${last.map((m) => `${m.direction === "outbound" ? "User" : connectorFirst}: ${st
     schema: EmailSchemaJson, schemaName: "intro_email", model: ctx.project.execution_config.model || undefined, webSearch: false,
   });
   const g = EmailZ.parse(r.output);
-  const sig = (ctx.project.email_config.signature || "").trim();
-  const body = sig && !g.body.includes(sig) ? `${g.body.trim()}\n\n${sig}` : g.body.trim();
+  const sig = resolveSignature(ctx.project, await getAgentProfileContext(sql, workspaceId));
+  const body = signOff(g.body, sig, { kind: "reply" }); // a note to someone they know: "Best," not "Best regards,"
   const validation = validateDraftContent({
     to: path.email, subject: g.subject, body, verifiedEmails: [path.email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [],
     referenceTitles: [], targetLength: "60-110 words", kind: "intro", neverMention: ctx.used.never,

@@ -234,3 +234,48 @@ describe("Codex CLI sign-in on a machine with its own MCP servers", () => {
     expect(userMcpServersOff(home)).toEqual({ node_repl: { enabled: false }, "computer-use": { enabled: false }, quoted_one: { enabled: false } });
   });
 });
+
+describe("what an email is for, and how it ends", () => {
+  it("guesses the purpose from the user's own words", async () => {
+    const { guessPurpose } = await import("../src/domain/prompt");
+    expect(guessPurpose("find profs doing AI for education n ask about undergrad research")).toBe("research_position");
+    expect(guessPurpose("email labs, i want to get involved in research")).toBe("research_position");
+    expect(guessPurpose("i just want to ask them a question about their paper")).toBe("discussion");
+    expect(guessPurpose("reach out to recruiters about summer internships")).toBe("job");
+    expect(guessPurpose("coffee chats with alumni for career advice")).toBe("networking");
+    expect(guessPurpose("email people")).toBe("");
+  });
+  it("the guide changes the ask with the purpose, and never forces a paragraph order", async () => {
+    const { emailGuide } = await import("../src/domain/prompt");
+    const position = emailGuide({ purpose: "research_position" });
+    expect(position).toMatch(/learn and contribute/);
+    expect(position).toMatch(/advice on how to prepare/);
+    expect(position).toMatch(/discuss one concrete detail/); // the paper focus stays
+    const talk = emailGuide({ purpose: "discussion" });
+    expect(talk).toMatch(/Do not ask for a position/);
+    expect(talk).not.toMatch(/learn and contribute/);
+    for (const g of [position, talk, emailGuide()]) {
+      expect(g).not.toMatch(/No sentence that could be sent unchanged/);
+      expect(g).not.toMatch(/open with one specific thing/i);
+      expect(g).toMatch(/Never say or imply the user read a whole paper/);
+    }
+    const reply = emailGuide({ kind: "reply" });
+    expect(reply).toMatch(/Do not bring in papers/);
+    expect(reply).not.toMatch(/FIRST EMAIL/);
+    expect(emailGuide({ kind: "follow_up" })).toMatch(/never repeat it/);
+  });
+  it("the signature comes once, from one place, with a sign-off", async () => {
+    const { resolveSignature, signOff } = await import("../src/domain/prompt");
+    const body = "Dear Professor Lee,\n\nA question about your paper.\n\nThank you so much for your time!";
+    expect(resolveSignature({ email_config: {} }, { full_name: "Sam Rivera" })).toBe("Sam Rivera");
+    expect(resolveSignature({ email_config: { signature: "Sam\nExample State" } }, { full_name: "Sam Rivera", signature: "Other" })).toBe("Sam\nExample State");
+    expect(signOff(body, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    // A writer that added its own sign-off and name, or a rewrite of an already signed email: still exactly one.
+    expect(signOff(`${body}\n\nBest regards,\nSam Rivera`, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    expect(signOff(`${body}\n\nBest,\nSam Rivera`, "Sam Rivera")).toBe(`${body}\n\nBest regards,\nSam Rivera`);
+    expect(signOff(`${body}\n\nWarm regards,\nSam Rivera\nExample State`, "Warm regards,\nSam Rivera\nExample State")).toBe(`${body}\n\nWarm regards,\nSam Rivera\nExample State`);
+    expect(signOff("Sounds great, see you Thursday.", "Sam Rivera", { kind: "reply" })).toBe("Sounds great, see you Thursday.\n\nBest,\nSam Rivera");
+    expect(signOff(body, "")).toBe(body); // no name known: the body as written
+    expect(signOff(body, "Sam Rivera").match(/Sam Rivera/g)).toHaveLength(1);
+  });
+});

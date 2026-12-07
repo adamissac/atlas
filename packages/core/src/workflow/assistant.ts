@@ -10,7 +10,8 @@ import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, updateProject, type ProjectRow } from "../domain/projects";
 import { emitEvent } from "../domain/events";
-import { SECURITY_POLICY } from "../domain/prompt";
+import { resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
+import { getAgentProfileContext } from "../domain/profile";
 import { keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
 import { warmPaths } from "../domain/contacts";
@@ -475,8 +476,7 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         pin: `${tid}:${last.id}`,
         run: async () => {
           const p = await getProject(sql, workspaceId, pid);
-          const sig = (p.email_config.signature || "").trim();
-          const body = sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+          const body = signOff(text, resolveSignature(p, await getAgentProfileContext(sql, workspaceId)), { kind: "reply" });
           const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
           const never = (await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value);
           const validation = validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });

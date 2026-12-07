@@ -14,7 +14,7 @@ import { finishMonitor } from "./monitor";
 import { normalizeEmail, normalizeName, normalizeOrg, normalizeUrl } from "../domain/normalize";
 import { requestProviderDraft } from "../domain/outbox";
 import { isWorkspacePaused, PolicyError } from "../domain/policy";
-import { assembleContext, SECURITY_POLICY, EMAIL_RULES } from "../domain/prompt";
+import { assembleContext, emailGuide, resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
 import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
 import { verifyEmailOnPage, verifyFinding, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
@@ -452,20 +452,20 @@ async function processCandidate(
   const wctx = await assembleContext(sql, run.workspace_id, run.project_id, { focus: research });
   const email = await execWithEvents(sql, provider, run, scope, {
     sessionId: null,
-    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${EMAIL_RULES}`,
-    input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a signature block (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
+    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${emailGuide({ kind: "initial", purpose: project.email_config.purpose })}`,
+    input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a sign-off or signature (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
   }, o.deps);
   const g = EmailZ.safeParse(email.output);
   if (!g.success) throw new Error("Generated email failed schema validation");
   if (await o.deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
-  const signature = (project.email_config.signature || profile.signature || "").trim();
-  const body = signature ? `${g.data.body.trim()}\n\n${signature}` : g.data.body.trim();
+  const signature = resolveSignature(project, profile);
+  const body = signOff(g.data.body, signature);
   const attachmentProblems = await verifyAttachments(sql, o.required);
   const validation = validateDraftContent({
     to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
     attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
-    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, project.email_config.signature ?? ""], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples,
+    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, signature], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples,
     otherDrafts: await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
       where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`,
   });
