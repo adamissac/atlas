@@ -2,6 +2,7 @@ import type { Db, Sql } from "../db/client";
 import { suppressEmail } from "../domain/contacts";
 import { emitEvent, notify } from "../domain/events";
 import { normalizeEmail } from "../domain/normalize";
+import { redact } from "../security/crypto";
 import { getEmailAccount, markAccountError, providerFor } from "./accounts";
 import { CLASSIFICATION_LABEL, classifyMessage, POSITIVE } from "./classify";
 import type { EmailProvider, ProviderMessage } from "./types";
@@ -21,7 +22,12 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
   await sql`insert into email_sync_state (account_id) values (${accountId}) on conflict do nothing`;
   const [state] = await sql`select * from email_sync_state where account_id = ${accountId}`;
   await sql`update email_sync_state set status = 'syncing', error = null where account_id = ${accountId}`;
-  let stored = 0;
+  let stored = 0, looked = 0, full = false;
+  const started = Date.now();
+  // Kept on the sync state, newest first, last 12: what Inbox's "Mail" line shows when opened.
+  const record = (check: Record<string, unknown>) => sql`update email_sync_state set recent_checks = (select coalesce(jsonb_agg(x.e order by x.i), '[]'::jsonb)
+      from jsonb_array_elements(${sql.json([{ at: new Date().toISOString(), ms: Date.now() - started, full, looked, stored, ...check }] as never)}::jsonb || coalesce(recent_checks, '[]'::jsonb)) with ordinality x(e, i)
+      where x.i <= 12) where account_id = ${accountId}`.catch(() => {});
   try {
     let historyId: string | undefined = state.history_id ?? undefined;
     if (historyId) {
@@ -30,6 +36,7 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
         await emitEvent(sql, { workspaceId, type: "mail.resync", severity: "warning", message: `Gmail history expired for ${account.email}; running full reconciliation` });
         historyId = undefined;
       } else {
+        looked += h.messageIds.length;
         for (const id of h.messageIds) {
           const m = await provider.getMessage(id).catch((e) => (e instanceof ProviderError && e.kind === "not_found" ? null : Promise.reject(e)));
           if (m && !m.isDraft && (await isRelevant(sql, workspaceId, account.id, m))) {
@@ -40,15 +47,19 @@ export async function syncAccount(sql: Sql, workspaceId: string, accountId: stri
       }
     }
     if (!historyId) {
+      full = true;
       const profile = await provider.getProfile();
-      stored += await fullReconcile(sql, workspaceId, account.id, account.email, provider);
+      const r = await fullReconcile(sql, workspaceId, account.id, account.email, provider);
+      stored += r.stored; looked += r.looked;
       await sql`update email_sync_state set history_id = ${profile.historyId ?? null}, last_full_sync_at = now(), last_incremental_at = now(), status = 'idle' where account_id = ${accountId}`;
     }
     stored += await reconcileActiveDrafts(sql, workspaceId, account.id, account.email, provider);
     await sql`update email_accounts set last_verified_at = now(), status = 'connected', last_error = null where id = ${accountId}`;
+    await record({});
     return { stored };
   } catch (e) {
     await sql`update email_sync_state set status = 'error', error = ${(e as Error).message.slice(0, 500)} where account_id = ${accountId}`;
+    await record({ error: redact((e as Error).message).slice(0, 200) });
     if (e instanceof ProviderError && (e.kind === "auth" || e.kind === "permission")) await markAccountError(sql, account, e);
     throw e;
   }
@@ -69,7 +80,7 @@ async function fullReconcile(sql: Sql, workspaceId: string, accountId: string, a
     if ((await storeMessage(sql, workspaceId, accountId, accountEmail, m, { historical: true })).stored) n++;
   }
   await emitEvent(sql, { workspaceId, type: "mail.reconciled", message: `Mailbox reconciliation for ${accountEmail}: ${n} relevant message(s) imported` });
-  return n;
+  return { stored: n, looked: ids.size };
 }
 
 /**

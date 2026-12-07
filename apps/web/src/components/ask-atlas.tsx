@@ -7,9 +7,10 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { askAtlasAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
+import { Steps, type Step } from "./working";
 
 type Act = { id: string; summary: string; status: "proposed" | "running" | "done" | "declined" | "failed"; result: string | null; link: string | null };
-type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; actions: Act[] };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; steps: Step[]; actions: Act[] };
 type Project = { id: string; title: string };
 type Earlier = { at: string; ended: string; messages: number; first: string | null; title: string | null };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -194,6 +195,8 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         {past !== "list" && messages?.map((m) => (
           <div key={m.id} className={cn("text-[13px] leading-relaxed", m.role === "user" && "ml-8 rounded-lg bg-panel-2 px-3 py-2", m.role === "system" && "text-warn")}>
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
+            {m.role === "user" && (pending(m) && !stuck(m) && !past ? aiReady && macOnline && <Steps live steps={m.steps ?? []} className="mt-2 -mx-3 -mb-2 border-t border-line/60 px-3 py-2" />
+              : !!m.steps?.length && <Steps live={false} steps={m.steps} className="mt-2 -mx-3 -mb-2 border-t border-line/60 px-3 py-2" />)}
             {m.role === "user" && !past && (m.status === "failed" || stuck(m)) && (
               <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
             )}
@@ -215,7 +218,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ))}
           </div>
         ))}
-        {waiting && <p className="text-xs text-muted">{!aiReady ? <>No AI is connected, so Atlas can&apos;t answer yet. <Link href="/integrations" className="text-accent underline">Connect one</Link></> : !macOnline ? "Waiting for your Mac. The AI runs there, so the answer comes when it is on." : messages?.findLast(pending)?.progress ?? "Atlas is working on it…"}</p>}
+        {waiting && (!aiReady || !macOnline) && <p className="text-xs text-muted">{!aiReady ? <>No AI is connected, so Atlas can&apos;t answer yet. <Link href="/integrations" className="text-accent underline">Connect one</Link></> : "Waiting for your Mac. The AI runs there, so the answer comes when it is on."}</p>}
         {!waiting && working && !past && <p className="text-xs text-muted">Rewrites appear on the page when they are ready.</p>}
         {error && <p role="alert" className="text-xs text-err">{error}</p>}
         <div ref={bottom} />

@@ -2,6 +2,20 @@
 
 Newest first. One line per change of direction or finished piece of work; say which session wrote it.
 
+- 2026-12-07 (cloud session): **You can see Atlas work.** Ask Atlas shows "Working… ▾" with the real steps of each turn
+  (reading your records, which AI, each web search, doing what you asked) and folds to "Worked for 12s ▸". Inbox opens with
+  one mail line ("● Gmail connected · checked 3 min ago ▸") that expands to what each of the last 12 checks did (looked at N,
+  kept M about your projects, or the error), emails going out, and failures; "Check now" beside it. Migration 0022 (additive:
+  `email_sync_state.recent_checks`). Mail send → reply → check tested on the simulated mailbox; smoke now checks both.
+- 2026-12-07 (cloud session): **Releases are now safe and automatic.** The live site's database was NOT the empty Supabase
+  project ppzzydsceaimsivnzwyq (my earlier 0007–0011 there changed nothing that mattered); the real one is reachable only
+  through Vercel's DATABASE_URL and the Mac. Every hosted build now runs `packages/core` `release` first: wrong key/database
+  stops it, destructive migrations stop it, otherwise (ATLAS_AUTO_MIGRATE=1, set for the remediation branch with the owner's
+  OK) it copies every table into `atlas_backup_<time>` (newest 3 kept), migrates in order and re-checks. First run: database
+  was at 0010, backed up 49 tables, applied 0011–0021. PR #9 and #10 merged. `/api/health?deep=1` (live): all six places ok,
+  1 mailbox connected, no sync errors. The old production addresses forward (308, project route) to the remediation URL,
+  the one Atlas URL. The Mac worker is still on old code: the owner runs `./atlas update` once; after that it updates
+  itself when the database is newer. Rehearsal: `pnpm smoke:local` (also in CI from 0006 and 0011).
 - 2026-12-07 (cloud session): Signed-in Home on the remediation site crashed: `relation "meeting_briefs" does not
   exist`. Supabase had only migrations 0001–0006; remediation's code needs 0007–0011. Applied 0007–0011 exactly as
   written (all additive) in one transaction and recorded them in atlas_migrations (11 rows now). 0012+ (PR #9) not

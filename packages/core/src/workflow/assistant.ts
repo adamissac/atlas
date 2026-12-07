@@ -20,6 +20,8 @@ import { enqueue } from "./queue";
 import { addReminder, upcomingReminders } from "../domain/reminders";
 import { pauseProject } from "./runs";
 
+const PROVIDER_NAME: Record<string, string> = { codex_local: "your ChatGPT plan", openai_api: "your OpenAI key", simulated: "the simulated AI" };
+
 /** What the user was looking at when they wrote. Every id is re-checked against the workspace before use. */
 export interface AssistantContext { path?: string; projectId?: string; draftId?: string; contactId?: string; threadId?: string; documentId?: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -523,12 +525,16 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
     await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
     return;
   }
+  // What Atlas really did for this turn, in order, shown under the question as "Working…" and then "Worked for 12s".
+  const step = (text: string) => sql`update agent_messages set context = jsonb_set(context, '{steps}', coalesce(context->'steps', '[]'::jsonb) || ${sql.json([{ text, at: new Date().toISOString() }] as never)})
+    where id = ${messageId}`.catch(() => {});
   const say = (role: "agent" | "system", content: string) =>
     sql`insert into agent_messages (workspace_id, project_id, role, content) values (${workspaceId}, ${m.project_id}, ${role}, ${content}) returning id`;
   try {
     // A reply already written for this message (the worker died after writing it): carry on from it, no second model call.
     let [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} order by created_at limit 1`;
     if (!reply) {
+      await step("Reading your projects, people, mail and memory");
       const { text, project, outsideText } = await gather(sql, workspaceId, m as never);
       let providerId = project?.execution_config.provider as string | undefined;
       if (!providerId) {
@@ -537,6 +543,7 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
         if (!providerId) throw new AIProviderError("Ask Atlas works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.", "unavailable");
       }
       const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
+      await step(`Thinking with ${PROVIDER_NAME[providerId] ?? providerId}`);
       const scope: AIScope = project ? projectScope(project) : { workspaceId, projectId: null, providerId };
       const r = await runAI(sql, provider, scope, {
         instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low",
@@ -544,7 +551,10 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
         webSearch: !outsideText, workdirKey: project?.id ?? "assistant",
         // What the model is really doing right now (e.g. a web search), shown under the question while it waits. Not typing theatre.
         onEvent: async (e) => {
-          if (e.type === "tool.web_search") await sql`update agent_messages set context = context || ${sql.json({ progress: e.message.slice(0, 160) })} where id = ${messageId}`.catch(() => {});
+          if (e.type === "tool.web_search") {
+            await sql`update agent_messages set context = context || ${sql.json({ progress: e.message.slice(0, 160) })} where id = ${messageId}`.catch(() => {});
+            await step(e.message.slice(0, 160));
+          }
         },
       });
       const turn = AssistantZ.parse(r.output);
@@ -564,6 +574,7 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
     const [owner] = await sql`select user_id as id from workspace_members where workspace_id = ${workspaceId} order by role = 'owner' desc limit 1`;
     const ctx: AssistantContext = { ...(m.context as AssistantContext), projectId: m.project_id ?? undefined };
     const done = new Map((await sql`select seq, status from assistant_actions where message_id = ${reply.id} and seq is not null`).map((x) => [x.seq as number, x.status as string]));
+    if (planned.length && !done.size) await step(planned.length === 1 ? "Doing what you asked" : `Doing ${planned.length} things you asked`);
     for (const [seq, a] of planned.entries()) {
       if (done.get(seq) === "running") { // it began before a crash: it may or may not have happened, so it is neither redone nor called done
         await sql`update assistant_actions set status = 'failed', result = ${STOPPED}, resolved_at = now() where message_id = ${reply.id} and seq = ${seq} and status = 'running'`;
@@ -586,6 +597,7 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
         resolved_at = ${o.status === "proposed" ? null : new Date()} where id = ${row.id}`
         .catch((e) => console.error("could not record an assistant action:", (e as Error).message)); // left 'running': shown as stopped partway, never as done
     }
+    await step("Done");
     await sql`update agent_messages set status = 'answered' where id = ${messageId}`;
   } catch (e) {
     const msg = e instanceof AIProviderError ? e.message : `Something went wrong answering that: ${(e as Error).message.slice(0, 300)}`;
@@ -625,7 +637,7 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
 
 /** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
 export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60, past?: string) {
-  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress,
+  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress, coalesce(g.context->'steps', '[]'::jsonb) as steps,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat'

@@ -106,3 +106,25 @@ export async function disconnectEmailAccount(sql: Db, workspaceId: string, accou
   if (sends.length) await sql`update email_drafts set status = 'approved', updated_at = now() where id in ${sql(sends)} and status in ('queued','sending')`;
   await emitEvent(sql, { workspaceId, type: "integration.disconnected", message: `${a.provider} account ${a.email} disconnected` });
 }
+
+export type MailCheck = { at: string; ms: number; full: boolean; looked: number; stored: number; error?: string };
+
+/**
+ * Is mail really being read and sent? Per mailbox: when it was last checked, what the last checks did, whether a check is
+ * running or queued now; plus emails on their way out and ones that failed. Read-only; shown as Inbox's "Mail" line.
+ */
+export async function mailStatus(sql: Db, workspaceId: string) {
+  const accounts = await sql<{ id: string; email: string; provider: string; status: string; last_error: string | null; checked: Date | null; sync_status: string | null; sync_error: string | null; checks: MailCheck[]; queued: boolean }[]>`
+    select a.id, a.email, a.provider, a.status, a.last_error, s.last_incremental_at as checked, s.status as sync_status, s.error as sync_error,
+      coalesce(s.recent_checks, '[]'::jsonb) as checks,
+      exists (select 1 from workflow_jobs j where j.workspace_id = ${workspaceId} and j.type = 'mail.sync' and j.payload->>'accountId' = a.id::text and j.status in ('queued', 'running') and j.run_at <= now()) as queued
+    from email_accounts a left join email_sync_state s on s.account_id = a.id
+    where a.workspace_id = ${workspaceId} and a.status <> 'disconnected' order by a.created_at`;
+  const [out] = await sql<{ sending: number; failed: number; uncertain: number; sent_today: number }[]>`
+    select count(*) filter (where status in ('pending', 'in_progress'))::int as sending,
+      count(*) filter (where status = 'failed' and updated_at > now() - interval '7 days')::int as failed,
+      count(*) filter (where status = 'uncertain')::int as uncertain,
+      (select count(*)::int from sent_messages m where m.workspace_id = ${workspaceId} and m.sent_at > now() - interval '24 hours') as sent_today
+    from outbox_jobs where workspace_id = ${workspaceId}`;
+  return { accounts, outbox: out };
+}

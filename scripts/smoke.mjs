@@ -61,6 +61,13 @@ try {
     check(p.name, ok, `status ${res.status()}, heading "${heading}", ${BAD.exec(text)?.[0] ?? ""} ${serverErrors.slice(before).join(", ")}`.trim());
   }
 
+  // Mail: Inbox says plainly whether the mailbox is connected and when it was last checked, and opens to show the checks.
+  await page.goto(`${BASE}/inbox`, { waitUntil: "networkidle" });
+  const mailLine = page.locator("main").getByText(/^(Gmail|Simulated mailbox) (connected|needs you to sign in again|couldn.t be checked)$/).first().locator("xpath=../..");
+  const mailText = await mailLine.innerText().catch(() => "");
+  check("Inbox shows the mail status", /(connected|sign in again|couldn.t be checked)/.test(mailText), mailText || "no mail line (is a mailbox connected?)");
+  if (mailText) console.log(`mail line: ${mailText.split("\n")[0]}`);
+
   // Ask Atlas: opens on every page; with SMOKE_ASK=1 it also answers.
   await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
   const panel = page.locator('aside[aria-label="Ask Atlas"]');
@@ -75,10 +82,13 @@ try {
     for (let i = 0; i < 40 && !answered; i++) {
       await page.waitForTimeout(1500);
       const t = await panel.innerText();
-      const after = t.slice(t.lastIndexOf("What should I do next?") + "What should I do next?".length).trim();
+      const after = t.slice(t.indexOf("What should I do next?") + "What should I do next?".length).replace(/^\s*Working…[^\n]*/, "").trim();
       answered = after.length > 0 && !/^(Thinking|Working|…|\.\.\.)/i.test(after); // any reply below the question
     }
     check("Ask Atlas answers", answered, (await panel.innerText()).slice(-300));
+    const worked = panel.getByText(/^Worked( for \d+(s|m \d+s))?$/).first();
+    await worked.waitFor({ timeout: 20_000 }).catch(() => {});
+    check("Ask Atlas shows what it did (Worked for …)", await worked.isVisible().catch(() => false), (await panel.innerText()).slice(-300));
   }
   check("no browser console errors", consoleErrors.length === 0, consoleErrors.slice(0, 3).join(" | "));
 } catch (e) {
