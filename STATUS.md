@@ -181,3 +181,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B16 done (follow-ups). A follow-up now uses what's new since the first email (the user's own confirmed,
   non-private facts) or stays a short nudge; waits until two days after an out-of-office return date; is never written
   or sent after a bounce. The rule is one plain line in project settings. No migration. Tests 317, e2e pass.
+- 2026-12-08 · F08 replies: auto-replies and bounces no longer count as replies anywhere (project count and list,
+  project list, Inbox filter); a real reply followed by an out-of-office note still reads "Replied". Tests 320, e2e pass.

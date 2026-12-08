@@ -37,7 +37,11 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
       d.created_at as draft_date, s.sent_at as sent_date, v.subject, v.body_text as email_body,
       (select string_agg(filename, ', ') from draft_attachments da where da.draft_version_id = v.id) as attachments,
       ea.email as email_account, s.provider_message_id, s.provider_thread_id,
-      (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id and m.direction = 'inbound' order by m.sent_at desc limit 1) as response_status,
+      -- Their latest real answer; a bounce only when nothing real came back. An auto-reply is never an answer, so a
+      -- real reply followed by an out-of-office note still reads as replied.
+      (select m.classification from email_messages m join email_threads t on t.id = m.thread_id where t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id
+        and m.direction = 'inbound' and coalesce(m.classification, '') <> 'automatic_response'
+        order by (m.classification is distinct from 'delivery_failure') desc, m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
       pc.next_action, pc.notes, pc.remind_on::text as remind_on
     from project_contacts pc

@@ -145,7 +145,7 @@ export async function listProjects(sql: Db, workspaceId: string, opts: { include
       (select count(*)::int from sent_messages s where s.project_id = p.id and s.source = 'atlas') as sent,
       (select count(*)::int from research_items r where r.project_id = p.id and r.kind in ('finding','opportunity') and coalesce(r.user_status, '') <> 'dismissed') as results,
       (select count(distinct l.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id
-         where l.project_id = p.id and m.direction = 'inbound') as replies,
+         where l.project_id = p.id and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')) as replies,
       (select count(*)::int from email_drafts d where d.project_id = p.id and d.status = 'pending_approval') as pending_approval,
       (select r.status from ai_runs r where r.project_id = p.id order by r.created_at desc limit 1) as run_status,
       (select r.stop_reason from ai_runs r where r.project_id = p.id order by r.created_at desc limit 1) as run_stop_reason

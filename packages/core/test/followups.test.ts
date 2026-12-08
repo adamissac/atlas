@@ -152,6 +152,41 @@ describe("B16 follow-ups fit what actually happened", () => {
   });
 });
 
+describe("F08 an auto-reply or a bounce is not a reply", () => {
+  const threadOf = async (draftId: string) => (await sql`select provider_thread_id from sent_messages where draft_id = ${draftId}`)[0].provider_thread_id as string;
+  const standingOf = async (s: { project: string; contactId: string }) => {
+    const { trackerRows } = await import("../src/domain/tracker");
+    const { listProjects } = await import("../src/domain/projects");
+    const row = (await trackerRows(sql, ws, s.project)).find((r) => r.contact_id === s.contactId)!;
+    const p = (await listProjects(sql, ws)).find((x) => x.id === s.project)!;
+    return { response: row.response_status, replies: p.replies };
+  };
+
+  it("only an auto-reply: still waiting, nothing counted", async () => {
+    const s = await sentFrom(accA);
+    simulatedMailbox(A).receive({ from: s.to, subject: "Automatic reply: Question", body: "I am out of the office until Monday.", threadId: await threadOf(s.draftId) });
+    await syncAccount(sql, ws, accA);
+    expect(await standingOf(s)).toEqual({ response: null, replies: 0 });
+  });
+
+  it("a real reply followed by an out-of-office note still reads as replied", async () => {
+    const s = await sentFrom(accA);
+    const thread = await threadOf(s.draftId);
+    simulatedMailbox(A).receive({ from: s.to, subject: "Re: Question", body: "Happy to set up a call next week.", threadId: thread });
+    await new Promise((r) => setTimeout(r, 10));
+    simulatedMailbox(A).receive({ from: s.to, subject: "Automatic reply: Re: Question", body: "I am away from my email until Friday.", threadId: thread });
+    await syncAccount(sql, ws, accA);
+    expect(await standingOf(s)).toEqual({ response: "meeting_invitation", replies: 1 });
+  });
+
+  it("a bounce shows as bounced and is not counted as a reply", async () => {
+    const s = await sentFrom(accA);
+    simulatedMailbox(A).receive({ from: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)", body: `Address not found: ${s.to}`, threadId: await threadOf(s.draftId) });
+    await syncAccount(sql, ws, accA);
+    expect(await standingOf(s)).toEqual({ response: "delivery_failure", replies: 0 });
+  });
+});
+
 describe("finding 24: a reply that waits on you is counted, filed under a project or not", () => {
   it("waits until answered or marked done; an auto-reply never waits; a new message after Done waits again", async () => {
     const { repliesWaiting, markThreadDone } = await import("../src/domain/stats");
