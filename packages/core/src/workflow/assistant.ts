@@ -80,9 +80,9 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
       const rows = await trackerRows(sql, workspaceId, project.id);
       // Totals over every row, so "how many…" is answered from the whole project even when the list below is cut.
       const tally = (f: (r: (typeof rows)[number]) => string | null | undefined) => Object.entries(rows.reduce<Record<string, number>>((acc, r) => { const k = f(r); if (k) acc[k] = (acc[k] ?? 0) + 1; return acc; }, {})).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
-      out.push(`## TOTALS FOR THIS PROJECT (all ${rows.length} people)\nStatus: ${tally((r) => r.outreach_status)}\nEmails: ${tally((r) => r.draft_status ?? "none yet")}\nReplies: ${tally((r) => r.response_status ?? (r.sent_date ? "no reply yet" : null))}`);
+      out.push(`## TOTALS FOR THIS PROJECT (all ${rows.length} people)\nWhere they stand: ${tally((r) => r.stage)}\nEmails: ${tally((r) => r.draft_status ?? "none yet")}\nReplies: ${tally((r) => r.response_status ?? (r.sent_date ? "no reply yet" : null))}`);
       out.push(`## PEOPLE IN THIS PROJECT (${rows.length > 80 ? `best 80 of ${rows.length} shown; the totals above cover all. For anyone not listed, say the list was cut and suggest a narrower question` : `all ${rows.length}`}; best match first)\n${rows.slice(0, 80).map((r) =>
-        `- [${r.contact_name}](/projects/${project!.id}?tab=results&item=${r.contact_id}) contact ${r.contact_id} | ${r.institution ?? ""} | match ${r.alignment_score ?? "?"} | ${r.outreach_status}` +
+        `- [${r.contact_name}](/projects/${project!.id}?tab=results&item=${r.contact_id}) contact ${r.contact_id} | ${r.institution ?? ""} | match ${r.alignment_score ?? "?"} | ${r.stage}` +
         `${r.draft_id ? ` | email ${r.draft_status} (draft ${r.draft_id})` : " | no email yet"}${r.sent_date ? ` | sent ${day(r.sent_date)}` : ""}${r.response_status ? ` | replied: ${r.response_status}` : r.sent_date ? " | no reply yet" : ""}` +
         `${r.follow_up_date ? ` | follow-up due ${day(r.follow_up_date)}` : ""}${r.next_action ? ` | next: ${clip(r.next_action, 80)}` : ""}${r.notes ? ` | note: ${clip(r.notes, 120)}` : ""}\n  why: ${clip(r.alignment, 220)}`).join("\n") || "(nobody found yet)"}`);
     } else {

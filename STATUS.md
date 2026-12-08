@@ -232,3 +232,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B21 (read-only check): live site = `e2d330e` (newest on remediation), database `0025` current, Mac worker
   on the same version; release gate backed up and migrated as designed. Open: the Supabase project the connector sees is a
   separate copy at `0011`; the site's `DATABASE_URL` points at a different, current database.
+- 2026-12-08 · F08: one stage per person (`personStage`): ready vs needs fixing (names the check), approved, sending,
+  send problem, waiting, follow-up due, replied, declined, bounced, no published address, already in touch. List,
+  filters, counts ("Emails need you" now includes approved and failed sends), exports and Ask Atlas share it; Sent opens
+  everyone emailed. Tests 354.

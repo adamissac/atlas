@@ -1,4 +1,5 @@
 import type { Db } from "../db/client";
+import { personStage, type PersonStage } from "./stage";
 
 /** Spreadsheet view of a project. The database stays authoritative; exports are snapshots. */
 export const TRACKER_COLUMNS = [
@@ -6,7 +7,7 @@ export const TRACKER_COLUMNS = [
   ["email_verified", "Email verified"], ["research_interests", "Research interests"], ["publication", "Relevant publication"],
   ["publication_url", "Publication link"], ["research_summary", "Research summary"], ["alignment_score", "Alignment score"],
   ["verification_status", "Verification status"], ["eligibility", "Eligibility"], ["remote", "Remote availability"],
-  ["opportunity", "Opportunity type"], ["outreach_status", "Outreach status"], ["draft_date", "Draft date"], ["sent_date", "Sent date"],
+  ["opportunity", "Opportunity type"], ["stage", "Where it stands"], ["draft_date", "Draft date"], ["sent_date", "Sent date"],
   ["subject", "Subject"], ["email_body", "Email body"], ["attachments", "Attachments"], ["email_account", "Email account"],
   ["provider_message_id", "Provider message ID"], ["thread_link", "Thread link"], ["response_status", "Response status"],
   ["follow_up_date", "Follow-up date"], ["next_action", "Next action"], ["notes", "Notes"],
@@ -23,10 +24,14 @@ export type TrackerRow = {
   follow_up_date: Date | null; next_action: string | null; notes: string | null; remind_on: string | null; thread_link: string | null;
   /** The newest later email still in play (a follow-up or a reply waiting for your OK, ready, or stuck), if any. */
   open_draft_id: string | null; open_draft_kind: string | null; open_draft_status: string | null;
+  /** Whether the email in play passed its checks, and the names of the checks it failed. */
+  draft_passed: boolean | null; draft_problems: string | null; open_draft_passed: boolean | null; open_draft_problems: string | null;
+  /** Where they stand (F08), and the same as a few words for exports. */
+  where: PersonStage; stage: string;
 };
 
 export async function trackerRows(sql: Db, workspaceId: string, projectId: string): Promise<TrackerRow[]> {
-  const rows = await sql<Omit<TrackerRow, "thread_link">[]>`
+  const rows = await sql<Omit<TrackerRow, "thread_link" | "where" | "stage">[]>`
     select c.id as contact_id, c.full_name as contact_name, o.name as institution, c.department, c.role,
       (select a.email from contact_email_addresses a where a.contact_id = c.id order by a.verified desc limit 1) as email,
       (select bool_or(a.verified) from contact_email_addresses a where a.contact_id = c.id) as email_verified,
@@ -46,7 +51,9 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
         order by (m.classification is distinct from 'delivery_failure') desc, m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
       pc.next_action, pc.notes, pc.remind_on::text as remind_on,
-      od.id as open_draft_id, od.kind as open_draft_kind, od.status as open_draft_status
+      od.id as open_draft_id, od.kind as open_draft_kind, od.status as open_draft_status,
+      (v.validation->>'passed')::boolean as draft_passed, (select string_agg(c->>'name', ', ') from jsonb_array_elements(coalesce(v.validation->'checks', '[]'::jsonb)) c where c->>'status' = 'fail') as draft_problems,
+      (od.validation->>'passed')::boolean as open_draft_passed, (select string_agg(c->>'name', ', ') from jsonb_array_elements(coalesce(od.validation->'checks', '[]'::jsonb)) c where c->>'status' = 'fail') as open_draft_problems
     from project_contacts pc
     join contacts c on c.id = pc.contact_id
     left join organizations o on o.id = c.organization_id
@@ -56,11 +63,12 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     left join draft_versions v on v.draft_id = d.id and v.version = d.current_version
     left join lateral (select * from sent_messages s where s.draft_id = d.id limit 1) s on true
     left join email_accounts ea on ea.id = s.email_account_id
-    left join lateral (select x.id, x.kind, x.status from email_drafts x where x.project_id = pc.project_id and x.contact_id = c.id and x.kind in ('follow_up', 'reply')
+    left join lateral (select x.id, x.kind, x.status, ov.validation from email_drafts x left join draft_versions ov on ov.draft_id = x.id and ov.version = x.current_version where x.project_id = pc.project_id and x.contact_id = c.id and x.kind in ('follow_up', 'reply')
       and x.status in ('pending_approval', 'approved', 'queued', 'sending', 'uncertain', 'failed') order by x.created_at desc limit 1) od on true
     where pc.project_id = ${projectId} and c.workspace_id = ${workspaceId}
     order by pc.relevance_score desc nulls last, c.full_name`;
-  return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }));
+  const now = new Date();
+  return rows.map((r) => { const where = personStage(r, now); return { ...r, where, stage: where.label, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }; });
 }
 
 /** Push a pending follow-up back, or call it off. Returns false when there was no pending follow-up for that person in that project. */
@@ -144,7 +152,7 @@ export async function projectReport(sql: Db, workspaceId: string, projectId: str
     out.push("## People", "", `${rows.length} ${rows.length === 1 ? "person" : "people"}.`, "");
     if (rows.length) {
       out.push("| Name | Where | Status | Reply | Next |", "| --- | --- | --- | --- | --- |");
-      for (const r of rows) out.push(`| ${cellMd(r.contact_name)} | ${cellMd(r.institution)} | ${cellMd(r.outreach_status.replace(/_/g, " "))} | ${cellMd(r.response_status)} | ${cellMd(r.next_action)} |`);
+      for (const r of rows) out.push(`| ${cellMd(r.contact_name)} | ${cellMd(r.institution)} | ${cellMd(r.stage)} | ${cellMd(r.response_status)} | ${cellMd(r.next_action)} |`);
       out.push("");
     }
     return out.join("\n");
