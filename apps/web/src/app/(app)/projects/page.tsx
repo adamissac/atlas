@@ -4,6 +4,7 @@ import { db, listProjects } from "@atlas/core";
 import { runControlAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { ProjectStatus } from "@/components/project-status";
+import { ProjectMenu } from "./project-menu";
 import { Badge, ButtonLink, Card, cn, Empty, PageHeader, Table, td, th, wideOnly } from "@/components/ui";
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
@@ -37,10 +38,13 @@ export default async function Projects({ searchParams }: { searchParams: Promise
                     <td className={`${td} ${wideOnly} tabular-nums`}>{p.workflow === "outreach" ? p.sent : "–"}</td>
                     <td className={`${td} ${wideOnly} tabular-nums`}>{p.workflow === "outreach" ? p.replies : "–"}</td>
                     <td className={`${td} ${wideOnly} text-xs text-muted`}>{ago(p.last_activity_at ?? p.created_at)}</td>
-                    <td className={`${td} text-right`}>
+                    <td className={`${td} whitespace-nowrap`}>
+                      <div className="flex items-center justify-end gap-1">
                       {p.status === "active" ? <ActionButton action={runControlAction} hidden={{ projectId: p.id, op: "pause" }} variant="ghost">Pause</ActionButton>
                         : p.status === "archived" ? <ActionButton action={runControlAction} hidden={{ projectId: p.id, op: "unarchive" }} variant="ghost">Unarchive</ActionButton>
                         : <ActionButton action={runControlAction} hidden={{ projectId: p.id, op: "start" }} variant="ghost">{p.run_status === "paused" ? "Resume" : p.run_status ? "Run again" : "Start"}</ActionButton>}
+                      <ProjectMenu id={p.id} title={p.title} archived={p.status === "archived"} />
+                      </div>
                     </td>
                   </tr>
                 );

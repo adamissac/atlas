@@ -94,6 +94,8 @@ await flow("Ask Atlas about the email on screen", "/approvals", async () => {
 await flow("Start a project from one sentence", "/", async () => {
   await type(main.getByRole("textbox").first(), "find 3 fictional robotics labs and email them about summer research");
   await click(main.getByRole("button", { name: "Continue" })); // Enter adds a line in this box
+  // A few optional questions may follow: left blank here, one more Continue.
+  if (await main.getByRole("group", { name: "A few questions before Atlas starts" }).isVisible().catch(() => false)) await click(main.getByRole("button", { name: "Continue" }));
   // Atlas may open the project itself, or ask first in Ask Atlas: then the person says yes.
   const ask = page.getByRole("complementary", { name: "Ask Atlas" });
   const yes = ask.getByRole("button", { name: "Yes, do it" });

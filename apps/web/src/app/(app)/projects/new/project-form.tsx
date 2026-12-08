@@ -48,7 +48,7 @@ const MORE_TARGETS: [string, string][] = [
 const PERSONAL: [string, string][] = [["academic_standing", "Your year or status"], ["background", "Your background"]];
 const ABOUT_YOU: [string, string, string][] = [["accomplishments", "Mention this in these emails", "e.g. my optimizer benchmark project"], ["exclude", "Never mention", "e.g. my GPA"]];
 const USAGE: [string, string][] = [["required_attachment", "Attach to every email"], ["context", "AI reads it, no attachment"]];
-const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["openai_api", "OpenAI API", "Paid per use, needs a budget"], ["simulated", "Test mode", "Fictional data"]] as const;
+const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["simulated", "Test mode", "Fictional data"]] as const;
 
 function Section({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
@@ -231,7 +231,6 @@ export function ProjectForm(props: Props) {
               </button>
             ))}
           </div>
-          {f.provider === "openai_api" && <Field label="Max spend for this project (USD)"><Input type="number" min={0} step="0.5" value={f.budget_usd} onChange={(e) => set({ budget_usd: Number(e.target.value) })} className="w-32" /></Field>}
           {drafts && (
             <Field label="Send from">
               {props.accounts.length ? (
@@ -308,7 +307,7 @@ function initial(p: Props) {
     docUsage: Object.fromEntries(p.documents.filter((d) => d.isDefaultResume).map((d) => [d.id, "required_attachment"])) as Record<string, string>,
     master_prompt: "", account_id: p.accounts[0]?.id ?? "", sender_name: p.profile.name, signature: p.profile.signature, tone: "warm, concise, professional", target_length: "150-220 words",
     follow_up_days: 12, daily_send_limit: 10, history_query: "", allowed_domains: "",
-    provider: p.providers.codex_local === "connected" ? "codex_local" : p.providers.openai_api === "connected" ? "openai_api" : p.providers.simulated === "connected" ? "simulated" : "codex_local",
+    provider: p.providers.codex_local === "connected" ? "codex_local" : p.providers.simulated === "connected" ? "simulated" : "codex_local",
     model: "", reasoning: "medium", mode: "research_and_drafts", max_runtime: 60, max_steps: 20, max_qualified: 25, budget_usd: 0,
   };
 }
@@ -319,7 +318,6 @@ function validate(f: Form, p: Props, drafts: boolean) {
   const out: { level: "warn" | "error"; text: string }[] = [];
   if (!f.objective.trim() && !f.master_prompt.trim()) out.push({ level: "error", text: "Describe what you want to do before starting. You can save an unfinished project." });
   if (drafts && !p.accounts.some((a) => a.id === f.account_id)) out.push({ level: "error", text: "Connect and pick an email account." });
-  if (f.provider === "openai_api" && !(f.budget_usd > 0)) out.push({ level: "error", text: "Set a max spend for the OpenAI API." });
   if (p.providers[f.provider] !== "connected") out.push({ level: "warn", text: "This AI isn't ready yet. The project will wait until it's connected in Settings, Connections." });
   if (!p.workerOnline) out.push({ level: "warn", text: "Atlas isn't running on your Mac right now, so research starts when it is." });
   return out;

@@ -160,14 +160,12 @@ export async function runControlAction(_: ActionState, fd: FormData) {
   });
 }
 
+/** Confirmed in the browser (one dialog that says what goes); refused while one of its emails is going out. */
 export async function deleteProjectAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const ctx = await requireSession();
-  const id = s(fd, "projectId");
-  if (s(fd, "confirm") !== "DELETE") return { error: 'Type DELETE to confirm.' };
-  await db()`delete from projects where id = ${id} and workspace_id = ${ctx.workspaceId}`;
-  await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "project.deleted", entity: "project", entityId: id });
-  revalidatePath("/", "layout");
-  redirect("/projects");
+  return guarded(async (ctx) => {
+    const title = await core.deleteProject(db(), ctx.workspaceId, ctx.userId, s(fd, "projectId"));
+    return done(`Deleted “${title}”`);
+  });
 }
 
 export async function setProjectDocumentsAction(_: ActionState, fd: FormData) {
@@ -640,12 +638,12 @@ export async function factAction(_: ActionState, fd: FormData) {
 }
 
 // ───────────── integrations & settings ─────────────
+/** Only removes a key saved earlier: the paid OpenAI API is no longer offered, so no new key is taken. */
 export async function openAIKeyAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    if (s(fd, "op") === "remove") { await core.removeAIConnection(db(), ctx.workspaceId, "openai_api"); return done("OpenAI API disconnected"); }
-    const r = await core.saveOpenAIKey(db(), ctx.workspaceId, s(fd, "apiKey"));
-    if (!r.ok) throw new Error(r.detail);
-    return done(r.detail);
+    if (s(fd, "op") !== "remove") throw new Error("Atlas doesn't take an OpenAI API key any more. It uses your ChatGPT plan.");
+    await core.removeAIConnection(db(), ctx.workspaceId, "openai_api");
+    return done("OpenAI API key removed");
   });
 }
 export async function googleClientAction(_: ActionState, fd: FormData) {

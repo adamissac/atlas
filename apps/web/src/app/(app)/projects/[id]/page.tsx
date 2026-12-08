@@ -605,7 +605,9 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
     core.listEmailAccounts(sql, ws).then((a) => a.filter((x) => x.status === "connected")),
   ]);
   const cur = versions[0] ?? { version: 0, content: "" };
-  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, { id: "openai_api", label: "OpenAI API (paid)" }, ...(core.config.simulatedProviders ? [{ id: "simulated", label: "Test mode" }] : [])];
+  // The paid OpenAI API is not offered any more; a project already set to it keeps showing it so it can be switched off.
+  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, ...(p.execution_config.provider === "openai_api" ? [{ id: "openai_api", label: "OpenAI API (paid)" }] : []),
+    ...(core.config.simulatedProviders ? [{ id: "simulated", label: "Test mode" }] : [])];
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       {p.brief && (
@@ -675,10 +677,10 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         <summary className="cursor-pointer text-[13px] text-muted hover:text-fg">Archive or delete</summary>
         <div className="mt-3 flex flex-wrap items-start gap-4">
           {p.status !== "archived" && <ActionButton action={runControlAction} hidden={{ projectId: p.id, op: "archive" }}>Archive (keeps everything)</ActionButton>}
-          <ActionForm action={deleteProjectAction} hidden={{ projectId: p.id }} className="flex items-center gap-2">
-            <Input name="confirm" placeholder="Type DELETE" className="w-36" />
-            <Submit variant="danger">Delete project</Submit>
-          </ActionForm>
+          <ActionButton action={deleteProjectAction} hidden={{ projectId: p.id }} variant="danger" next="/projects"
+            confirm={`Delete “${p.title}”?\n\nIts people, findings and emails (sent and unsent) are removed from Atlas. Emails already sent stay in your Gmail. This can't be undone.`}>
+            Delete project
+          </ActionButton>
         </div>
       </details>
     </div>

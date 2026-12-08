@@ -147,7 +147,7 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
           <Field label={outreach ? "People checked per step" : "Results per step"}><Input type="number" value={p.exec.max_candidates_per_step} onChange={(ev) => x("max_candidates_per_step", num(ev.target.value))} /></Field>
           <Field label="Max steps per run"><Input type="number" value={p.exec.max_steps_per_run} onChange={(ev) => x("max_steps_per_run", num(ev.target.value))} /></Field>
           <Field label="Token limit (0 = none)"><Input type="number" value={p.exec.token_budget} onChange={(ev) => x("token_budget", num(ev.target.value))} /></Field>
-          <Field label="Max spend, USD (OpenAI API)"><Input type="number" step="0.5" value={p.exec.budget_usd} onChange={(ev) => x("budget_usd", num(ev.target.value))} /></Field>
+          {p.exec.provider === "openai_api" && <Field label="Max spend, USD (OpenAI API)"><Input type="number" step="0.5" value={p.exec.budget_usd} onChange={(ev) => x("budget_usd", num(ev.target.value))} /></Field>}
           <Field label="Retries"><Input type="number" value={p.exec.retry_limit} onChange={(ev) => x("retry_limit", num(ev.target.value))} /></Field>
         </div>
       </More>

@@ -97,9 +97,16 @@ async function main() {
   await main.getByRole("heading", { name: "What do you want to do?" }).waitFor();
   await main.locator("textarea").fill("email profs about robot grasping n be nice");
   await main.getByRole("button", { name: "Continue" }).click();
+  // A few optional questions about what wasn't said; an answer is added to the request, a blank one adds nothing.
+  const questions = main.getByRole("group", { name: "A few questions before Atlas starts" });
+  await questions.waitFor();
+  ok(await questions.getByText("What would you like from them?").isVisible(), "Atlas should ask what they want from these people");
+  await questions.getByLabel("Which of your experiences should they hear about?").fill("the robot arm I built");
+  await main.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(/\/projects\/[0-9a-f-]{36}/);
   const outreach = page.url().match(/projects\/([0-9a-f-]{36})/)[1];
   await main.getByText("You asked: email profs about robot grasping n be nice").first().waitFor();
+  ok(q(`select brief from projects where id = '${outreach}'`).includes("Experience of mine worth mentioning: the robot arm I built."), "the answer should be part of the request");
   await main.getByText("Simulated reading of").first().waitFor(); // the worker read it and the page refreshed itself
   ok(await main.getByText("Not started").isVisible(), "a new project must not start by itself");
 
@@ -372,6 +379,8 @@ async function main() {
     if (await main.getByRole("button", { name: "Continue" }).isEnabled()) break;
     await page.waitForTimeout(250);
   }
+  await main.getByRole("button", { name: "Continue" }).click();
+  await main.getByLabel("What are you thanking them for, specifically?").fill("staying late to help with my lab report");
   await main.getByRole("button", { name: "Continue" }).click();
   const written = () => q(`select count(*) from assistant_actions where type = 'write_email' and status = 'done'`) !== "0";
   for (let i = 0; i < 120 && !written(); i++) await page.waitForTimeout(1000); // the worker may still be busy with the research project

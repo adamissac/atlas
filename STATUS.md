@@ -264,3 +264,8 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · Acceptance scorecard and final report (`docs/EMAIL_FIRST_ACCEPTANCE.md`). "Do the rest like that" now applies the
   change just made to the other unsent emails of the same kind, skipping those already rewritten. 768 px sideways scroll on
   Projects fixed; e2e checks 768 px.
+- 2026-12-08 · Owner requests: Home box asks a few optional questions after Continue (`domain/ask-first.ts`); "clear all
+  the unsent emails" in Ask Atlas; ⋯ on each project row to archive or delete; one focus outline on Home's box and Ask
+  Atlas; the paid OpenAI API is no longer offered in the app (a saved key can still be removed). Also: a rewrite keeps
+  the paragraphs you said to leave alone (`domain/keep.ts`). The live database isn't the connector's Supabase copy, so
+  the owner clears live emails from Ask Atlas after deploy.

@@ -98,10 +98,6 @@ export default async function Settings() {
           <CardHeader title="General" />
           <ActionForm action={workspaceSettingsAction} className="space-y-3 p-4">
             <Field label="Workspace name"><Input name="name" defaultValue={w.name} /></Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="OpenAI API: max per day (USD)"><Input name="daily_budget_usd" type="number" step="0.5" min={0} defaultValue={st.daily_budget_usd ?? 0} /></Field>
-              <Field label="OpenAI API: max per month (USD)"><Input name="monthly_budget_usd" type="number" step="1" min={0} defaultValue={st.monthly_budget_usd ?? 0} /></Field>
-            </div>
             <Field label="Delete activity logs after (days, 0 = never)"><Input name="retention_days" type="number" min={0} defaultValue={st.retention_days ?? 0} /></Field>
             <Submit>Save</Submit>
           </ActionForm>
@@ -163,14 +159,6 @@ export default async function Settings() {
                 </Table>
               )}
               <p className="px-4 pb-3 text-xs text-muted">Atlas doesn&apos;t know your ChatGPT plan&apos;s remaining limits, so it doesn&apos;t show them.</p>
-            </Card>
-            <Card>
-              <CardHeader title="OpenAI API price estimates (USD per 1M tokens)" />
-              <Table className="text-xs">
-                <thead><tr>{["Model", "Input", "Cached", "Output"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-                <tbody>{Object.entries(core.DEFAULT_PRICES).map(([m, p]) => <tr key={m}><td className={`${td} font-mono`}>{m}</td><td className={td}>{p.input}</td><td className={td}>{p.cached_input}</td><td className={td}>{p.output}</td></tr>)}</tbody>
-              </Table>
-              <p className="p-4 text-xs text-muted">Web search ≈ ${core.WEB_SEARCH_CALL_USD} per call. Estimates only; OpenAI&apos;s billing page is the real number.</p>
             </Card>
             <Card className="space-y-1.5 p-4 text-xs text-muted">
               <p>Signed in as {s.email}. Sessions last {core.SESSION_TTL_DAYS} days.</p>

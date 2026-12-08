@@ -53,7 +53,8 @@ html, body { background: var(--bg); color: var(--text); }
 body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--accent-soft); }
 * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+/* In the base layer so a component can replace it (a text box inside a framed box shows focus on the frame instead). */
+@layer base { :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; } }
 input, textarea, select { color-scheme: light dark; }
 
 @keyframes fade-in { from { opacity: 0; transform: translateY(2px) } to { opacity: 1; transform: none } }

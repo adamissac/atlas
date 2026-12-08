@@ -146,6 +146,15 @@ const SIGN_OFF = /^(best( regards| wishes)?|kind regards|warm regards|warmest re
  */
 export function signOff(body: string, signature: string, o: { kind?: string } = {}) {
   const sig = signature.trim();
+  const b = stripSignOff(body, sig);
+  if (!sig) return b;
+  const ownWord = SIGN_OFF.test(sig.split("\n")[0].trim());
+  return `${b}\n\n${ownWord ? sig : `${o.kind === "reply" ? "Best" : "Best regards"},\n${sig}`}`;
+}
+
+/** The body without its signature, its name line and its sign-off word: what is left is what the email says. */
+export function stripSignOff(body: string, signature: string) {
+  const sig = signature.trim();
   let b = body.replace(/\s+$/, "");
   if (sig && b.endsWith(sig)) b = b.slice(0, -sig.length).replace(/\s+$/, "");
   const name = sig.split("\n").map((l) => l.trim()).filter((l) => !SIGN_OFF.test(l))[0] ?? "";
@@ -155,9 +164,7 @@ export function signOff(body: string, signature: string, o: { kind?: string } = 
   while (lines.length && !last()) lines.pop();
   if (SIGN_OFF.test(last())) lines.pop();
   b = lines.join("\n").replace(/\s+$/, "");
-  if (!sig) return b;
-  const ownWord = SIGN_OFF.test(sig.split("\n")[0].trim());
-  return `${b}\n\n${ownWord ? sig : `${o.kind === "reply" ? "Best" : "Best regards"},\n${sig}`}`;
+  return b;
 }
 
 const DOC_LIMIT = 12_000;
