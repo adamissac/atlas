@@ -277,3 +277,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
   calls it "your paper" gets a "Whose work" warning.
 - 2026-12-08 · Scenario 09: "Called off the meeting" is a reply kind (`meeting_cancelled`, in SAID_NO): the yes leaves
   Home and the person's stage says so; a cancel offering another time, or a later reschedule, is still a yes.
+- 2026-12-08 · Inbox: ways to answer a reply (`REPLY_IDEAS` in `email/classify.ts`), matched to the latest reply's kind;
+  a click starts "Write a reply: …" in Ask Atlas (OpenAsk `text`, shell prefill); the person sends it. e2e phone menu click retried.

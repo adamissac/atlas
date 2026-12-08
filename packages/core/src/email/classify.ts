@@ -15,6 +15,25 @@ export const CLASSIFICATION_LABEL: Record<Classification, string> = {
   unsubscribe: "Do not contact", unclassified: "Unclassified",
 };
 
+/**
+ * Ways to answer a reply, by what it said: one click starts the message in Ask Atlas, which writes the reply for approval.
+ * Nothing for an auto-reply, a bounce or a "don't contact me", and nothing when the reply couldn't be read.
+ */
+export const REPLY_IDEAS: Partial<Record<Classification, string[]>> = {
+  meeting_invitation: ["Say yes and offer a few times that work for me", "Ask what they'd like me to prepare"],
+  interview_invitation: ["Say yes and offer a few times that work for me", "Ask what the interview will cover"],
+  request_for_resume: ["Reply with my résumé attached"],
+  request_for_information: ["Answer their questions"],
+  positive_response: ["Thank them and suggest a short call"],
+  interested: ["Thank them and suggest a short call"],
+  referral: ["Thank them for the introduction"],
+  application_instructions: ["Thank them and say I'll apply"],
+  future_opportunity: ["Thank them and ask if I can check back next semester"],
+  rejection: ["Thank them for getting back to me"],
+  no_positions: ["Thank them, and ask if they know anyone else I could ask"],
+  meeting_cancelled: ["Say no problem and offer another time"],
+};
+
 export const POSITIVE: Classification[] = ["interested", "positive_response", "interview_invitation", "meeting_invitation", "request_for_resume", "request_for_information", "referral", "application_instructions"];
 
 /** Remove quoted history so we classify only what the sender wrote. */

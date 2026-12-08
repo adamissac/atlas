@@ -283,6 +283,15 @@ async function main() {
   await main.getByText(/said yes\. Your brief is ready/).first().click();
   await main.getByText("Your brief").first().waitFor();
   await main.getByText("Ask them").first().waitFor();
+  // Ways to answer, by what they said: one click starts the message in Ask Atlas; nothing is sent until the person sends it.
+  const ideas = main.getByRole("group", { name: "Ways to answer" });
+  await ideas.getByRole("button", { name: "Say yes and offer a few times that work for me" }).click();
+  const askBox = page.getByRole("complementary", { name: "Ask Atlas" }).getByLabel("Message Atlas");
+  for (let i = 0; i < 20 && (await askBox.inputValue().catch(() => "")) === ""; i++) await page.waitForTimeout(200);
+  ok((await askBox.inputValue()) === "Write a reply: say yes and offer a few times that work for me.", `the suggestion should start the message, got "${await askBox.inputValue()}"`);
+  await askBox.fill("");
+  await askBox.press("Escape"); // close the panel again so the next pages have their full width
+  await page.getByRole("complementary", { name: "Ask Atlas" }).waitFor({ state: "detached" });
 
   say("Home: Needs you lists the emails and replies themselves, each opening that exact one");
   await page.goto(URL_);
@@ -550,8 +559,12 @@ async function main() {
     ok(h >= 44, `touch targets on a phone should be at least 44px tall, one was ${h}`);
   }
   await page.goto(URL_);
-  await page.locator("nav.fixed button", { hasText: "More" }).click();
   const menuDialog = page.getByRole("dialog", { name: "Menu" });
+  // A click that lands before the page is interactive does nothing: try again until the menu opens.
+  for (let i = 0; i < 10 && !(await menuDialog.isVisible()); i++) {
+    await page.locator("nav.fixed button", { hasText: "More" }).click();
+    await menuDialog.waitFor({ timeout: 1500 }).catch(() => {});
+  }
   await menuDialog.waitFor();
   await page.keyboard.press("Escape");
   await menuDialog.waitFor({ state: "detached" });
