@@ -170,9 +170,13 @@ export function checkStatements(text: string, o: { aboutUser: string[]; sources:
     const theirs = THEIRS.test(s) && !self;
     for (const n of numbersIn(s)) {
       if (/^(19|20)\d\d$/.test(n) && (o.sources.some((x) => x.includes(n)) || o.aboutUser.some((x) => x.includes(n)))) continue;
-      // A number from a quoted title or the sources ("Study 2 of…") is about their work, even in a sentence that starts with I.
-      const known = hasNumber(n, [...o.aboutUser, ...o.sources]);
-      if (!known) (self ? fail : warn).push(`${clip(s)}: ${n} is not in ${self ? "your record" : "the sources"}`);
+      // A number has to be in the sender's record, or in a source sentence about the same thing: the same number
+      // somewhere in a paper is not their GPA. (Quoted titles are taken out first, so "Study 2 of…" is not checked.)
+      if (hasNumber(n, o.aboutUser)) continue;
+      // Otherwise it has to be in a source sentence that says something like this one, not just anywhere in the sources.
+      if (srcSentences.some((x) => hasNumber(n, [x]) && support(s, [x]) >= 0.2)) continue;
+      if (self) fail.push(`${clip(s)}: ${n} is not in your record`);
+      else warn.push(hasNumber(n, o.sources) ? `${clip(s)}: ${n} is in the sources, but not where they say this` : `${clip(s)}: ${n} is not in the sources`);
     }
     if (self && DID.test(s) && o.aboutUser.length && support(s, o.aboutUser) < 0.5) warn.push(`${clip(s)}: not found in your record`);
     if (theirs && srcSentences.length) {
