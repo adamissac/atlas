@@ -121,9 +121,14 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
     sql`select l.*, p.title from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = ${id}`,
     core.getBrief(sql, ws, id),
   ]);
-  const [{ waiting }] = await sql`select ${core.waitsOnYou(sql)} as waiting from email_threads t where t.id = ${id}`;
+  const [{ waiting, has_draft }] = await sql`select ${core.waitsOnYou(sql)} as waiting,
+    exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'failed')) as has_draft
+    from email_threads t where t.id = ${id}`;
   const linked = new Set(links.map((l) => l.project_id));
   const hasInbound = messages.some((m) => m.direction === "inbound");
+  // What their latest reply asked for decides the suggestions; an email already waiting for approval means none.
+  const lastIn = [...messages].reverse().find((m) => m.direction === "inbound");
+  const ideas = lastIn && !has_draft ? core.REPLY_IDEAS[lastIn.classification as core.Classification] ?? [] : [];
   return (
     <div className="space-y-4">
       {brief && (
@@ -174,6 +179,11 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="p-4">
           <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[13px] font-semibold">Reply</span>{hasInbound && <OpenAsk className="text-xs text-accent underline underline-offset-2">Have Atlas draft it</OpenAsk>}</div>
+          {ideas.length > 0 && (
+            <div role="group" aria-label="Ways to answer" className="mb-3 flex flex-wrap gap-1.5">
+              {ideas.map((i) => <OpenAsk key={i} text={`Write a reply: ${i.charAt(0).toLowerCase()}${i.slice(1)}.`} className="min-h-11 rounded-full border border-line px-3 text-xs text-fg hover:bg-panel-2 md:min-h-8">{i}</OpenAsk>)}
+            </div>
+          )}
           {!hasInbound ? <p className="text-xs text-muted">No reply yet.</p> : (
             <ActionForm action={createReplyDraftAction} hidden={{ threadId: id }} resetOnSuccess className="space-y-2">
               {links.length > 1 ? <Select name="projectId" aria-label="Project">{links.map((l) => <option key={l.project_id} value={l.project_id}>{l.title}</option>)}</Select> : links.length === 1 ? <input type="hidden" name="projectId" value={links[0].project_id} /> : null}

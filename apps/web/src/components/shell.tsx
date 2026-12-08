@@ -81,7 +81,12 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
       if (e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); }
       if (e.key.toLowerCase() === "j") { e.preventDefault(); toggleAsk(); }
     };
-    const onAsk = () => toggleAsk(true); // any page can ask for the panel: window.dispatchEvent(new Event("atlas:ask"))
+    // Any page can ask for the panel: window.dispatchEvent(new Event("atlas:ask")), or a CustomEvent with { text } to start the message.
+    const onAsk = (e: Event) => {
+      const text = (e as CustomEvent<{ text?: string } | undefined>).detail?.text;
+      if (text) setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1 }));
+      toggleAsk(true);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("atlas:ask", onAsk);
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("atlas:ask", onAsk); };
