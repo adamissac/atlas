@@ -57,3 +57,27 @@ describe("evidence on a draft", () => {
     expect(after.claims.map((c) => c.claim)).not.toContain("Co-authored a paper on tactile sensing");
   });
 });
+
+describe("B05 numbers are checked where they are said", () => {
+  const src = ["The lab has 3 buildings on the north campus.", "Their grasping paper evaluated 12 datasets of household objects."];
+  it("a number about you must be in your record, even if the same number is somewhere in a paper", async () => {
+    const { checkStatements } = await import("../src/domain/quality");
+    const r = checkStatements("I have 12 years of robotics experience.", { aboutUser: ["Built a robot arm"], sources: src });
+    expect(r.fail.join(" ")).toMatch(/12 is not in your record/);
+  });
+  it("a number about their work must come from a source sentence about the same thing", async () => {
+    const { checkStatements } = await import("../src/domain/quality");
+    expect(checkStatements("Your grasping paper evaluated 12 datasets of household objects.", { aboutUser: [], sources: src })).toEqual({ fail: [], warn: [] });
+    const off = checkStatements("Your grasping paper used 3 robot hands.", { aboutUser: [], sources: src });
+    expect(off.warn.join(" ")).toMatch(/3 is in the sources, but not where they say this/);
+  });
+  it("a passing check says what it checked, not that every claim is true", async () => {
+    const { validateDraftContent } = await import("../src/domain/drafts");
+    const v = validateDraftContent({ to: "a@uni.example", subject: "Grasping", verifiedEmails: ["a@uni.example"], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [],
+      knownAboutUser: ["Built a robot arm"], researchSources: src, kind: "initial", body: "Dear Professor Doe, your grasping paper evaluated 12 datasets of household objects. Could I ask how you chose them? ".repeat(3) });
+    const facts = v.checks.find((c) => c.name === "Facts in the email")!;
+    expect(facts.status).toBe("pass");
+    expect(facts.detail).not.toMatch(/every/i);
+    expect(facts.detail).toMatch(/read it once yourself/);
+  });
+});

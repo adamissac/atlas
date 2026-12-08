@@ -109,7 +109,7 @@ export function validateDraftContent(input: {
     const st = checkStatements(`${input.subject}. ${input.body}`, { aboutUser: input.knownAboutUser, sources: input.researchSources ?? [] });
     if (st.fail.length) add("Facts in the email", "fail", `Says something about you that isn't in your record. Fix it or remove it: ${st.fail.join("; ")}`);
     else if (st.warn.length) add("Facts in the email", "warn", `Check before approving: ${st.warn.join("; ")}`);
-    else add("Facts in the email", "pass", "Every number and claim about you or their work matches your record or the sources.");
+    else add("Facts in the email", "pass", "No number or claim Atlas could check disagrees with your record or the sources. Atlas checks numbers and wording, not meaning: read it once yourself.");
   }
 
   const broken = exclusionHits(`${input.subject}\n${input.body}`, input.neverMention ?? []);

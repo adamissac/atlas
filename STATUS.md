@@ -223,3 +223,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   skip page checks, paper checks and drafting; the research prompt lists first the people already emailed at the
   organization being searched. Two-stage research (cheap "who" pass, papers only for qualified people) waits for a
   real-model run. Tests 344, e2e pass.
+- 2026-12-08 · B05 (part): a number in an email passes only if it is in the owner's record or in a source sentence about
+  the same thing (not anywhere in the sources); the passing check no longer claims "every claim matches". Tests 347,
+  e2e pass.
