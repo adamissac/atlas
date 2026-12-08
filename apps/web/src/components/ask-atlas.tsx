@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUp, Check, History, Pencil, RotateCcw, Trash2, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUp, Check, History, Maximize2, Minimize2, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { askAtlasAction, chatEmailAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
 import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
@@ -111,8 +111,36 @@ function useContext(projects: Project[]) {
   return { ctx, label, project, thing };
 }
 
-export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: () => void }) {
+/** Panel width on wide screens: dragged by its left edge, kept between visits. CSS still caps it so the page keeps room. */
+const MIN_W = 320;
+const MAX_W = 760;
+const clampW = (w: number) => Math.round(Math.min(MAX_W, Math.max(MIN_W, w)));
+
+export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; onClose: () => void; prefill?: { text: string; n: number } }) {
   const router = useRouter();
+  // The panel only ever appears after the page has loaded (never on the server), so the saved size is read at once: no jump.
+  const [width, setWidth] = useState(() => clampW(Number(localStorage.getItem("atlas:ask-width")) || 380));
+  const [wide, setWide] = useState(() => localStorage.getItem("atlas:ask-wide") === "1");
+  const saveWidth = (w: number) => { const c = clampW(w); setWidth(c); localStorage.setItem("atlas:ask-width", String(c)); };
+  const toggleWide = () => setWide((cur) => { localStorage.setItem("atlas:ask-wide", cur ? "0" : "1"); return !cur; });
+  function startDrag(e: ReactPointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    setWide(false);
+    localStorage.setItem("atlas:ask-wide", "0");
+    const right = handle.parentElement!.getBoundingClientRect().right;
+    const move = (ev: PointerEvent) => setWidth(clampW(right - ev.clientX));
+    const up = (ev: PointerEvent) => {
+      saveWidth(right - ev.clientX);
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
   const { ctx, label, project, thing } = useContext(projects);
   // Which conversation this is follows from what is selected; the server works it out and tells us the project.
   const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
@@ -186,6 +214,13 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
   useEffect(() => { setPast(null); setFind(""); seen.current = 0; }, [where]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages?.length, waiting]);
   useEffect(() => { input.current?.focus(); }, []);
+  // "New email" and similar shortcuts start the message; the person finishes it.
+  useEffect(() => {
+    if (!prefill?.text) return;
+    setPast(null);
+    setText(prefill.text);
+    requestAnimationFrame(() => { const el = input.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  }, [prefill?.n, prefill?.text]);
 
   async function send() {
     const body = text.trim();
@@ -211,7 +246,25 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     : ["what needs me today?", "find the email i sent about the internship", "remember i like short follow-ups"];
 
   return (
-    <aside aria-label="Ask Atlas" className="fixed inset-x-0 top-0 bottom-14 z-40 flex flex-col border-l border-line bg-panel md:sticky md:inset-auto md:top-0 md:h-screen md:w-[380px] md:shrink-0">
+    <aside
+      aria-label="Ask Atlas"
+      style={{ "--ask-w": `${wide ? MAX_W * 2 : width}px` } as CSSProperties}
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
+      // Phone: the whole screen above the bottom bar. Tablet: a panel over the page, so the page keeps its width.
+      // Wide screens: a column beside the page, as wide as the person made it, never more than about half the screen.
+      className="fixed inset-x-0 top-0 bottom-14 z-40 flex flex-col border-l border-line bg-panel md:inset-x-auto md:right-0 md:bottom-0 md:w-[var(--ask-w)] md:max-w-[calc(100vw-4rem)] md:shadow-2xl min-[68.75rem]:sticky min-[68.75rem]:right-auto min-[68.75rem]:h-screen min-[68.75rem]:max-w-[55vw] min-[68.75rem]:shrink-0 min-[68.75rem]:shadow-none"
+    >
+      <div
+        role="separator" aria-orientation="vertical" aria-label="Resize Ask Atlas" tabIndex={0}
+        aria-valuenow={width} aria-valuemin={MIN_W} aria-valuemax={MAX_W}
+        title="Drag to resize. Double-click for the usual width."
+        onPointerDown={startDrag}
+        onDoubleClick={() => { saveWidth(380); setWide(false); localStorage.setItem("atlas:ask-wide", "0"); }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setWide(false); saveWidth(width + (e.key === "ArrowLeft" ? 40 : -40)); }
+        }}
+        className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize touch-none outline-none hover:bg-accent/30 focus-visible:bg-accent/50 md:block"
+      />
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">Ask Atlas</div>
@@ -219,7 +272,8 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
         {(earlier.length > 0 || find) && !past && <button type="button" onClick={() => setPast("list")} aria-label="Earlier chats" title="Earlier chats" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><History size={16} /></button>}
         {past && <button type="button" onClick={() => setPast(null)} className="h-9 rounded-md px-2 text-xs text-accent hover:bg-panel-2">Back to this chat</button>}
         {!!messages?.length && !waiting && !past && <button type="button" onClick={async () => { await newChatAction(threadProject); await load(); }} className="h-9 rounded-md px-2 text-xs text-muted hover:bg-panel-2 hover:text-fg" title="Earlier messages are kept but no longer shown or used">New chat</button>}
-        <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
+        <button type="button" onClick={toggleWide} aria-label={wide ? "Make Ask Atlas narrower" : "Make Ask Atlas wider"} aria-pressed={wide} title={wide ? "Narrower" : "Wider"} className="hidden size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg md:grid">{wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+        <button type="button" onClick={onClose} aria-label="Close Ask Atlas" title="Close (Esc or ⌘J)" className="grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"><X size={18} /></button>
       </div>
       <div className="shrink-0 border-b border-line px-4 py-2 text-xs text-muted">Looking at: <span className="text-fg">{label}</span></div>
 
@@ -291,7 +345,7 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
             ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"
             className={`${inputCls} resize-none border-0 bg-transparent p-1 focus:border-0`}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } if (e.key === "Escape") onClose(); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
           />
           <button type="button" onClick={send} disabled={busy || !text.trim()} aria-label="Send" className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-fg disabled:opacity-40"><ArrowUp size={16} /></button>
         </div>
