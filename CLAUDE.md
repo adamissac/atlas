@@ -7,6 +7,8 @@ Guidance for AI coding agents working in this repository.
 - **Product: assistant first.** `PRODUCT_CONTRACT.md` is the source of truth; `CHECKLIST.md` says what works today. Keep both current.
   Five places (Home, Projects, Inbox, Library, Settings) and Ask Atlas on every page. Powerful inside, simple to use.
 
+- **Atlas 2.0 (from 2026-12-08, branch `feature/atlas-intelligence-tasks`):** two products, Outreach and Tasks, on Atlas's own
+  models. `ATLAS_2_PROGRESS.md` is its record: read it before touching `core/ai/atlas.ts`, `core/tasks/`, `services/` or `ml/`.
 - Atlas is a **personal, single-user app** (one owner, local /setup + password login). Not a multi-tenant SaaS.
 - **Website on Vercel** (branch `remediation` → https://atlas-git-remediation-adams-projects-6cf40771.vercel.app,
   behind Vercel Authentication + the Atlas password), **data in Supabase** (project `ppzzydsceaimsivnzwyq`, Postgres +
@@ -26,6 +28,9 @@ Guidance for AI coding agents working in this repository.
   `core/domain/interpret.ts` (rough request → draft project; `project.interpret` job), `core/workflow/assistant.ts` (Ask Atlas: gather records →
   one model turn → typed actions run or proposed by the backend), `core/domain/quality.ts` (deterministic draft checks),
   `core/domain/tracker.ts` (`trackerRows`: the one list behind the project page, exports and Ask Atlas).
+- Atlas 2: `core/ai/atlas.ts` (the built-in `atlas` provider: pinned open weights behind `services/inference`),
+  `core/tasks/` (`schemas` the action contract, `policy` the rules outside the model, `browser` one throwaway Chrome per task,
+  `agent` the loop; the web app imports only `store`), `services/browser-worker` (the runner), `ml/atlasbench` (fictional sites).
 - Real-AI checks on fictional data: `scripts/eval-assistant.mts`, `scripts/eval-writing.mts` (preview database only; they refuse any other).
 
 ## Commands
@@ -36,6 +41,9 @@ pnpm test             # vitest; needs Postgres at TEST_DATABASE_URL (default pos
 pnpm build            # next build
 pnpm e2e              # browser check of the main paths (simulated AI, local database atlas_e2e via E2E_DATABASE_URL, your Chrome)
 pnpm lint             # oxlint
+pnpm models           # Atlas's own model service on 127.0.0.1:8484 (first run downloads ~3 GB of pinned weights)
+pnpm tasks:worker     # the Tasks runner (its own process; one browser per task)
+pnpm tasks:slice      # real model + real browser on the fictional job form; checks what the site's server received
 ./atlas start|stop    # run web + worker locally (pnpm dev / pnpm worker:dev for reload)
 ```
 
@@ -51,6 +59,9 @@ pnpm lint             # oxlint
 6. **Secrets:** encrypt tokens with `encrypt()`, pass logs and errors through `redact()`, and never commit `.env`, uploads or personal files.
 7. **Every query is scoped by `workspace_id`.**
 8. Simulated providers stay behind `ATLAS_ENABLE_SIMULATED_PROVIDERS=1` and use fictional data only.
+10. **Tasks:** a model only proposes. `tasks/policy.ts` decides, submit/pay/delete always wait for the owner's OK bound to the
+    exact payload, passwords and codes are never typed by Atlas, an outcome is what the page shows (never the model's word),
+    and a task whose session ended is never replayed.
 9. Don't present unimplemented features as working. Show an honest "Not implemented" instead.
 
 ## Conventions

@@ -109,6 +109,8 @@ export interface Receipt {
   source?: string;
   urlAfter?: string;
   error?: string;
+  /** The name of the thing acted on, as it was labelled on the page. */
+  target?: string;
 }
 
 export interface FieldCheck { field: string; expected: string; actual: string | null; ok: boolean; source: string }

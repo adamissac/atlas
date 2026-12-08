@@ -1,6 +1,7 @@
 // The Tasks runner: its own process, separate from the web app and the outreach worker. It takes queued tasks one at a
 // time and runs each in its own throwaway browser.   Run: pnpm tasks:worker   (ATLAS_TASKS_HEADED=1 shows the browser)
-import { claimTask, createSql, config, loadEnv, schemaStatus } from "../../packages/core/src/index";
+import { hostname } from "node:os";
+import { claimTask, createSql, config, heartbeat, loadEnv, schemaStatus, workerVersion } from "../../packages/core/src/index";
 import { reapLostTasks, runTask } from "../../packages/core/src/tasks/agent";
 
 loadEnv();
@@ -13,6 +14,9 @@ let stopping = false;
 process.on("SIGINT", () => { stopping = true; });
 process.on("SIGTERM", () => { stopping = true; });
 console.log(`Tasks runner ${owner} ready.`);
+const beat = () => heartbeat(sql, { workerId: owner, hostname: hostname(), mode: "tasks", version: workerVersion(), capabilities: { browser: true }, activeJobs: 0 }).catch(() => {});
+await beat();
+const beating = setInterval(beat, 15_000);
 while (!stopping) {
   await reapLostTasks(sql).catch(() => 0);
   const task = await claimTask(sql, owner);
@@ -21,4 +25,5 @@ while (!stopping) {
   const status = await runTask(sql, task, { headless: process.env.ATLAS_TASKS_HEADED !== "1", owner });
   console.log(`■ ${task.id} ${status}`);
 }
+clearInterval(beating);
 await sql.end();

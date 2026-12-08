@@ -256,7 +256,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           and exists (select 1 from tasks where id = ${task.id} and lease_token = ${task.lease_token} and control = 'run') returning id`;
         if (!used) { history.push("The approval could not be used."); await setStatus("running", null); continue; }
         await setStatus("running", null);
-        const receipt = await session.execute(same, deps.uploads);
+        const receipt = { ...(await session.execute(same, deps.uploads)), target: label || undefined };
         const after = await session.observe();
         await record(after, { proposal: { why: "Approved by the owner.", step: same }, risk: d.risk, decision: "allow", reason: "Approved by the owner for exactly this.", receipt });
         if (d.risk === "consequential") {
@@ -270,7 +270,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         continue;
       }
 
-      const receipt = await session.execute(a, deps.uploads);
+      const receipt = { ...(await session.execute(a, deps.uploads)), target: label || undefined };
       if (receipt.ok && (a.action === "fill" || a.action === "select" || a.action === "check")) entered.set(label, { value: receipt.valueAfter ?? "", source: receipt.source ?? "drafted" });
       await record(obs, { proposal: { why: parsed.data.why, step: a }, risk: d.risk, decision: "allow", reason: d.reason, receipt, ai });
       history.push(`${receipt.ok ? "Done" : "Failed"}: ${a.action} ${label}${"text" in a ? ` = ${JSON.stringify(a.text)}` : "option" in a ? ` = ${JSON.stringify(a.option)}` : ""} — ${receipt.observed}${receipt.error ? ` (${receipt.error})` : ""}`);

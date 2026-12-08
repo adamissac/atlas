@@ -96,7 +96,7 @@ export const WORKER_OFFLINE_AFTER_SECONDS = 45; // the cloud worker reports once
 export async function workerStatus(sql: Db) {
   const rows = await sql<{ worker_id: string; hostname: string; mode: string; version: string; capabilities: Record<string, unknown>; active_jobs: number; started_at: Date; last_seen_at: Date; online: boolean }[]>`
     select *, last_seen_at > now() - (case when mode = 'cloud' then 150 else ${WORKER_OFFLINE_AFTER_SECONDS} end * interval '1 second') as online
-    from worker_heartbeats order by last_seen_at desc limit 10`;
+    from worker_heartbeats where mode <> 'tasks' order by last_seen_at desc limit 10`; // the tasks runner is not an outreach worker
   const [q] = await sql`select count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
     count(*) filter (where status = 'failed' and updated_at > now() - interval '24 hours')::int as failed_24h from workflow_jobs`;
   const macOnline = rows.some((r) => r.online && r.mode !== "cloud");

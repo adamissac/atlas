@@ -54,3 +54,8 @@ export async function decideApproval(sql: Sql, workspaceId: string, approvalId: 
   if (row) await audit(sql, { workspaceId, userId, action: approve ? "task.approval.approved" : "task.approval.rejected", entity: "task", entityId: row.task_id, metadata: { approvalId } });
   return !!row;
 }
+
+/** Is a tasks runner alive? (It reports like the other workers, with mode "tasks".) */
+export async function tasksRunnerOnline(sql: Sql): Promise<boolean> {
+  return (await sql`select 1 from worker_heartbeats where mode = 'tasks' and last_seen_at > now() - interval '45 seconds' limit 1`).length > 0;
+}

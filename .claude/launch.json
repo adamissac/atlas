@@ -4,8 +4,20 @@
     {
       "name": "atlas-ui-preview",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "L=$(grep '^ATLAS_LOCAL_DATABASE_URL_BEFORE_CLOUD=' .env | cut -d= -f2-); cd apps/web && DATABASE_URL=\"${L%/atlas}/atlas_ui\" ATLAS_DATA_DIR=/tmp/atlas-ui-data ATLAS_STORAGE_DRIVER=local ATLAS_APP_URL=http://localhost:3111 exec npx next dev -p 3111"],
+      "runtimeArgs": [
+        "-c",
+        "L=$(grep '^ATLAS_LOCAL_DATABASE_URL_BEFORE_CLOUD=' .env | cut -d= -f2-); cd apps/web && DATABASE_URL=\"${L%/atlas}/atlas_ui\" ATLAS_DATA_DIR=/tmp/atlas-ui-data ATLAS_STORAGE_DRIVER=local ATLAS_APP_URL=http://localhost:3111 exec npx next dev -p 3111"
+      ],
       "port": 3111
+    },
+    {
+      "name": "atlas2-tasks-dev",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "D=/tmp/atlas2-dev-data; mkdir -p $D; [ -f $D/key ] || head -c 32 /dev/urandom | base64 > $D/key; cd apps/web && DATABASE_URL=\"postgres://$USER@localhost:5432/atlas_tasks_dev\" ATLAS_DATA_DIR=$D ATLAS_STORAGE_DRIVER=local ATLAS_STORAGE_DIR=$D/storage ATLAS_APP_URL=http://localhost:3112 ATLAS_ENCRYPTION_KEY=$(cat $D/key) ATLAS_HOSTED= VERCEL= exec npx next dev -p 3112"
+      ],
+      "port": 3112
     }
   ]
 }

@@ -269,3 +269,8 @@ Newest first. One line per change of direction or finished piece of work; say wh
   Atlas; the paid OpenAI API is no longer offered in the app (a saved key can still be removed). Also: a rewrite keeps
   the paragraphs you said to leave alone (`domain/keep.ts`). The live database isn't the connector's Supabase copy, so
   the owner clears live emails from Ask Atlas after deploy.
+- 2026-12-08 · Atlas 2.0 started on branch `feature/atlas-intelligence-tasks` (from `remediation` 8681558): Atlas's own
+  models as an AI provider (`atlas`, open weights served locally, `pnpm models`), a Tasks engine (own browser, rules
+  outside the model, exact approvals, results read back from the page), a fictional test site, and Tasks pages in the app.
+  Migration 0026 (additive; local test databases only). Tests 408. What works, what doesn't and how to resume:
+  `ATLAS_2_PROGRESS.md`. Outreach still runs on ChatGPT; nothing was deployed.
