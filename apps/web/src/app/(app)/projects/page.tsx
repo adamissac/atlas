@@ -3,8 +3,9 @@ import { FolderKanban, Plus } from "lucide-react";
 import { db, listProjects } from "@atlas/core";
 import { runControlAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
+import { ProjectStatus } from "@/components/project-status";
 import { Badge, ButtonLink, Card, cn, Empty, PageHeader, Table, td, th, wideOnly } from "@/components/ui";
-import { ago, label, statusTone } from "@/lib/format";
+import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 const WF: Record<string, string> = { outreach: "Outreach", research: "Research", opportunities: "Opportunities" };
@@ -28,11 +29,10 @@ export default async function Projects({ searchParams }: { searchParams: Promise
             <thead><tr>{["Project", "Status", "Found", "Sent", "Replies", "Last activity", ""].map((h, i) => <th key={h} className={cn(th, i >= 2 && i <= 5 && wideOnly)}>{h || <span className="sr-only">Actions</span>}</th>)}</tr></thead>
             <tbody>
               {projects.map((p) => {
-                const running = p.run_status === "running" || p.run_status === "queued";
                 return (
                   <tr key={p.id} className="hover:bg-panel-2">
                     <td className={td}><Link href={`/projects/${p.id}`} className="font-medium hover:text-accent">{p.title}</Link><span className="ml-2 text-xs text-muted">{WF[p.workflow] ?? ""}</span>{p.pending_approval > 0 && <Link href="/approvals" className="ml-2"><Badge tone="accent">{p.pending_approval} to review</Badge></Link>}</td>
-                    <td className={td}><Badge tone={statusTone(running ? "running" : p.status)}>{running ? "Working" : label(p.status)}</Badge></td>
+                    <td className={td}><ProjectStatus status={p.status} run={{ status: p.run_status, stop_reason: p.run_stop_reason, stop_type: p.run_stop_type }} /></td>
                     <td className={`${td} ${wideOnly} tabular-nums`}>{p.workflow === "outreach" ? p.contacts : p.results}</td>
                     <td className={`${td} ${wideOnly} tabular-nums`}>{p.workflow === "outreach" ? p.sent : "–"}</td>
                     <td className={`${td} ${wideOnly} tabular-nums`}>{p.workflow === "outreach" ? p.replies : "–"}</td>

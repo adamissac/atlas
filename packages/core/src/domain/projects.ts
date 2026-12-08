@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STOP_EVENTS } from "../workflow/stop";
 import type { Db, Sql } from "../db/client";
 import { audit, emitEvent } from "./events";
 import { assertTransition, ProjectTransitions } from "./state";
@@ -148,7 +149,10 @@ export async function listProjects(sql: Db, workspaceId: string, opts: { include
          where l.project_id = p.id and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')) as replies,
       (select count(*)::int from email_drafts d where d.project_id = p.id and d.status = 'pending_approval') as pending_approval,
       (select r.status from ai_runs r where r.project_id = p.id order by r.created_at desc limit 1) as run_status,
-      (select r.stop_reason from ai_runs r where r.project_id = p.id order by r.created_at desc limit 1) as run_stop_reason
+      (select r.stop_reason from ai_runs r where r.project_id = p.id order by r.created_at desc limit 1) as run_stop_reason,
+      (select e.type from ai_runs r join agent_events e on e.run_id = r.id and e.type in ${sql(STOP_EVENTS)}
+         where r.project_id = p.id and r.id = (select r2.id from ai_runs r2 where r2.project_id = p.id order by r2.created_at desc limit 1)
+         order by e.id desc limit 1) as run_stop_type
     from projects p
     where p.workspace_id = ${workspaceId} ${opts.includeArchived ? sql`` : sql`and p.status <> 'archived'`}
     order by p.status = 'active' desc, coalesce(p.last_activity_at, p.created_at) desc`;

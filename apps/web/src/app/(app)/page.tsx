@@ -4,9 +4,10 @@ import { chatGPTStatus, db, dueReminders, homeDigest, repliesWaiting, listAIConn
 import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
+import { ProjectStatus } from "@/components/project-status";
 import { OpenAsk } from "@/components/open-ask";
-import { Badge, Card, Dot, type Tone } from "@/components/ui";
-import { ago, label, statusTone } from "@/lib/format";
+import { Card, Dot, type Tone } from "@/components/ui";
+import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Home" };
@@ -63,7 +64,8 @@ export default async function HomePage() {
   if (me.unchecked) todo.push({ tone: "accent", text: `${plural(me.unchecked, "fact", "facts")} about you to check before Atlas uses ${me.unchecked === 1 ? "it" : "them"}`, href: "/profile", go: "Check" });
   if (!aiOk) todo.push({ tone: "warn", text: "AI isn't connected, so nothing can be researched or written", href: "/integrations", go: "Connect" });
   if (!accounts.length) todo.push({ tone: "warn", text: "Gmail isn't connected, so emails can't be drafted or sent", href: "/integrations", go: "Connect" });
-  if (!me.resumes) todo.push({ tone: "warn", text: "Add your résumé so Atlas can mention your real experience in emails", href: "/profile", go: "Add it" });
+  // A résumé helps first emails to people you don't know; a reply or a one-off email doesn't need one, so don't ask until it would be used.
+  if (!me.resumes && projects.some((p) => p.workflow === "outreach" && p.status !== "archived")) todo.push({ tone: "neutral", text: "Adding your résumé lets Atlas mention your real experience in first emails", href: "/profile", go: "Add it" });
   if (!worker.macOnline) {
     todo.push(worker.cloudOnline
       ? { tone: "neutral", text: "Your Mac is off. Mail and sending still run; research waits for it", href: "/settings#diagnostics", go: "Details" }
@@ -154,14 +156,13 @@ export default async function HomePage() {
           </div>
           <div className="space-y-2">
             {projects.slice(0, 6).map((p) => {
-              const running = p.run_status === "running" || p.run_status === "queued";
               return (
                 <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3 hover:border-muted/50">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium">{p.title}</div>
                     <div className="truncate text-xs text-muted">{sub(p)}</div>
                   </div>
-                  <Badge tone={statusTone(running ? "running" : p.status)}>{running ? "Working" : p.status === "draft" ? "Not started" : label(p.status)}</Badge>
+                  <ProjectStatus status={p.status} run={{ status: p.run_status, stop_reason: p.run_stop_reason, stop_type: p.run_stop_type }} />
                   <ChevronRight size={14} className="shrink-0 text-muted" />
                 </Link>
               );

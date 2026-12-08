@@ -201,3 +201,9 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · F15 (accessibility): axe-core finds zero WCAG A/AA issues on the main pages in both themes (was 10 kinds:
   landmarks, names, headings, labels, color-only links, badge contrast); skip link; search and the phone menu are
   dialogs with focus kept and returned; color-only dots have text for screen readers. e2e runs axe and a 200% zoom check.
+- 2026-12-08 · F16 (no tedious setup): Settings › Setup separates the 3 things needed to write and send from the optional
+  ones (name, résumé, links) and drops "First project"; Home mentions a résumé only when an outreach project would use it,
+  and not as a warning. Name, batches of memory and "like before" were already right. No migration.
+- 2026-12-08 · F17 (empty/loading/error states): a stopped run reads as what it was (goal reached, nothing left, a limit,
+  usage limit, reconnect, paused, a real error) with one fitting action and no raw error text; badges say "Nothing more
+  found" etc. instead of "Paused"; empty People/Findings lists say why they're empty. No migration. Tests 330, e2e pass.

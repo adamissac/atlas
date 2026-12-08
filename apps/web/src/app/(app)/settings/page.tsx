@@ -14,10 +14,10 @@ const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", chatgp
 export default async function Settings() {
   const s = await requireSession();
   const sql = core.db();
-  const [[w], profile, docs, accounts, conns, worker, projects, jobs, usage] = await Promise.all([
+  const [[w], profile, docs, accounts, conns, worker, jobs, usage] = await Promise.all([
     sql`select * from workspaces where id = ${s.workspaceId}`,
     core.getProfile(sql, s.workspaceId), core.listDocuments(sql, s.workspaceId), core.listEmailAccounts(sql, s.workspaceId),
-    core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql), core.listProjects(sql, s.workspaceId, { includeArchived: true }),
+    core.listAIConnections(sql, s.workspaceId), core.workerStatus(sql),
     sql`select type, count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
       max(updated_at) filter (where status = 'succeeded') as last_ok, max(updated_at) filter (where status = 'failed') as last_fail,
       (array_agg(last_error order by updated_at desc) filter (where status = 'failed'))[1] as last_error
@@ -33,14 +33,16 @@ export default async function Settings() {
   const mail = accounts.filter((a) => a.provider !== "mock" && a.status === "connected");
   const codex = conns.find((c) => c.provider === "codex_local");
   const chatgpt = core.chatGPTStatus(conns);
-  const steps: [boolean, string, string, string][] = [
-    [!!name, "Your name", name ?? "Used to sign emails", "/profile"],
-    [!!resume, "Résumé uploaded", resume?.filename ?? "So emails can mention your real work", "/profile"],
-    [profile.facts.some((f) => f.section === "links" && f.status === "confirmed"), "Links added", "GitHub, LinkedIn or your website", "/profile"],
-    [mail.length > 0, "Gmail connected", mail.map((a) => a.email).join(", "), "/integrations"],
-    [ai.length > 0, "AI connected", ai.map((p) => AI_NAME[p]).join(", "), "/integrations"],
+  // Only three things are needed before Atlas can write and send; the rest only makes emails better, and nothing is asked twice.
+  const needed: [boolean, string, string, string][] = [
+    [mail.length > 0, "Gmail connected", mail.length ? mail.map((a) => a.email).join(", ") : "To read replies and send", "/integrations"],
+    [ai.length > 0, "AI connected", ai.length ? ai.map((p) => AI_NAME[p]).join(", ") : "To research and write", "/integrations"],
     [worker.macOnline, "Atlas running on your Mac", worker.macOnline ? "" : "On your Mac: ./atlas start (or ./atlas autostart on)", "#diagnostics"],
-    [projects.length > 0, "First project", projects.length ? `${projects.length} so far` : "", "/projects/new"],
+  ];
+  const optional: [boolean, string, string, string][] = [
+    [!!name, "Your name", name ?? "Signs your emails", "/profile"],
+    [!!resume, "Résumé", resume?.filename ?? "Lets first emails mention your real work", "/profile"],
+    [profile.facts.some((f) => f.section === "links" && f.status === "confirmed"), "Links", "GitHub, LinkedIn or your website", "/profile"],
   ];
   const googleClient = await core.googleClientInfo(sql, s.workspaceId);
   let storageOk = true;
@@ -59,18 +61,23 @@ export default async function Settings() {
       <SectionTabs section="settings" active="/settings" />
       <div className="mx-auto max-w-3xl space-y-4">
         <Card>
-          <CardHeader title="Setup" sub={`${steps.filter((x) => x[0]).length} of ${steps.length} done`} />
-          <ul className="divide-y divide-line">
-            {steps.map(([done, title, detail, href]) => (
-              <li key={title}>
-                <Link href={href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
-                  {done ? <CheckCircle2 size={16} className="shrink-0 text-ok" /> : <Circle size={16} className="shrink-0 text-muted" />}
-                  <span className="min-w-0 flex-1"><span className={done ? "" : "font-medium"}>{title}</span>{detail && <span className="block truncate text-xs text-muted">{detail}</span>}</span>
-                  {!done && <span className="shrink-0 text-muted">Do this</span>}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <CardHeader title="Setup" sub={needed.every((x) => x[0]) ? "Everything needed is done" : `${needed.filter((x) => x[0]).length} of ${needed.length} needed things done`} />
+          {([["Needed to write and send", needed, "Do this"], ["Optional: makes emails better", optional, "Add"]] as const).map(([label, rows, go]) => (
+            <div key={label}>
+              <h3 className="border-b border-line bg-panel-2/40 px-4 py-1.5 text-xs font-medium text-muted">{label}</h3>
+              <ul className="divide-y divide-line">
+                {rows.map(([done, title, detail, href]) => (
+                  <li key={title}>
+                    <Link href={href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
+                      {done ? <CheckCircle2 size={16} aria-label="Done" className="shrink-0 text-ok" /> : <Circle size={16} aria-label="Not done" className="shrink-0 text-muted" />}
+                      <span className="min-w-0 flex-1"><span className={done ? "" : "font-medium"}>{title}</span>{detail && <span className="block truncate text-xs text-muted">{detail}</span>}</span>
+                      {!done && <span className="shrink-0 text-muted">{go}</span>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </Card>
 
         <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
