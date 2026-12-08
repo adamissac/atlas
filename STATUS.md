@@ -198,3 +198,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   (titles 24, sections 16, nothing under 12px); the email under review reads at 15px in a ~46rem column; 44px touch
   targets on phones; focus ring and invalid state on fields; aria-current on tabs; reduced motion respected; Inbox rows
   use color only for state. Palette, font and layout otherwise unchanged. No migration. e2e pass.
+- 2026-12-08 · F15 (accessibility): axe-core finds zero WCAG A/AA issues on the main pages in both themes (was 10 kinds:
+  landmarks, names, headings, labels, color-only links, badge contrast); skip link; search and the phone menu are
+  dialogs with focus kept and returned; color-only dots have text for screen readers. e2e runs axe and a 200% zoom check.

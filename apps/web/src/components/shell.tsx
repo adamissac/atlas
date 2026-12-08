@@ -43,6 +43,7 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
   // Where focus was when Ask Atlas opened, so closing it puts the person back where they were.
   const opener = useRef<HTMLElement | null>(null);
   const askButton = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   useEffect(() => setDark(document.documentElement.classList.contains("dark")), []);
   const toggleSlim = () => {
     const next = !slim;
@@ -110,7 +111,6 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
           const count = it.countKey ? status.counts[it.countKey] : 0;
           return (
             <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} title={slim ? it.label : undefined}
-              aria-label={count > 0 ? `${it.label}, ${count} ${count === 1 ? "thing needs" : "things need"} you` : undefined}
               className={cn(row, "relative", active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
               {it.icon}
               <span className={hide}>{it.label}</span>
@@ -118,6 +118,7 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
                 ? <span className="absolute top-0 right-0 hidden min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-medium tabular-nums text-accent-fg md:block">{count}</span>
                 : null)}
               {count > 0 && <span className={cn("ml-auto font-medium tabular-nums text-accent", slim && "md:hidden")}>{count}</span>}
+              {count > 0 && <span className="sr-only"> need you</span>}
             </Link>
           );
         })}
@@ -126,7 +127,7 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
             <div className="mb-2 px-3 text-xs text-muted md:px-2">Your projects</div>
             {status.projects.slice(0, 6).map((p) => (
               <Link key={p.id} href={`/projects/${p.id}`} className={cn(row, path.startsWith(`/projects/${p.id}`) ? "bg-panel-2 text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
-                <Dot tone={p.working ? "ok" : "neutral"} /><span className="truncate">{p.title}</span>
+                <Dot tone={p.working ? "ok" : "neutral"} label={p.working ? "Working now:" : undefined} /><span className="truncate">{p.title}</span>
               </Link>
             ))}
           </div>
@@ -145,6 +146,7 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
+      <a href="#main" className="sr-only z-[60] rounded-md bg-accent px-3 py-2 text-sm text-accent-fg focus:not-sr-only focus:fixed focus:top-2 focus:left-2">Skip to content</a>
       {/* Phone: top bar */}
       <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-line bg-panel px-4 md:hidden">
         <Link href="/" className="mr-auto text-[15px] font-semibold">{productName}</Link>
@@ -191,16 +193,17 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
 
       {/* Phone: full menu */}
       {menu && (
-        <div className="fixed inset-0 z-40 flex flex-col bg-panel pb-16 md:hidden">
+        <div role="dialog" aria-modal="true" aria-label="Menu" className="fixed inset-0 z-40 flex flex-col bg-panel pb-16 md:hidden"
+          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setMenu(false); moreButton.current?.focus(); } }}>
           <div className="flex h-12 items-center border-b border-line px-4">
             <span className="mr-auto text-[15px] font-semibold">{workspace}</span>
-            <button type="button" onClick={() => setMenu(false)} className={iconBtn} title="Close menu" aria-label="Close menu"><X size={18} /></button>
+            <button type="button" autoFocus onClick={() => { setMenu(false); moreButton.current?.focus(); }} className={iconBtn} title="Close menu" aria-label="Close menu"><X size={18} /></button>
           </div>
           {nav}
         </div>
       )}
 
-      <main className="min-w-0 flex-1 pb-20 md:pb-0">
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 pb-20 outline-none md:pb-0">
         <div className="@container mx-auto max-w-[1180px] px-4 py-5 md:px-8 md:py-7">{children}</div>
       </main>
 
@@ -221,7 +224,7 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
         <button type="button" onClick={() => { setMenu(false); toggleAsk(); }} aria-expanded={ask} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", ask ? "font-medium text-fg" : "text-muted")}>
           <MessageCircle size={16} /> Ask
         </button>
-        <button type="button" onClick={() => { toggleAsk(false); setMenu((m) => !m); }} aria-expanded={menu} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", menu ? "font-medium text-fg" : "text-muted")}>
+        <button ref={moreButton} type="button" onClick={() => { toggleAsk(false); setMenu((m) => !m); }} aria-expanded={menu} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", menu ? "font-medium text-fg" : "text-muted")}>
           <Menu size={16} /> More
         </button>
       </nav>

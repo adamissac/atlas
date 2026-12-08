@@ -20,7 +20,7 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
       <SectionTabs section="library" active="/contacts" />
       <form className="mb-4 flex flex-wrap gap-2" action="/contacts">
         <Input name="q" defaultValue={sp.q} placeholder="Search name, organization or email" className="sm:max-w-sm" />
-        <Select name="project" defaultValue={sp.project ?? ""} className="min-w-0 flex-1 sm:w-56 sm:flex-none"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
+        <Select name="project" aria-label="Project" defaultValue={sp.project ?? ""} className="min-w-0 flex-1 sm:w-56 sm:flex-none"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
         <Submit variant="secondary">Filter</Submit>
       </form>
       <Split picked={!!sp.contact} back={`/contacts?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.project ? { project: sp.project } : {}) })}`} cols="xl:grid-cols-[minmax(0,1fr)_480px]" list={
@@ -118,7 +118,7 @@ async function ContactDetail({ ws, id, others }: { ws: string; id: string; other
         <Card className="p-4">
           <div className="mb-2 text-[13px] font-semibold">Merge a duplicate into this contact</div>
           <ActionForm action={mergeContactsAction} hidden={{ into: id }} confirm="Merge the selected contact into this one? Its emails, projects and history move here." className="flex gap-2">
-            <Select name="from" className="flex-1">{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>
+            <Select name="from" aria-label="Person to merge into this one" className="flex-1">{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>
             <Submit variant="secondary">Merge</Submit>
           </ActionForm>
         </Card>

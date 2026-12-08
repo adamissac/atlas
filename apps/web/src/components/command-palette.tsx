@@ -13,7 +13,21 @@ export function CommandPalette({ open, onClose, projects, nav }: { open: boolean
   const [i, setI] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setQ(""); setI(0); setTimeout(() => input.current?.focus(), 10); } }, [open]);
+  // Focus goes back to whatever had it before the search opened.
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const el = document.activeElement;
+    opener.current = el instanceof HTMLElement && el !== document.body ? el : null;
+    setQ(""); setI(0);
+    setTimeout(() => input.current?.focus(), 10);
+  }, [open]);
+  const close = () => {
+    const back = opener.current;
+    opener.current = null;
+    onClose();
+    requestAnimationFrame(() => { if (back?.isConnected) back.focus(); });
+  };
   useEffect(() => {
     if (!open || q.trim().length < 2) { setRemote([]); return; }
     const ac = new AbortController();
@@ -34,30 +48,39 @@ export function CommandPalette({ open, onClose, projects, nav }: { open: boolean
   }, [q, nav, projects, remote]);
 
   if (!open) return null;
-  const go = (it?: Item) => { if (it) { router.push(it.href); onClose(); } };
+  const go = (it?: Item) => { if (it) { router.push(it.href); close(); } };
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]" onClick={onClose}>
-      <div className="fade-in mx-4 w-full max-w-[560px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]" onClick={close}>
+      <div
+        role="dialog" aria-modal="true" aria-label="Search Atlas"
+        className="fade-in mx-4 w-full max-w-[560px] overflow-hidden rounded-lg border border-line bg-panel shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        // The box is the only stop: Tab stays here instead of wandering into the page behind.
+        onKeyDown={(e) => { if (e.key === "Tab") { e.preventDefault(); input.current?.focus(); } if (e.key === "Escape") { e.preventDefault(); close(); } }}
+      >
         <input
           ref={input} value={q} placeholder="Search projects, contacts, conversations…" className="h-11 w-full border-b border-line bg-transparent px-4 text-sm outline-none"
+          role="combobox" aria-label="Search Atlas" aria-expanded={items.length > 0} aria-controls="palette-results" aria-autocomplete="list"
+          aria-activedescendant={items[i] ? `palette-${i}` : undefined}
           onChange={(e) => { setQ(e.target.value); setI(0); }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
             if (e.key === "ArrowDown") { e.preventDefault(); setI((x) => Math.min(x + 1, items.length - 1)); }
             if (e.key === "ArrowUp") { e.preventDefault(); setI((x) => Math.max(x - 1, 0)); }
             if (e.key === "Enter") go(items[i]);
           }}
         />
-        <ul className="max-h-[50vh] overflow-y-auto py-1">
+        <ul id="palette-results" role="listbox" aria-label="Results" className="max-h-[50vh] overflow-y-auto py-1">
           {items.map((it, k) => (
-            <li key={it.href + k}>
-              <button onMouseEnter={() => setI(k)} onClick={() => go(it)} className={`flex w-full items-center justify-between px-4 py-2 text-left text-[13px] ${k === i ? "bg-accent-soft" : ""}`}>
-                <span className="truncate">{it.label}</span>
-                <span className="ml-3 shrink-0 text-xs text-muted">{it.hint}</span>
-              </button>
+            <li
+              key={it.href + k} id={`palette-${k}`} role="option" aria-selected={k === i}
+              onMouseEnter={() => setI(k)} onClick={() => go(it)}
+              className={`flex w-full cursor-pointer items-center justify-between px-4 py-2 text-left text-[13px] ${k === i ? "bg-accent-soft" : ""}`}
+            >
+              <span className="truncate">{it.label}</span>
+              <span className="ml-3 shrink-0 text-xs text-muted">{it.hint}</span>
             </li>
           ))}
-          {!items.length && <li className="px-4 py-6 text-center text-xs text-muted">No results</li>}
+          {!items.length && <li role="presentation" className="px-4 py-6 text-center text-xs text-muted">No results</li>}
         </ul>
       </div>
     </div>

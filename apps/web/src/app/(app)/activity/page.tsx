@@ -23,7 +23,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
       {view === "events" && (
         <>
           <form className="mb-4 flex flex-wrap gap-2" action="/activity">
-            <Select name="project" defaultValue={sp.project ?? ""} className="w-56"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
+            <Select name="project" aria-label="Project" defaultValue={sp.project ?? ""} className="w-56"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select>
             <Input name="type" defaultValue={sp.type} placeholder="Event type, e.g. email.* or draft.created" className="w-72" />
             <Submit variant="secondary">Filter</Submit>
           </form>

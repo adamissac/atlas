@@ -36,7 +36,7 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
         <ul className="divide-y divide-line">
           {shown.map((e) => (
             <li key={e.id} className={cn("fade-in flex gap-2.5 px-4", compact ? "py-2" : "py-2.5")}>
-              <span className="mt-1.5"><Dot tone={e.severity === "error" ? "err" : e.severity === "warning" ? "warn" : e.type.startsWith("email.sent") || e.type.endsWith("verified") ? "ok" : "accent"} /></span>
+              <span className="mt-1.5"><Dot tone={e.severity === "error" ? "err" : e.severity === "warning" ? "warn" : e.type.startsWith("email.sent") || e.type.endsWith("verified") ? "ok" : "accent"} label={e.severity === "error" ? "Problem:" : e.severity === "warning" ? "Warning:" : undefined} /></span>
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] leading-snug">{e.message}</div>
                 <div className="mt-0.5 flex gap-2 text-xs text-muted">

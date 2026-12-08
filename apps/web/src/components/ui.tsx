@@ -24,11 +24,13 @@ export function ButtonLink({ variant = "secondary", className, ...p }: Component
 export function Card({ className, ...p }: ComponentProps<"div">) {
   return <div className={cn("rounded-lg border border-line bg-panel", className)} {...p} />;
 }
-export function CardHeader({ title, action, sub }: { title: ReactNode; action?: ReactNode; sub?: ReactNode }) {
+/** A card is a section of the page: its title is an h2 unless it sits under another section heading. */
+export function CardHeader({ title, action, sub, level = 2 }: { title: ReactNode; action?: ReactNode; sub?: ReactNode; level?: 2 | 3 }) {
+  const H = level === 2 ? "h2" : "h3";
   return (
     <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
       <div>
-        <h3 className="text-sm font-semibold">{title}</h3>
+        <H className="text-sm font-semibold">{title}</H>
         {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
       </div>
       {action}
@@ -60,9 +62,10 @@ export type Tone = keyof typeof tones;
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
-export function Dot({ tone = "neutral" }: { tone?: Tone }) {
+/** A colored dot. Pass label when the color is the only thing saying it (screen readers hear the label). */
+export function Dot({ tone = "neutral", label }: { tone?: Tone; label?: string }) {
   const c = { neutral: "bg-muted", ok: "bg-ok", warn: "bg-warn", err: "bg-err", accent: "bg-accent" }[tone];
-  return <span className={cn("inline-block size-2 shrink-0 rounded-full", c)} />;
+  return <><span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", c)} />{label && <span className="sr-only">{label}</span>}</>;
 }
 
 // text-base on phones: iOS zooms the page when a focused field has text under 16px

@@ -22,7 +22,7 @@ export function PromptEditor({ projectId, content, version }: { projectId: strin
   return (
     <div className="space-y-3">
       <ActionForm action={savePromptAction} hidden={{ projectId }} className="space-y-2">
-        <Textarea name="content" rows={18} value={text} onChange={(e) => setText(e.target.value)} className="font-mono text-[12px]" />
+        <Textarea name="content" aria-label="Instructions for the AI" rows={18} value={text} onChange={(e) => setText(e.target.value)} className="font-mono text-[12px]" />
         <div className="flex flex-wrap items-center gap-2">
           <Submit disabled={!dirty}>Save</Submit>
           {dirty && <span className="text-xs text-warn">Unsaved changes</span>}
