@@ -139,9 +139,9 @@ export async function storeMessage(sql: Sql, workspaceId: string, accountId: str
     }
     const classification = outbound ? null : classifyMessage({ from: m.from, subject: m.subject, body: m.bodyText });
     await tx`insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, rfc_message_id, in_reply_to, references_header,
-        from_email, from_name, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
+        from_email, from_name, reply_to_email, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
       values (${workspaceId}, ${accountId}, ${thread.id}, ${m.id}, ${m.rfcMessageId ?? null}, ${m.inReplyTo ?? null}, ${m.references ?? null},
-        ${m.from}, ${m.fromName ?? null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
+        ${m.from}, ${m.fromName ?? null}, ${!outbound && m.replyTo && normalizeEmail(m.replyTo) !== normalizeEmail(m.from) ? normalizeEmail(m.replyTo) : null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
         ${m.isUnread && !outbound}, ${classification}, ${classification ? "rules" : null}, ${tx.json(m.attachments)})
       on conflict (account_id, provider_message_id) do nothing`;
 

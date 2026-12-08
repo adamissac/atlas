@@ -203,5 +203,6 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | A paper on their lab's page that they didn't write is called their lab's work, never "your paper" | Yes (Dec 8, test pages) | `whose-work.test.ts`, `goal-loop.test.ts` "B05 their lab's paper…" |
 | A reply calling off a meeting is recognised; the yes leaves Home, and a new time brings it back | Yes (Dec 8, simulated mailbox) | `unit.test.ts`, `connections.test.ts` |
 | Inbox suggests ways to answer a reply (say yes with times, send the résumé, thank them); one click starts it in Ask Atlas | Yes (Dec 8) | e2e "they said yes…" |
+| A reply goes to their Reply-To address when they set one, and the email says so before approval | Yes (Dec 8, simulated mailbox) | `standalone.test.ts`; migration 0026 needs the Mac's `./atlas update` |
 | The live site runs the newest code on a current database, with the Mac worker on the same version | Yes (Dec 8) | Read-only: Vercel deployment `e2d330e`, `/api/health` (schema 0025, worker current). The connector's Supabase copy is at 0011; see B21 |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |
