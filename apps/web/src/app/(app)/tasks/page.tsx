@@ -3,27 +3,32 @@ import { ListChecks } from "lucide-react";
 import * as core from "@atlas/core";
 import { createTaskAction } from "@/app/task-actions";
 import { ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, Empty, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
+import { Badge, Card, CardHeader, Empty, Field, Notice, PageHeader, Select, Textarea } from "@/components/ui";
 import { ago, host } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 import { TASK_STATE } from "@/lib/tasks";
 
 export const metadata = { title: "Tasks" };
 
-type Row = Pick<core.TaskRow, "id" | "goal" | "status" | "status_reason" | "updated_at"> & { start_url: string; last: string | null };
+type Row = Pick<core.TaskRow, "id" | "goal" | "status" | "status_reason" | "updated_at"> & { start_url: string; last: string | null; kids: core.TaskStatus[] | null };
+/** A batch shows as its most pressing task: one that needs the owner first, then one still working, else the last to finish. */
+const batchStatus = (kids: core.TaskStatus[]) => kids.find((k) => TASK_STATE[k].group === "needs") ?? kids.find((k) => TASK_STATE[k].group === "active") ?? kids[kids.length - 1];
 
 export default async function Tasks({ searchParams }: { searchParams: Promise<{ goal?: string; link?: string }> }) {
   const pre = await searchParams;
   const s = await requireSession();
   const sql = core.db();
-  const [rows, runner, models, browser] = await Promise.all([
+  const [found, runner, models, browser, docs] = await Promise.all([
     sql<Row[]>`select t.id, t.goal, t.status, t.status_reason, t.updated_at, t.spec->>'startUrl' as start_url,
-        (select st.decision_reason from task_steps st where st.task_id = t.id order by st.seq desc limit 1) as last
+        (select st.decision_reason from task_steps st where st.task_id = t.id order by st.seq desc limit 1) as last,
+        (select array_agg(c.status order by c.updated_at) from tasks c where c.parent_id = t.id) as kids
       from tasks t where t.workspace_id = ${s.workspaceId} and t.parent_id is null order by t.created_at desc limit 100`,
     core.tasksRunnerOnline(sql),
     new core.AtlasProvider().validateConnection(),
     core.getIntelligence(sql, s.workspaceId).then((c) => c?.browser),
+    core.listDocuments(sql, s.workspaceId),
   ]);
+  const rows = found.map((r) => (r.kids ? { ...r, status: batchStatus(r.kids), status_reason: `${r.kids.filter((k) => core.TASK_FINAL.includes(k)).length} of ${r.kids.length} finished`, start_url: "" } : r));
   const groups = [
     { key: "needs", title: "Needs you" }, { key: "active", title: "In progress" }, { key: "done", title: "Finished" },
   ].map((g) => ({ ...g, rows: rows.filter((r) => TASK_STATE[r.status].group === g.key) }));
@@ -41,9 +46,24 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             <Field label="What would you like Atlas to do?">
               <Textarea name="goal" rows={2} required defaultValue={pre.goal ?? ""} minLength={5} maxLength={4000} placeholder="Fill in this internship application with my details" />
             </Field>
-            <Field label="Link to start from" hint="Atlas stays on this site. It uses only the facts you confirmed in Library, and asks when something required is missing.">
-              <Input name="link" type="url" required defaultValue={pre.link ?? ""} autoFocus={!!pre.goal && !pre.link} placeholder="https://" />
+            <Field label="Link to start from" hint="Atlas stays on this site. It uses only the facts you confirmed in Library, and asks when something required is missing. Several links, one per line, make one task each.">
+              <Textarea name="link" rows={1} required defaultValue={pre.link ?? ""} autoFocus={!!pre.goal && !pre.link} placeholder="https://" />
             </Field>
+            {docs.length > 0 && (
+              <details className="text-xs text-muted">
+                <summary className="cursor-pointer hover:text-fg">Files Atlas may attach</summary>
+                <fieldset className="mt-2 grid gap-1.5">
+                  <legend className="sr-only">Files Atlas may attach</legend>
+                  {docs.slice(0, 30).map((d) => (
+                    <label key={d.version_id} className="flex items-center gap-2 text-[13px] text-fg">
+                      <input type="checkbox" name="file" value={d.version_id}  />
+                      <span className="truncate">{d.filename}</span>
+                    </label>
+                  ))}
+                  <p>Only ticked files can be attached, and Atlas asks before each one is sent to the site.</p>
+                </fieldset>
+              </details>
+            )}
             <details className="text-xs text-muted">
               <summary className="cursor-pointer hover:text-fg">Advanced</summary>
               <Field label="Model" hint="Tasks run on Atlas's own models, which can see the page. The task page shows the model that actually ran." className="mt-2 max-w-sm">
@@ -71,7 +91,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
                   <Link href={`/tasks/${r.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-panel-2">
                     <span className="min-w-0 flex-1 basis-64">
                       <span className="block truncate text-sm font-medium">{r.goal}</span>
-                      <span className="block truncate text-xs text-muted">{host(r.start_url)} · {r.status_reason ?? r.last ?? "Not started yet"}</span>
+                      <span className="block truncate text-xs text-muted">{r.kids ? `${r.kids.length} links` : host(r.start_url)} · {r.status_reason ?? r.last ?? "Not started yet"}</span>
                     </span>
                     <span className="flex items-center gap-3 text-xs text-muted">
                       <Badge tone={TASK_STATE[r.status].tone}>{TASK_STATE[r.status].label}</Badge>

@@ -29,7 +29,7 @@ Each command is marked **[ran]** (run on the owner's Mac that day, result as des
 | Web app with Tasks, fictional data | preview config `atlas2-tasks-dev` in `.claude/launch.json` (port 3112, database `atlas_tasks_dev`) **[not run]** | stop the preview |
 
 The runner and the web app must share `DATABASE_URL` and `ATLAS_STORAGE_DIR`, or screenshots will not show.
-`ATLAS_TASKS_HEADED=1` shows the browser window (needed for the owner to sign in to a site).
+On your own computer the browser window is visible (needed for the owner to sign in to a site); `ATLAS_TASKS_HEADLESS=1` hides it.
 
 The error text in `ai/atlas.ts` says "Start it with ./atlas models". The `./atlas` script has no `models` command
 today; use `pnpm models`.
@@ -84,7 +84,7 @@ psql "$DATABASE_URL" -c "select seq, decision, risk, decision_reason, page_url, 
 |---|---|---|
 | `queued` and no heartbeat in the last 45 s | No runner is alive (`tasksRunnerOnline`, `tasks/store.ts`) | Start the runner. Check the model service too |
 | `waiting_for_input` | Atlas asked a question a required field needs | Answer on the task page |
-| `waiting_for_login` (`control = takeover`) | A password, code or CAPTCHA: the owner's to enter | Sign in in the visible browser (`ATLAS_TASKS_HEADED=1`), then resume. A hosted runner has no live view yet, so this cannot be finished there |
+| `waiting_for_login` (`control = takeover`) | A password, code or CAPTCHA: the owner's to enter | Sign in in the visible browser (shown by default on your own computer), then resume. A hosted runner has no live view yet, so this cannot be finished there |
 | `waiting_for_approval` | One exact action waits for a yes | Approve or refuse on the task page. Unanswered for 15 minutes, it ends as "prepared": nothing was sent |
 | `running` with `lease_until` long past | The runner died | Do nothing by hand. A running runner marks it `blocked` after the lease is 2 minutes stale (`reapLostTasks`). Atlas never replays steps. Start a new task when ready |
 | `blocked` | Refused several steps, looped, lost its browser, or waited too long. `status_reason` says which | Read the reason and the steps. Start a new task if it still makes sense |

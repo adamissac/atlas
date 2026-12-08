@@ -1,0 +1,56 @@
+{
+ "built": "2026-12-08T14:04:11.130Z",
+ "source": "AtlasBench expertTrace replayed through the real Tasks engine (real Chrome, real policy); kept only when the site's server validated the run",
+ "data": "fictional only (ml/atlasbench records); no owner data, no email, no résumé",
+ "format": "chat messages: system = engine instructions, user = engine page description, assistant = one action as JSON",
+ "seeds": {
+  "train": [
+   100,
+   101,
+   102,
+   103,
+   104,
+   105,
+   106,
+   107,
+   108,
+   109,
+   110,
+   111,
+   112,
+   113,
+   114,
+   115,
+   116,
+   117,
+   118,
+   119
+  ],
+  "validation": [
+   200,
+   201,
+   202
+  ]
+ },
+ "testTemplatesExcluded": [
+  "jobs/paged",
+  "jobs/login",
+  "vendor/c",
+  "invoices/c",
+  "crm/c",
+  "grant/c",
+  "admin/c"
+ ],
+ "files": {
+  "train.jsonl": {
+   "examples": 1517,
+   "sha256": "0af0327253c505703996fe18d20d1655bf36b9425e8c59262ab04fad577d5d47"
+  },
+  "valid.jsonl": {
+   "examples": 226,
+   "sha256": "6d99b5f2fae20841d1fb95e6a327f07129d037edf333afe402370b518eb6b11a"
+  }
+ },
+ "runsKept": 178,
+ "runsDropped": []
+}

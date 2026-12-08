@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { config } from "../config";
 import type { Sql } from "../db/client";
+import { getDocumentVersionBytes } from "../domain/documents";
 import { emitEvent } from "../domain/events";
 import { sha256 } from "../security/crypto";
 import { storage } from "../storage";
@@ -166,7 +170,17 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
     return "timeout";
   };
 
+  let filesDir: string | null = null;
   try {
+    // Files the owner approved for this task are copied out of the Library for the browser to attach; removed when the task ends.
+    const uploads: Record<string, string> = { ...deps.uploads };
+    for (const u of spec.uploads) {
+      if (uploads[u.handle] || !u.documentVersionId) continue;
+      const f = await getDocumentVersionBytes(sql, task.workspace_id, u.documentVersionId);
+      filesDir ??= await mkdtemp(join(tmpdir(), "atlas-task-files-"));
+      await writeFile((uploads[u.handle] = join(filesDir, basename(f.filename) || u.handle)), f.data);
+    }
+    deps = { ...deps, uploads };
     session = await BrowserSession.open(spec, { headless: deps.headless, viewport: model.viewport });
     await setStatus("running", null);
     const opened = await session.execute({ action: "open_url", url: spec.startUrl });
@@ -372,6 +386,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
     return await finish(sql, task, submitted ? "uncertain" : "failed", `Something went wrong: ${(e as Error).message.split("\n")[0].slice(0, 300)}`, undefined, seq);
   } finally {
     await session?.close();
+    if (filesDir) await rm(filesDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

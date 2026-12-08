@@ -33,6 +33,8 @@ if (!health.ok) throw new Error(health.detail);
 const sql = createSql(DB, 4);
 setDb(sql);
 await migrate(sql);
+// This database is for these runs only: anything left waiting from an earlier run must not be picked up in place of a benchmark task.
+await sql`update tasks set status = 'cancelled', control = 'cancel', finished_at = now() where status = 'queued'`;
 const [ws] = await sql<{ id: string }[]>`insert into workspaces (name) values ('AtlasBench eval') returning id`;
 
 const bench = createBench({ slowMs: 300 });
@@ -60,6 +62,7 @@ for (const family of families) for (const template of TEMPLATES[family]) for (co
   }, 500);
   const started = Date.now();
   const claimed = await claimTask(sql, "eval");
+  if (claimed?.id !== taskId) throw new Error("another task was waiting in this database; the run would not be the benchmark task");
   let status = "error";
   try {
     // A login wait would sit until the budget ends: the owner never signs in here, so stop the run when it gets there.

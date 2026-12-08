@@ -55,7 +55,7 @@ Security headers (`X-Frame-Options: DENY`, `nosniff`, strict referrer policy, re
 
 Tasks lets a model drive a real browser for the owner. This section says what is defended, by what, and what is not.
 Written 2026-12-08 against the working tree of `feature/atlas-intelligence-tasks`. **State: local demo on fictional
-data.** Tests named below are in `packages/core/test/tasks.test.ts`. "NOT IMPLEMENTED" means no code does it; a
+data.** Tests named below are in `packages/core/test/tasks.test.ts` unless another file is named. "NOT IMPLEMENTED" means no code does it; a
 Dockerfile that has never been built does not count as a control.
 
 ### What is being protected
@@ -76,7 +76,7 @@ Dockerfile that has never been built does not count as a control.
 | Page content (text, labels, links, scripts) | **Hostile** | Any site can say anything. Only visible text reaches the model, marked as untrusted (`scanPage`, `buildInput`) |
 | Screenshots | **Hostile content, private data** | Pictures of a hostile page; may show the owner's facts. Stored privately. In the visual mode being added (`tasks/visual.ts`) they go to the model, so they are an injection path too |
 | Downloads | **Hostile** | Refused outright today |
-| Site redirects, pop-ups, dialogs | **Hostile** | Pop-ups closed, dialogs dismissed. **Redirects are followed unchecked** (below) |
+| Site redirects, pop-ups, dialogs | **Hostile** | Pop-ups closed, dialogs dismissed. Each redirect hop is checked before it is followed (row 8a, with one gap) |
 
 ### Threats from the mandate's "Sandbox security" paragraph, one by one
 
@@ -84,18 +84,18 @@ Dockerfile that has never been built does not count as a control.
 |---|---|---|---|---|
 | 1 | Isolated browser process or container per tenant and per sensitive run | One new Chromium process and a fresh context per task, closed at the end (`BrowserSession.open` / `close`, `tasks/browser.ts`); the runner is its own process (`services/browser-worker/run.mts`) | None for isolation | Process only. **Per-tenant or per-run container: NOT IMPLEMENTED.** `claimTask` takes any workspace's task; `services/browser-worker/Dockerfile` is untested |
 | 2 | Non-root | Locally the runner is the owner's own macOS user: not root, but with that user's whole home folder | None | **NOT IMPLEMENTED** as a control. `USER pwuser` exists only in the untested Dockerfile |
-| 3 | seccomp / browser sandbox | None. `chromium.launch` does not set `chromiumSandbox`, and Playwright's default is `false` | None | **NOT IMPLEMENTED.** The seccomp profile is only referenced by the untested compose file |
+| 3 | seccomp / browser sandbox | `chromium.launch({ chromiumSandbox: true })` in `BrowserSession.open` (`tasks/browser.ts`): Chromium's own sandbox is on | Every real-Chrome test runs with it on; none asserts it | Sandbox: on (since 2026-12-08). **seccomp: NOT IMPLEMENTED**; the profile is only referenced by the untested compose file |
 | 4 | Resource and time quotas | Time and steps: `budget.maxSteps` (≤ 200) and `budget.maxMinutes` (≤ 120) in `TaskSpecZ`, enforced in `runTask`; per-action timeouts in `execute`; repeat detection (`loopKey`) | None dedicated (budgets are only set by tests) | Time and steps: implemented, untested. **Memory, CPU, process limits: NOT IMPLEMENTED** (compose file only) |
 | 5 | Ephemeral filesystem | Playwright's throwaway profile per launch; nothing is saved from the browser except Atlas's own screenshots | None | Implemented by default behaviour, untested. Read-only root + tmpfs: untested compose only |
 | 6 | No host credentials | The task's browser starts with no cookies, storage or permissions (`newContext`) | None | **NOT IMPLEMENTED** for the runner: it holds `DATABASE_URL`, the encryption key and the storage key in the same OS user (or container) as the browser |
 | 7 | No private network, metadata or local admin access | `checkUrl` (`tasks/policy.ts`) and `BrowserSession.refuse` (`tasks/browser.ts`): no loopback (except a dev task that asks, never when hosted), no private, link-local or metadata address, no `.internal` / `.local` names | "never private, internal or metadata addresses, even if a task lists them"; "this computer's test sites only in development, and never on a hosted Atlas"; "a hostile plan is refused step by step: metadata address, off-site page, password, made-up action; no data leaves" | Implemented in the app for requests the page or model starts directly. **Network-layer block: NOT IMPLEMENTED** (firewall rules are documentation in `services/browser-worker/README.md`) |
-| 8a | Deny SSRF through redirects | None. The route handler is not called for redirect hops | None. Checked by hand 2026-12-08 (Chrome, playwright-core 1.65.2, two local servers): a 302 from an allowed address to another address was followed and the second server received the request | **NOT IMPLEMENTED. Known bypass** of rows 7 and 9. Nothing re-checks the page's address after navigation either, so a task can keep filling a page it was redirected to |
+| 8a | Deny SSRF through redirects | The route handler fetches each request with redirects off and checks every hop with the same `refuse` rules before the browser may follow (`BrowserSession.open`, `tasks/browser.ts`) | `tasks-hardening.test.ts`: "a redirect to an address the task may not use is not followed: the other server gets no request" | Implemented 2026-12-08. **Gap:** a form post that carries a file (`multipart/form-data`) goes straight through, because the browser does not give the file's bytes to the check; a redirect answering it is not checked. A 307/308 that repeats a POST arrives as a GET |
 | 8b | Deny DNS rebinding | `refuse` resolves each name once and refuses if any address is private | None | Partial. The browser resolves again itself when it connects, so a name that changes its answer between the check and the connection is **not** stopped |
 | 8c | Private IPv4 and IPv6 | `isPrivateAddress` (`research/verify.ts`): RFC 1918, loopback, link-local, CGNAT, multicast, `::1`, `fc00::/7`, `fe80::/10`, IPv4-mapped, NAT64 | "never private, internal or metadata addresses…" (covers `10.`, `192.168.`, `169.254.`, `::1`, `fd00::1`) | Implemented for literal addresses |
 | 9 | Restricted egress | Top-level navigation only to the task's sites, https only (`checkUrl`). Sub-resources may load from any public host | "only the task's own sites, over https"; "refuses links off the task's sites, choices that don't exist, switched-off buttons, unknown elements and stale pages" | Navigation: implemented. **Egress allow-list for everything else: NOT IMPLEMENTED** |
-| 10 | Download size and type limits | Every download is refused: `acceptDownloads: false` and the `download` handler cancels | None | Stricter than a limit, but untested |
+| 10 | Download size and type limits | A download is kept as bytes only, 25 MB at most, under a cleaned name, with its SHA-256, in private storage (`BrowserSession.keep`, `collect` in `tasks/agent.ts`); larger ones are refused | `tasks-hardening.test.ts`: "a file the site sends is kept as bytes with a safe name, not opened" | Size limit: yes. **Type limits: NOT IMPLEMENTED** |
 | 11 | Scan artifacts | None. Screenshots get a SHA-256 and a private storage key (`record`, `tasks/agent.ts`) | None | **NOT IMPLEMENTED** |
-| 12 | No execution of downloaded code | No downloads; the only code run in a page is Atlas's fixed `scanPage` / `refAt`; the action list has no shell, script or key-press action | "a model can only ask for the listed actions" | Implemented |
+| 12 | No execution of downloaded code | Downloads are never opened, previewed or run by Atlas; the owner gets them only as an attachment download (`/api/tasks/[id]/file/[sha]`, `Content-Disposition: attachment`, `nosniff`, CSP `sandbox`); the only code run in a page is Atlas's fixed `scanPage` / `refAt`; the action list has no shell, script or key-press action | "a model can only ask for the listed actions" | Implemented |
 | 13 | Cookies and storage state encrypted in an owner-scoped vault, if opted in | Nothing is kept: the session dies with the task | None | **Vault: NOT IMPLEMENTED.** (Safe default: no saved logins at all) |
 | 14 | No raw credentials or session tokens in model context, screenshots, logs or training data | Password values are never read (`scanPage`), password fields are masked in screenshots (`observe`, `png`), cookies are never read, credential-looking fields pause for the owner (`CREDENTIAL` in `decide`) | "passwords and codes are the owner's, whatever the model proposes"; "putting the cursor in a field sends nothing; in a password field it is still the owner's" | Partial. A one-time code, card number or SSN typed into a plain text box **is** read into the observation and shown in screenshots. Masking has no test. No training data exists |
 | 15 | Login by the user through live takeover | `request_login` and credential fields set `waiting_for_login` and `control = takeover`; Atlas stops acting and looking until the owner resumes (`runTask`) | Policy part only (same two tests as row 14) | Works only with a visible browser on the owner's machine. **Hosted live takeover: NOT IMPLEMENTED** |
@@ -113,9 +113,8 @@ Dockerfile that has never been built does not count as a control.
 
 ### NOT IMPLEMENTED, in one list
 
-Per-tenant or per-run containers · non-root runner as a control · Chromium sandbox and seccomp · memory/CPU/process
-limits · runner secrets kept away from the browser · network-layer egress and metadata block · **redirect checking
-(known bypass)** · protection against DNS answers that change after the check · sub-resource egress allow-list ·
+Per-tenant or per-run containers · non-root runner as a control · seccomp · memory/CPU/process
+limits · runner secrets kept away from the browser · network-layer egress and metadata block · redirect checking for file-upload posts · download type limits · protection against DNS answers that change after the check · sub-resource egress allow-list ·
 artifact scanning · cookie/storage vault · hosted live view, takeover and signed URLs · masking of sensitive
 non-password inputs · cross-account checks · per-form fact minimization · visual-attack tests. The container files
 in `services/` and `deploy/` address several of these on paper and are **untested**.

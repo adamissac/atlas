@@ -20,6 +20,10 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
   const sql = core.db();
   const [t] = await sql<core.TaskRow[]>`select * from tasks where id = ${id} and workspace_id = ${s.workspaceId}`;
   if (!t) notFound();
+  const kids = await sql<(Pick<core.TaskRow, "id" | "status" | "status_reason"> & { start_url: string; approval: Approval | null })[]>`select c.id, c.status, c.status_reason, c.spec->>'startUrl' as start_url,
+      (select jsonb_build_object('id', a.id, 'summary', a.summary, 'expires_at', a.expires_at) from task_approvals a where a.task_id = c.id and a.status = 'pending' and a.expires_at > now() order by a.created_at desc limit 1) as approval
+    from tasks c where c.parent_id = ${id} and c.workspace_id = ${s.workspaceId} order by c.created_at`;
+  if (kids.length) return <Batch t={t} kids={kids} />;
   const [steps, [approval]] = await Promise.all([
     sql<Step[]>`select seq, page_url, proposal, risk, decision, decision_reason, receipt, screenshot_key is not null as has_shot, created_at,
         coalesce(receipt->>'target', null) as target from task_steps where task_id = ${id} and workspace_id = ${s.workspaceId} order by seq`,
@@ -82,6 +86,17 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
             </Card>
           )}
           {t.result?.receipt && <Notice tone="ok" title="What the site said">{t.result.receipt}</Notice>}
+          {(t.result?.downloads?.length ?? 0) > 0 && (
+            <Card>
+              <CardHeader title="Files the site sent" sub="Atlas kept them without opening them. Open a file only if you trust the site it came from." />
+              <ul>{t.result!.downloads!.map((f) => (
+                <li key={f.sha256} className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-[13px] last:border-0">
+                  <a href={`/api/tasks/${id}/file/${f.sha256}`} className="min-w-0 truncate text-accent hover:underline">{f.name}</a>
+                  <span className="whitespace-nowrap text-xs text-muted">{f.size < 1024 ? `${f.size} bytes` : `${Math.round(f.size / 1024)} KB`}</span>
+                </li>
+              ))}</ul>
+            </Card>
+          )}
           {v && (
             <Card>
               <CardHeader title="Checked on the page" sub={v.outcome === "verified" ? "Every value Atlas entered was read back from the page and matches." : v.outcome === "partial" ? "Some values are in place. See what is missing." : "Nothing could be confirmed on the page."} />
@@ -132,6 +147,53 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
             </dl>
           </details>
         </div>
+      </div>
+    </>
+  );
+}
+
+type Kid = Pick<core.TaskRow, "id" | "status" | "status_reason"> & { start_url: string; approval: Approval | null };
+
+/** Several links started together. One place to see each one's state and to give or refuse each OK, one at a time. */
+function Batch({ t, kids }: { t: core.TaskRow; kids: Kid[] }) {
+  const over = kids.every((k) => core.TASK_FINAL.includes(k.status));
+  const waiting = kids.filter((k) => k.approval);
+  return (
+    <>
+      <PageHeader title={t.goal.length > 90 ? `${t.goal.slice(0, 90)}…` : t.goal} crumb={<Link href="/tasks" className="hover:text-fg">Tasks</Link>}
+        sub={`${kids.length} links · ${kids.filter((k) => core.TASK_FINAL.includes(k.status)).length} finished${waiting.length ? ` · ${waiting.length} waiting for your OK` : ""}`}
+        actions={!over && <ActionButton action={taskControlAction} hidden={{ taskId: t.id, op: "cancel" }} variant="danger" confirm="Cancel every task in this group that is not finished?">Cancel all</ActionButton>} />
+      <div className="space-y-4">
+        {waiting.map((k) => (
+          <Card key={k.id} className="border-warn/40">
+            <CardHeader title={`${host(k.start_url)}: OK to press "${k.approval!.summary.target}"?`} sub={`${k.approval!.summary.why} This OK is for exactly what is listed here, and lapses ${ago(new Date(k.approval!.expires_at))}.`} />
+            <Table>
+              <thead><tr><th className={th}>Field</th><th className={th}>What will be sent</th></tr></thead>
+              <tbody>{k.approval!.summary.payload.map((p) => <tr key={p.field}><td className={td}>{p.field}</td><td className={td}>{p.value}</td></tr>)}</tbody>
+            </Table>
+            <div className="flex flex-wrap items-center gap-2 p-4">
+              <ActionButton action={taskApprovalAction} hidden={{ approvalId: k.approval!.id, decision: "approve" }} variant="primary">Yes, press it</ActionButton>
+              <ActionButton action={taskApprovalAction} hidden={{ approvalId: k.approval!.id, decision: "reject" }}>No, don't send</ActionButton>
+              <Link href={`/tasks/${k.id}`} className="text-xs text-muted hover:text-fg">See the page first</Link>
+            </div>
+          </Card>
+        ))}
+        <Card>
+          <CardHeader title="Each link" sub="Every one runs by itself and waits for its own OK. Nothing is sent for one because you said yes to another." />
+          <ul>
+            {kids.map((k) => (
+              <li key={k.id} className="border-b border-line last:border-0">
+                <Link href={`/tasks/${k.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-panel-2">
+                  <span className="min-w-0 flex-1 basis-64">
+                    <span className="block truncate text-sm font-medium">{host(k.start_url)}</span>
+                    <span className="block truncate text-xs text-muted">{k.status_reason ?? k.start_url}</span>
+                  </span>
+                  <Badge tone={TASK_STATE[k.status].tone}>{TASK_STATE[k.status].label}</Badge>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
       </div>
     </>
   );

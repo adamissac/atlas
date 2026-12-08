@@ -11,7 +11,7 @@ has never been built or started. What was checked without Docker is listed at th
 ```bash
 DATABASE_URL=postgres://$USER@localhost:5432/atlas_tasks_dev pnpm tasks:worker          # keep running
 DATABASE_URL=postgres://$USER@localhost:5432/atlas_tasks_dev pnpm tasks:worker --once   # drain the queue, exit
-ATLAS_TASKS_HEADED=1 ...                                                               # show the browser window
+ATLAS_TASKS_HEADLESS=1 ...                                                             # hide the browser window (it is visible by default on your own computer)
 ```
 
 Always give `DATABASE_URL` explicitly. Without it the runner reads the repo's `.env`, which on the owner's Mac points

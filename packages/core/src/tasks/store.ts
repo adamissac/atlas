@@ -22,6 +22,21 @@ export async function createTask(sql: Sql, t: { workspaceId: string; userId?: st
   return row.id;
 }
 
+/**
+ * Several tasks from one request (the same goal on several links). The parent row only groups them: it is never run
+ * (control stays "pause"), and what it shows is worked out from its children. Each child runs, asks and waits for its own OK.
+ */
+export async function createTaskBatch(sql: Sql, t: { workspaceId: string; userId?: string | null; specs: unknown[] }) {
+  if (t.specs.length < 2 || t.specs.length > 20) throw new Error("A batch is 2 to 20 links.");
+  return sql.begin(async (tx) => {
+    const first = TaskSpecZ.parse(t.specs[0]);
+    const [parent] = await tx<{ id: string }[]>`insert into tasks (workspace_id, user_id, goal, spec, control)
+      values (${t.workspaceId}, ${t.userId ?? null}, ${first.goal}, ${tx.json(first as never)}, 'pause') returning id`;
+    for (const spec of t.specs) await createTask(tx as unknown as Sql, { workspaceId: t.workspaceId, userId: t.userId, parentId: parent.id, spec });
+    return parent.id;
+  });
+}
+
 /** Take the oldest waiting task. The lease token only grows, so an older runner can be told apart from the current one. */
 export async function claimTask(sql: Sql, owner: string, leaseSeconds = 120): Promise<TaskRow | null> {
   const [row] = await sql<TaskRow[]>`update tasks set status = 'planning', lease_owner = ${owner}, lease_token = lease_token + 1,
@@ -37,6 +52,8 @@ export async function controlTask(sql: Sql, workspaceId: string, taskId: string,
       finished_at = case when ${control} = 'cancel' and status = 'queued' then now() else finished_at end
     where id = ${taskId} and workspace_id = ${workspaceId} and status not in ('cancelled','completed','failed') returning status`;
   if (row) await audit(sql, { workspaceId, userId, action: `task.${control}`, entity: "task", entityId: taskId });
+  // Cancelling a batch cancels every task in it that is not over.
+  if (row && control === "cancel") for (const c of await sql<{ id: string }[]>`select id from tasks where parent_id = ${taskId} and workspace_id = ${workspaceId}`) await controlTask(sql, workspaceId, c.id, "cancel", userId);
   return !!row;
 }
 

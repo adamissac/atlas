@@ -11,15 +11,20 @@ const done = (ok: string): ActionState => ({ ok, at: Date.now() });
 const fail = (error: string): ActionState => ({ error, at: Date.now() });
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
-/** A task from one sentence and one link. Atlas prepares only; anything sent to the site waits for the owner's OK. */
+/** A task from one sentence and one link (or several links: one task each, grouped). Atlas prepares only; anything sent to a site waits for the owner's OK. */
 export async function createTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const ctx = await requireSession();
-  const goal = s(fd, "goal"), link = s(fd, "link");
+  const goal = s(fd, "goal"), links = s(fd, "link").split(/\s+/).filter(Boolean);
   if (goal.length < 5) return fail("Say what you'd like done.");
-  let url: URL;
-  try { url = new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`); } catch { return fail("Add the link to the page Atlas should start from."); }
+  if (!links.length) return fail("Add the link to the page Atlas should start from.");
+  if (links.length > 20) return fail("That is more than 20 links. Start them in smaller groups.");
+  const urls: URL[] = [];
+  for (const link of links) { try { urls.push(new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`)); } catch { return fail(`"${link.slice(0, 80)}" is not a link.`); } }
   const sql = db();
-  const loopback = /^(localhost|127\.0\.0\.1)$/.test(url.hostname);
+  // Files the owner ticked, by their current version in Library. Only those can ever be attached, and each attaching waits for an OK.
+  const picked = new Set(fd.getAll("file").map(String));
+  const uploads = (await core.listDocuments(sql, ctx.workspaceId)).filter((d) => picked.has(d.version_id)).slice(0, 10)
+    .map((d, i) => ({ handle: `file${i + 1}`, name: String(d.filename), documentVersionId: String(d.version_id), sha256: String(d.sha256) }));
   // Only what the owner confirmed and did not mark private, picked for this request (the same memory Outreach uses).
   const memory = await core.retrieveMemory(sql, ctx.workspaceId, { focus: goal, facts: 40, examples: 0 });
   const facts = memory.facts.filter((f) => f.kind === "fact" && f.value.length <= 300).map((f) => ({ key: f.id, label: f.label || f.section, value: f.value, source: "Library" }));
@@ -28,7 +33,8 @@ export async function createTaskAction(_: ActionState, fd: FormData): Promise<Ac
     // The model picked on the form, else the browser model from Settings › Intelligence. Neither set: as before (the task's own default).
     const pick = s(fd, "model") || (await core.getIntelligence(sql, ctx.workspaceId))?.browser;
     const model = pick ? { model: { provider: "atlas", model: core.atlasPick(pick).id } } : {};
-    id = await core.createTask(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, spec: { goal, startUrl: url.toString(), allowedDomains: [url.hostname], allowLoopback: loopback && !core.config.isHosted, facts, ...model } });
+    const specs = urls.map((url) => ({ goal, startUrl: url.toString(), allowedDomains: [url.hostname], allowLoopback: /^(localhost|127\.0\.0\.1)$/.test(url.hostname) && !core.config.isHosted, facts, uploads, ...model }));
+    id = specs.length === 1 ? await core.createTask(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, spec: specs[0] }) : await core.createTaskBatch(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, specs });
   } catch (e) { return fail((e as Error).message); }
   revalidatePath("/tasks", "layout");
   redirect(`/tasks/${id}`);

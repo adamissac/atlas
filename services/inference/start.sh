@@ -20,4 +20,7 @@ for pin in $PINS; do
 done
 first="${PINS%% *}"
 # Offline: the server can only load what was pinned above, and sends nothing out.
-HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 exec .venv/bin/python -m mlx_vlm.server --host 127.0.0.1 --port "$PORT" --model "${first%@*}"
+# ATLAS_ADAPTER: a folder with a LoRA adapter Atlas trained (ml/train/train.sh), applied on top of the pinned base model.
+ADAPTER="${ATLAS_ADAPTER:-}"
+[ -z "$ADAPTER" ] || case "$ADAPTER" in /*) ;; *) ADAPTER="$OLDPWD/$ADAPTER" ;; esac
+HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 exec .venv/bin/python -m mlx_vlm.server --host 127.0.0.1 --port "$PORT" --model "${first%@*}" ${ADAPTER:+--adapter-path "$ADAPTER"}
