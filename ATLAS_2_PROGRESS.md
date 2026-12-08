@@ -156,7 +156,7 @@ n = 8 runs on one form family. This is a smoke result, not a benchmark; no succe
 
 ## Tests
 
-`pnpm test`: **508 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
+`pnpm test`: **509 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
 `pnpm e2e` pass. Task files: `tasks.test.ts` (rules + engine with a scripted stand-in for the model), `visual.test.ts`,
 `tasks-hardening.test.ts` (redirects, downloads), `tasks-isolation.test.ts`, `tasks-product.test.ts` (batch, Library
 upload), `atlasbench.test.ts`, `intelligence.test.ts`, `atlas-research.test.ts`. Tests with a stand-in say so; numbers
@@ -166,7 +166,7 @@ from the real model are only in `EVAL_REPORT.md`.
 
 | # | Case | State |
 |---|---|---|
-| 1 | Built-in models, Codex disconnected | Inference, Tasks and research on academic sources: done. A grounded outreach draft to a found person: **blocked** (no search key, so no address) |
+| 1 | Built-in models, Codex disconnected | Inference, Tasks, research on academic sources and one standalone email (it invents a compliment; `EVAL_REPORT.md`): done. A grounded outreach draft to a found person: **blocked** (no search key, so no address) |
 | 2 | Model choice in Settings | **Done** |
 | 3 | Outreach regression | All earlier tests and `pnpm e2e` pass. Writing compared by a person: **not done** |
 | 4 | Messy prompt → Tasks, real browser, receipts | **Done locally** |

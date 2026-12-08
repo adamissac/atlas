@@ -69,6 +69,8 @@ export function extractJson(text: string): unknown {
 
 export type AtlasImage = { mime: "image/png" | "image/jpeg"; base64: string };
 
+const CUT_OFF = "The model's answer was cut off before it finished.";
+
 export class AtlasProvider implements AIProvider {
   readonly id = "atlas" as const;
   /** `search`: the search services research may use (default: what the owner configured; none means no research). */
@@ -97,7 +99,7 @@ export class AtlasProvider implements AIProvider {
       if (!r.ok) return { ok: false, detail: `Atlas's model service answered ${r.status}.` };
       return { ok: true, detail: "Atlas's model service is running.", models: ATLAS_MODELS.map((m) => m.id) };
     } catch (e) {
-      return { ok: false, detail: `Atlas's model service is not running at ${this.baseUrl} (${redact((e as Error).message)}). Start it with ./atlas models.` };
+      return { ok: false, detail: `Atlas's model service is not running at ${this.baseUrl} (${redact((e as Error).message)}). Start it with pnpm models.` };
     }
   }
 
@@ -109,8 +111,16 @@ export class AtlasProvider implements AIProvider {
     return runResearch(req, { providers, fetchPage: this.o.fetchPage, ask: (o) => this.chat({ ...o, model: req.model, signal: req.signal, webSearch: false }) });
   }
 
-  /** One model turn: no network beyond Atlas's own model service. */
+  /** A small model sometimes repeats one phrase until it is cut off. At temperature 0 the same prompt loops again, so the one retry is sampled. */
   private async chat(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number; temperature?: number }): Promise<ExecuteResult> {
+    try { return await this.turn(req); } catch (e) {
+      if (!(e instanceof AIProviderError && e.message === CUT_OFF) || req.temperature !== undefined) throw e;
+      return this.turn({ ...req, temperature: 0.7 });
+    }
+  }
+
+  /** One model turn: no network beyond Atlas's own model service. */
+  private async turn(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number; temperature?: number }): Promise<ExecuteResult> {
     const model = atlasModel(req.model);
     const started = Date.now();
     const user = req.images?.length
@@ -129,7 +139,7 @@ export class AtlasProvider implements AIProvider {
       });
     } catch (e) {
       if (req.signal?.aborted) throw new AIProviderError("Stopped.", "aborted");
-      throw new AIProviderError(`Atlas's model service did not answer (${redact((e as Error).message)}). Is it running? ./atlas models`, "unavailable");
+      throw new AIProviderError(`Atlas's model service did not answer (${redact((e as Error).message)}). Is it running? pnpm models`, "unavailable");
     }
     if (!res.ok) throw new AIProviderError(`Atlas's model service answered ${res.status}: ${redact((await res.text()).slice(0, 300))}`, res.status === 429 ? "rate_limit" : "unavailable");
     const body = (await res.json()) as { model?: string; choices?: { finish_reason?: string; message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number } };
@@ -137,7 +147,7 @@ export class AtlasProvider implements AIProvider {
     const u = body.usage;
     let output: unknown;
     try { output = extractJson(rawText); } catch (e) {
-      if (body.choices?.[0]?.finish_reason === "length") throw new AIProviderError("The model's answer was cut off before it finished.", "bad_output");
+      if (body.choices?.[0]?.finish_reason === "length") throw new AIProviderError(CUT_OFF, "bad_output");
       throw e;
     }
     return {

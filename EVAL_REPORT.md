@@ -108,12 +108,29 @@ invented an e-mail address for every person in one run (Atlas now blanks any add
 loops on a phrase (one retry recovers), and never chose to open a page. Academic indexes hold no e-mail addresses, so a
 whole Outreach project cannot finish on Atlas's own models yet.
 
+## One email written by Atlas's own model
+
+`scripts/eval-atlas-writing.mts`: ChatGPT not connected, Settings › Intelligence on Atlas Fast, a fictional sender with
+four facts, a fictional professor whose lab page "studies tactile sensing for robot grasping of deformable objects".
+Nothing is saved as a draft; nothing can be sent. Three runs.
+
+- **The first attempt failed** in all three: after a good body the model repeated one line in a list field until it
+  was cut off at 1,200 tokens. The provider now asks once more with sampling (tested). With that in place (one run)
+  the second attempt returned; 17.6 s in all.
+- **The email it wrote** is short, polite, and uses all four sender facts correctly. It also **invents**: "I was
+  struck by your approach to handling the variability in object deformation during grasp" (the source says no such
+  thing) and "I'm currently exploring how to apply these skills to more complex dexterous tasks" (not a fact about the
+  sender). ChatGPT-plan writing was not run on the same request, so there is no comparison.
+
+One finished run of one request is an anecdote. It is enough to say: do not let this model write outreach without a person
+reading every sentence, which Atlas already requires (no email leaves without approval).
+
 ## Not measured
 
 - Any real website. Any real application, payment or account.
 - Hosted speed and cost (nothing was provisioned; see `docs/atlas2/HOSTING_COSTS.md` for list prices).
 - The larger model (Qwen3.5-9B: pinned, not downloaded).
-- Writing quality of Outreach emails on an Atlas model, rated by a person.
+- Writing quality of Outreach emails on an Atlas model beyond the one request above; no side-by-side with ChatGPT.
 - More than 3 seeds per template; confidence intervals. With 3 runs per template, a difference of one or two tasks
   means nothing.
 - Load: many tasks at once, long runs, restarts under load.

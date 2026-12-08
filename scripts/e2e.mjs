@@ -401,7 +401,7 @@ async function main() {
   ok(Number(q(`select count(*) from outbox_jobs where draft_id = '${oneOff}'`)) === 0, "writing it must not send it");
   await page.goto(`${URL_}/approvals?draft=${oneOff}`);
   await main.getByText("Email · No project").first().waitFor();
-  await main.getByText("sam.rivera@example.edu").first().waitFor();
+  await main.getByText("sam.rivera@example.edu").filter({ visible: true }).first().waitFor();
   page.once("dialog", (d) => d.accept());
   await main.getByRole("button", { name: "Send…" }).click();
   for (let i = 0; i < 60 && q(`select status from email_drafts where id = '${oneOff}'`) !== "sent"; i++) await page.waitForTimeout(500);

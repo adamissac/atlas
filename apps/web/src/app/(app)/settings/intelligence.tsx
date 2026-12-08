@@ -36,7 +36,7 @@ export async function Intelligence({ workspaceId, chatgptConnected }: { workspac
             </label>
           ))}
         </fieldset>
-        {!atlasOn && <p className="text-xs text-muted">Atlas&apos;s model service is not running on this computer. Start it with ./atlas models.</p>}
+        {!atlasOn && <p className="text-xs text-muted">Atlas&apos;s model service is not running on this computer. Start it with pnpm models.</p>}
         {!webSearch && (
           <Notice tone="warn">Atlas&apos;s own models can&apos;t search the web yet. With an Atlas option, writing emails works; research, and Ask Atlas when it may need to look something up, stop with a plain message.</Notice>
         )}

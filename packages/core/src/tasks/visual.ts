@@ -302,7 +302,7 @@ export class FaraTaskModel implements TaskModel {
       });
     } catch (e) {
       if (req.signal?.aborted) throw new AIProviderError("Stopped.", "aborted");
-      throw new AIProviderError(`Atlas's model service did not answer (${redact((e as Error).message)}). Is it running? ./atlas models`, "unavailable");
+      throw new AIProviderError(`Atlas's model service did not answer (${redact((e as Error).message)}). Is it running? pnpm models`, "unavailable");
     }
     if (!res.ok) throw new AIProviderError(`Atlas's model service answered ${res.status}: ${redact((await res.text()).slice(0, 300))}`, res.status === 429 ? "rate_limit" : "unavailable");
     const body = (await res.json()) as { choices?: { message?: { content?: string | null; reasoning?: string | null } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };

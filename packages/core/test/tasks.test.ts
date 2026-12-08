@@ -138,6 +138,28 @@ describe("atlas models: the built-in provider", () => {
     expect((await p.validateConnection()).ok).toBe(false);
     await expect(p.execute({ instructions: "", input: "", schema: {}, schemaName: "x", webSearch: false, model: "gpt-9" })).rejects.toThrow(/not an Atlas model/);
   });
+  it("asks once more, sampled, when an answer is cut off in a loop; a second cut-off is an error", async () => {
+    const { createServer } = await import("node:http");
+    const temps: number[] = [];
+    let good = true;
+    const srv = createServer((req, res) => {
+      let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+        temps.push(JSON.parse(b).temperature);
+        const cut = temps.length === 1 || !good;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ choices: [{ finish_reason: cut ? "length" : "stop", message: { content: cut ? '{"a": ["x", "x", "x' : '{"a": []}' } }] }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const p = new AtlasProvider({ baseUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1` });
+    const req = { instructions: "", input: "", schema: {}, schemaName: "x", webSearch: false };
+    expect((await p.execute(req)).output).toEqual({ a: [] });
+    expect(temps).toEqual([0, 0.7]);
+    good = false;
+    await expect(p.execute(req)).rejects.toThrow(/cut off/);
+    expect(temps).toHaveLength(4);
+    srv.close();
+  });
 });
 
 /**

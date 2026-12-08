@@ -31,9 +31,6 @@ Each command is marked **[ran]** (run on the owner's Mac that day, result as des
 The runner and the web app must share `DATABASE_URL` and `ATLAS_STORAGE_DIR`, or screenshots will not show.
 On your own computer the browser window is visible (needed for the owner to sign in to a site); `ATLAS_TASKS_HEADLESS=1` hides it.
 
-The error text in `ai/atlas.ts` says "Start it with ./atlas models". The `./atlas` script has no `models` command
-today; use `pnpm models`.
-
 ## Tests
 
 ```bash

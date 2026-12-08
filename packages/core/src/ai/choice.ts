@@ -65,7 +65,7 @@ export async function resolveGeneral(sql: Db, workspaceId: string): Promise<{ pr
   }
   const m = atlasPick(c.general);
   if (!(await new AtlasProvider().validateConnection()).ok)
-    throw new AIProviderError(`You chose ${c.general === "auto" ? "Auto (Atlas's own models)" : m.label} in Settings › Intelligence, and Atlas's model service isn't running. Start it with ./atlas models. ${NOT_SWITCHED}`, "unavailable");
+    throw new AIProviderError(`You chose ${c.general === "auto" ? "Auto (Atlas's own models)" : m.label} in Settings › Intelligence, and Atlas's model service isn't running. Start it with pnpm models. ${NOT_SWITCHED}`, "unavailable");
   return { providerId: "atlas", model: m.id, label: m.label };
 }
 
