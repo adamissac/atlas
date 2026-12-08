@@ -252,3 +252,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   stage model on purpose (no second copy in SQL); B20 timings cover the size.
 - 2026-12-08 · B05: years and units are checked where they are said ("40 percent here, but the source has 40 ms").
   Author vs lab still open. Fixed a typing error in stage.test.ts. Tests 365.
+- 2026-12-08 · CI caught a timing flake in the budget race test (a call settling to its real, lower cost made room
+  for a 4th; spending never passed the budget). The test now holds calls until all are decided, and a new test checks
+  the real rule: spending never passes the budget.
