@@ -5,7 +5,7 @@ import { emitEvent } from "../domain/events";
 import { CodexLocalProvider } from "./codex";
 import { OpenAIResponsesProvider } from "./openai";
 import { SimulatedProvider } from "./simulated";
-import type { AIProvider, ProviderId } from "./types";
+import { AIProviderError, type AIProvider, type ProviderId } from "./types";
 
 const g = globalThis as unknown as { __atlasSimProvider?: SimulatedProvider };
 export function simulatedProvider() {
@@ -63,4 +63,14 @@ export function chatGPTStatus(conns: { provider: string; status: string; config?
   const cli = conns.find((c) => c.provider === "codex_local");
   const cliOk = cli?.status === "connected" && cli.config?.authMode === "ChatGPT";
   return { status: cliOk ? "connected" : cli?.status === "connected" ? "error" : cli?.status ?? "unverified", via: cli ? ("codex_cli" as const) : null, email: undefined };
+}
+
+/**
+ * The AI for work outside any project (Ask Atlas there, a standalone email). There is no project budget to hold a paid key
+ * to, and Atlas never moves to paid AI on its own, so it is the ChatGPT plan only (or the simulated provider in tests).
+ */
+export async function noProjectProviderId(sql: Db, workspaceId: string, what = "Ask Atlas"): Promise<ProviderId> {
+  if (chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected") return "codex_local";
+  if (config.simulatedProviders) return "simulated";
+  throw new AIProviderError(`${what} works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.`, "unavailable");
 }

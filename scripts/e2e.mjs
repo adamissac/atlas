@@ -290,6 +290,28 @@ async function main() {
   await main.locator("li", { hasText: "call the landlord" }).getByRole("button", { name: "Done" }).click();
   await main.getByText("call the landlord").first().waitFor({ state: "detached" });
 
+  say("Home box: a one-off email needs no project, is reviewed like any other, and goes out only on Send");
+  const projectsNow = Number(q(`select count(*) from projects`));
+  await page.goto(URL_);
+  await main.locator("textarea").fill("write a thank-you email to my ta sam.rivera@example.edu");
+  await main.getByRole("button", { name: "Continue" }).click();
+  const written = () => q(`select count(*) from assistant_actions where type = 'write_email' and status = 'done'`) !== "0";
+  for (let i = 0; i < 120 && !written(); i++) await page.waitForTimeout(1000); // the worker may still be busy with the research project
+  ok(written(), "Ask Atlas should write the one-off email");
+  await askPanel.getByText(/Saved for your approval/).first().waitFor({ timeout: 30000 });
+  ok(Number(q(`select count(*) from projects`)) === projectsNow, "a one-off email must not make a project");
+  const oneOff = q(`select id from email_drafts where kind = 'direct' and project_id is null order by created_at desc limit 1`);
+  ok(/^[0-9a-f-]{36}$/.test(oneOff), "expected a standalone email");
+  ok(Number(q(`select count(*) from outbox_jobs where draft_id = '${oneOff}'`)) === 0, "writing it must not send it");
+  await page.goto(`${URL_}/approvals?draft=${oneOff}`);
+  await main.getByText("Email · No project").first().waitFor();
+  await main.getByText("sam.rivera@example.edu").first().waitFor();
+  page.once("dialog", (d) => d.accept());
+  await main.getByRole("button", { name: "Send…" }).click();
+  for (let i = 0; i < 60 && q(`select status from email_drafts where id = '${oneOff}'`) !== "sent"; i++) await page.waitForTimeout(500);
+  ok(q(`select status from email_drafts where id = '${oneOff}'`) === "sent", "Send should send the one-off email (simulated mailbox)");
+  ok(q(`select project_id is null from sent_messages where draft_id = '${oneOff}'`) === "t", "it should be recorded as sent, with no project");
+
   say("send without asking is paused: no switch, and the setting stays off");
   ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should be off");
   await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);

@@ -163,6 +163,12 @@ export function AskAtlas({ projects, onClose }: { projects: Project[]; onClose: 
     void load(ac.signal);
     return () => ac.abort();
   }, [load]);
+  // Something was just asked from elsewhere (the Home box) while the panel was already open: show it and wait for the answer.
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener("atlas:ask", again);
+    return () => window.removeEventListener("atlas:ask", again);
+  }, [load]);
   // Poll only while an answer is on its way, or a project started here is working (slower: research takes minutes).
   useEffect(() => {
     if (!waiting && !following) return;

@@ -147,8 +147,11 @@ export class SimulatedProvider implements AIProvider {
       const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
       const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, when: null, repeat: null, ...extra });
       const focus = last.match(/focus (?:more )?on (.+?)(?:\s+and\s+(?:don'?t|never)\b.*)?$/i);
+      const oneOff = last.match(/^(?:write|email|send) (?:a |an )?(.*?)(?:email |note )?to (?:[^@\s]+ ){0,3}([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i);
       const actions =
-        focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
+        oneOff ? [act("write_email", `Thank you so much for your help this week. It made a real difference.`, { to: oneOff[2], subject: "Thank you" })]
+        : /^reply\b/i.test(last) ? [act("draft_reply", "Thanks for your note. Thursday afternoon works well for me.")]
+        : focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
         : /\b(nicer|keep the question)\b/i.test(last) && !/all (the )?(unsent|drafts)/i.test(last) ? [act("revise_draft", last)] // an edit to this email, "dont mention" and all
         : /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]

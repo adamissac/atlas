@@ -24,6 +24,7 @@ export const MIGRATIONS = [
   "0021_one_reply_per_question.sql",
   "0022_mail_checks.sql",
   "0023_events_by_run.sql",
+  "0024_standalone_email.sql",
 ] as const;
 
 /** The newest migration this code needs. */

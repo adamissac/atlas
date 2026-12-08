@@ -163,3 +163,8 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-03 (cloud session 01F3dz8P): Owner decided Atlas is single-user on their Mac. Reverted the Supabase Auth
   commit (d4f73df). Local /setup + password login is back. Tests 115/115, lint, build pass. Next: verify the install
   on the owner's Mac and fix whatever doesn't work there.
+
+- 2026-12-08 (cloud session 01F3dz8P): B15 done with the owner's OK. Migration 0024 lets an email stand without a project:
+  replies in any conversation, and one-off emails from Ask Atlas (`write_email`). Approval, outbox, mailbox, do-not-contact
+  and pause rules unchanged; the ChatGPT plan only outside projects. Fixed: Home-box requests now show in an open Ask Atlas
+  panel. Tests 293, e2e and smoke pass. Supabase gets 0024 before the code merges.

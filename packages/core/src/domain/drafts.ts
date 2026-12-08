@@ -10,6 +10,9 @@ import { audit, emitEvent } from "./events";
 import { isValidEmail, normalizeEmail } from "./normalize";
 import { assertTransition, DraftTransitions } from "./state";
 
+/** initial: outreach a project writes. direct: a one-off email the owner asked for by name, with or without a project. */
+export type DraftKind = "initial" | "follow_up" | "reply" | "intro" | "direct";
+
 export interface Check { name: string; status: "pass" | "warn" | "fail"; detail: string }
 export interface Validation { passed: boolean; checks: Check[]; validated_at: string }
 
@@ -42,7 +45,7 @@ export function validateDraftContent(input: {
   referenceTitles: string[];
   targetLength?: string;
   duplicate?: DuplicateCheck;
-  kind: "initial" | "follow_up" | "reply" | "intro";
+  kind: DraftKind;
   /** Profile facts the AI says it used. Omit for emails a person wrote. */
   senderFacts?: string[];
   /** Everything Atlas knows about the user (facts and document text). With it, each used fact is checked against the record. */
@@ -143,13 +146,14 @@ export function validateDraftContent(input: {
 export class DuplicateDraftError extends Error {}
 
 /**
- * Create an initial-outreach draft. The partial unique index guarantees that two workers (or two projects)
- * can never both hold a live initial draft for the same address.
+ * Create a draft. For initial outreach, the partial unique index guarantees that two workers (or two projects) can never
+ * both hold a live initial draft for the same address. A draft without a project (a reply, or a one-off the owner asked
+ * for) names its own mailbox in accountId; a reply always goes from its conversation's mailbox.
  */
 export async function createDraft(
   sql: Sql,
   d: {
-    workspaceId: string; projectId: string; contactId: string | null; kind: "initial" | "follow_up" | "reply" | "intro";
+    workspaceId: string; projectId: string | null; contactId: string | null; kind: DraftKind; accountId?: string | null;
     to: string; subject: string; body: string; attachments: { version_id: string; filename: string; mime_type: string; sha256: string }[];
     validation: Validation; rationale?: string; supportingClaimIds?: string[]; promptVersion?: number; generatedBy: "ai" | "user"; replyToThreadId?: string | null; introForContactId?: string | null;
   },
@@ -157,8 +161,8 @@ export async function createDraft(
   await assertOutreachAllowed(sql, { workspaceId: d.workspaceId, projectId: d.projectId, email: d.to, contactId: d.contactId });
   try {
     return await sql.begin(async (tx) => {
-      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id, intro_for_contact_id)
-        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}, ${d.introForContactId ?? null}) returning id`;
+      const [draft] = await tx`insert into email_drafts (workspace_id, project_id, contact_id, kind, status, recipient_email_normalized, reply_to_thread_id, intro_for_contact_id, account_id)
+        values (${d.workspaceId}, ${d.projectId}, ${d.contactId}, ${d.kind}, 'pending_approval', ${normalizeEmail(d.to)}, ${d.replyToThreadId ?? null}, ${d.introForContactId ?? null}, ${d.accountId ?? null}) returning id`;
       const hash = contentHash({ to: d.to, subject: d.subject, body: d.body, attachmentShas: d.attachments.map((a) => a.sha256), attachmentNames: d.attachments.map((a) => a.filename) });
       const [v] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
         values (${draft.id}, 1, ${d.to}, ${d.subject}, ${d.body}, ${hash}, ${tx.json(d.validation as never)}, ${d.rationale ?? null},
@@ -167,7 +171,7 @@ export async function createDraft(
         await tx`insert into draft_attachments (draft_version_id, document_version_id, filename, mime_type, sha256)
           values (${v.id}, ${a.version_id}, ${a.filename}, ${a.mime_type}, ${a.sha256})`;
       }
-      await emitEvent(tx, { workspaceId: d.workspaceId, projectId: d.projectId, type: "draft.created", message: `Personalized ${d.kind.replace("_", "-")} draft created for ${d.to}`, metadata: { draftId: draft.id, validation_passed: d.validation.passed } });
+      await emitEvent(tx, { workspaceId: d.workspaceId, projectId: d.projectId, type: "draft.created", message: d.projectId ? `Personalized ${d.kind.replace("_", "-")} draft created for ${d.to}` : `Email to ${d.to} written, waiting for your OK`, metadata: { draftId: draft.id, validation_passed: d.validation.passed } });
       return { draftId: draft.id as string, versionId: v.id as string };
     });
   } catch (e) {
@@ -179,8 +183,8 @@ export async function createDraft(
 }
 
 export async function getDraft(sql: Db, workspaceId: string, draftId: string) {
-  const [d] = await sql`select d.*, p.title as project_title, p.email_config, c.full_name as contact_name, o.name as organization
-    from email_drafts d join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
+  const [d] = await sql`select d.*, p.title as project_title, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config, c.full_name as contact_name, o.name as organization
+    from email_drafts d left join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
     where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
   if (!d) throw new Error("Draft not found");
   const versions = await sql`select * from draft_versions where draft_id = ${draftId} order by version desc`;
@@ -189,7 +193,7 @@ export async function getDraft(sql: Db, workspaceId: string, draftId: string) {
   const approvals = await sql`select * from email_approvals where draft_id = ${draftId} order by created_at desc`;
   const claims = current.supporting_claim_ids?.length
     ? await sql`select * from research_claims where id in ${sql(current.supporting_claim_ids)}`
-    : d.contact_id ? await sql`select * from research_claims where contact_id = ${d.contact_id} and project_id = ${d.project_id} order by retrieved_at desc limit 20` : [];
+    : d.contact_id && d.project_id ? await sql`select * from research_claims where contact_id = ${d.contact_id} and project_id = ${d.project_id} order by retrieved_at desc limit 20` : [];
   const outbox = await sql`select * from outbox_jobs where draft_id = ${draftId} order by created_at desc`;
   return { draft: d, current, versions, attachments, approvals, claims, outbox };
 }
@@ -199,7 +203,7 @@ export async function listDrafts(sql: Db, workspaceId: string, opts: { projectId
       c.full_name as contact_name, o.name as organization,
       (select count(*)::int from draft_attachments a where a.draft_version_id = v.id) as attachment_count
     from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
-    join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
+    left join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
     where d.workspace_id = ${workspaceId}
       ${opts.projectId ? sql`and d.project_id = ${opts.projectId}` : sql``}
       ${opts.status?.length ? sql`and d.status in ${sql(opts.status)}` : sql``}

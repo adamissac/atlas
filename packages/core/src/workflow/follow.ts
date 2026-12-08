@@ -76,17 +76,23 @@ export function checkState(validation: unknown): { checked: boolean; passed: boo
 /**
  * Send pressed on one email (review screen or chat). The person saw version `version`; that exact version is approved
  * (refused if it changed) and handed to the outbox, with every usual check: limits, do-not-contact, duplicates, pause.
- * It goes out from the mailbox that owns the conversation (replies) or the one chosen for the project; `accountId`, when
+ * It goes out from the mailbox that owns the conversation (replies), the one chosen for the project, or a standalone
+ * email's own; `accountId`, when
  * given, must be that same mailbox.
  */
 export async function sendThisVersion(sql: Sql, workspaceId: string, userId: string, draftId: string, version: number, accountId?: string) {
-  const [d] = await sql`select d.status, d.current_version, d.reply_to_thread_id, p.email_config->>'account_id' as project_account,
+  const [d] = await sql`select d.status, d.current_version, d.reply_to_thread_id, d.project_id, coalesce(p.email_config->>'account_id', d.account_id::text) as project_account,
       (select t.account_id from email_threads t where t.id = d.reply_to_thread_id and t.workspace_id = d.workspace_id) as thread_account
-    from email_drafts d join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
+    from email_drafts d left join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
   if (!d) throw new Error("That email is gone.");
   if (d.current_version !== version) throw new Error("This email changed since you saw it. Look at the new version first.");
-  const account = d.reply_to_thread_id ? d.thread_account : d.project_account;
-  if (!account) throw new Error("Pick which mailbox this project sends from (open the project, Settings), then press Send again.");
+  let account = d.reply_to_thread_id ? d.thread_account : d.project_account;
+  if (!account && !d.project_id && !d.reply_to_thread_id && accountId) {
+    // An email outside any project with no mailbox yet: it goes from the mailbox shown on screen, which is now bound to it.
+    const [a] = await sql`select id from email_accounts where id = ${accountId} and workspace_id = ${workspaceId} and status = 'connected'`;
+    if (a) { await sql`update email_drafts set account_id = ${a.id} where id = ${draftId} and workspace_id = ${workspaceId} and account_id is null`; account = a.id; }
+  }
+  if (!account) throw new Error(d.project_id ? "Pick which mailbox this project sends from (open the project, Settings), then press Send again." : "Connect a Gmail mailbox first (Settings › Mailboxes), then press Send again.");
   if (accountId && accountId !== account) throw new Error("This email goes out from a different mailbox than the one shown. Reload and look again.");
   if (d.status === "pending_approval") await approveDraft(sql, workspaceId, userId, draftId, version);
   else if (d.status !== "approved") throw new Error(`That email is already ${String(d.status).replace(/_/g, " ")}.`);

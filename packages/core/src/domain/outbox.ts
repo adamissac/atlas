@@ -14,14 +14,16 @@ import { type EmailProvider, type MailboxDraft, ProviderError } from "../email/t
 export const MAX_AUTO_RECONCILE_ATTEMPTS = 12;
 /** Checks for an ambiguous mailbox-draft create before handing it to the user (about 5 minutes with the worker's 60 s retry). */
 export const MAX_DRAFT_RECONCILE_ATTEMPTS = 6;
+/** Most emails outside any project (replies, one-offs) that can go out in 24 hours. */
+export const STANDALONE_DAILY_LIMIT = 25;
 
-/** Replies belong to the original mailbox; initial outreach belongs to the project's selected mailbox. */
-async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_to_thread_id?: string | null; email_config?: { account_id?: string } | null }, accountId: string) {
+/** Replies belong to the original mailbox; other emails belong to the project's selected mailbox, or a standalone email's own. */
+async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_to_thread_id?: string | null; project_id?: string | null; email_config?: { account_id?: string } | null }, accountId: string) {
   if (draft.reply_to_thread_id) {
     const [thread] = await sql`select account_id from email_threads where id = ${draft.reply_to_thread_id} and workspace_id = ${workspaceId}`;
     if (!thread || thread.account_id !== accountId) throw new Error("Use the mailbox that owns this conversation.");
   } else if (draft.email_config?.account_id && draft.email_config.account_id !== accountId) {
-    throw new Error("Use the email account selected for this project.");
+    throw new Error(draft.project_id ? "Use the email account selected for this project." : "Use the mailbox chosen for this email.");
   }
 }
 
@@ -31,9 +33,12 @@ async function assertDraftAccount(sql: Db, workspaceId: string, draft: { reply_t
  */
 export async function requestSend(sql: Sql, workspaceId: string, userId: string, draftId: string, accountId: string, opts: { expectedVersion?: number } = {}) {
   return sql.begin(async (tx) => {
-    const [d] = await tx`select d.*, p.email_config, p.execution_config from email_drafts d join projects p on p.id = d.project_id
-      where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d, p`;
+    const [d] = await tx`select d.*, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config, p.execution_config from email_drafts d left join projects p on p.id = d.project_id
+      where d.id = ${draftId} and d.workspace_id = ${workspaceId} for update of d`;
     if (!d) throw new Error("Draft not found");
+    // Sends are counted against a daily limit: serialize them per project, or per workspace for standalone emails.
+    if (d.project_id) await tx`select 1 from projects where id = ${d.project_id} for update`;
+    else await tx`select pg_advisory_xact_lock(hashtext(${`atlas-standalone-send:${workspaceId}`}))`;
     // The person pressed Send on one version. If the email changed in between (an edit in another tab, a rewrite that
     // just finished), nothing is queued: they look at the new version first.
     if (opts.expectedVersion !== undefined && d.current_version !== opts.expectedVersion) throw new Error("This email changed since you saw it. Look at the new version first.");
@@ -42,13 +47,22 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
     if (!approval) throw new Error("No valid approval for the current version. Re-approve the draft.");
     const [cur] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id, forSend: true });
-    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, email_config: d.email_config }, accountId);
+    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, project_id: d.project_id, email_config: d.email_config }, accountId);
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error(`Sending account ${account.email} is ${account.status}.`);
-    const limit = Number(d.email_config?.daily_send_limit ?? 10);
-    const [{ n }] = await tx`select count(*)::int as n from sent_messages where project_id = ${d.project_id} and source = 'atlas' and sent_at > now() - interval '24 hours'`;
-    const [{ q }] = await tx`select count(*)::int as q from outbox_jobs o join email_drafts e on e.id = o.draft_id where e.project_id = ${d.project_id} and o.action = 'send' and o.status in ('pending','in_progress','uncertain')`;
-    if (n + q >= limit) throw new Error(`Daily sending limit for this project (${limit}) reached.`);
+    if (d.project_id) {
+      const limit = Number(d.email_config?.daily_send_limit ?? 10);
+      const [{ n }] = await tx`select count(*)::int as n from sent_messages where project_id = ${d.project_id} and source = 'atlas' and sent_at > now() - interval '24 hours'`;
+      const [{ q }] = await tx`select count(*)::int as q from outbox_jobs o join email_drafts e on e.id = o.draft_id where e.project_id = ${d.project_id} and o.action = 'send' and o.status in ('pending','in_progress','uncertain')`;
+      if (n + q >= limit) throw new Error(`Daily sending limit for this project (${limit}) reached.`);
+    } else {
+      // Emails outside any project are ones the owner asked for one at a time; a daily cap still stops a runaway.
+      const [{ n }] = await tx`select count(*)::int as n from sent_messages s join email_drafts e on e.id = s.draft_id
+        where s.workspace_id = ${workspaceId} and e.project_id is null and s.source = 'atlas' and s.sent_at > now() - interval '24 hours'`;
+      const [{ q }] = await tx`select count(*)::int as q from outbox_jobs o join email_drafts e on e.id = o.draft_id
+        where o.workspace_id = ${workspaceId} and e.project_id is null and o.action = 'send' and o.status in ('pending','in_progress','uncertain')`;
+      if (n + q >= STANDALONE_DAILY_LIMIT) throw new Error(`Daily limit for emails outside a project (${STANDALONE_DAILY_LIMIT}) reached.`);
+    }
     const [v] = await tx`select id from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     // A version can only be re-submitted after the user confirmed an earlier uncertain attempt was NOT sent.
     const prior = await tx`select status, resolution from outbox_jobs where draft_version_id = ${v.id} and action = 'send'`;
@@ -69,9 +83,9 @@ export async function requestSend(sql: Sql, workspaceId: string, userId: string,
 /** Save the current version as a mailbox draft (never sends). Does not require approval. */
 export async function requestProviderDraft(sql: Sql, workspaceId: string, draftId: string, accountId: string) {
   return sql.begin(async (tx) => {
-    const [d] = await tx`select d.*, p.email_config from email_drafts d join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
+    const [d] = await tx`select d.*, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config from email_drafts d left join projects p on p.id = d.project_id where d.id = ${draftId} and d.workspace_id = ${workspaceId}`;
     if (!d) throw new Error("Draft not found");
-    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, email_config: d.email_config }, accountId);
+    await assertDraftAccount(tx, workspaceId, { reply_to_thread_id: d.reply_to_thread_id, project_id: d.project_id, email_config: d.email_config }, accountId);
     const account = await getEmailAccount(tx, workspaceId, accountId);
     if (account.status !== "connected") throw new Error("Selected email account is not connected.");
     const [cv] = await tx`select to_email from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
@@ -91,8 +105,8 @@ export async function requestProviderDraft(sql: Sql, workspaceId: string, draftI
 }
 
 async function loadOutgoing(sql: Db, o: Record<string, any>) {
-  const [v] = await sql`select v.*, d.workspace_id, d.project_id, d.contact_id, d.kind, d.reply_to_thread_id, p.email_config, p.execution_config
-    from draft_versions v join email_drafts d on d.id = v.draft_id join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
+  const [v] = await sql`select v.*, d.workspace_id, d.project_id, d.contact_id, d.kind, d.reply_to_thread_id, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config, p.execution_config
+    from draft_versions v join email_drafts d on d.id = v.draft_id left join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
   const atts = await sql`select * from draft_attachments where draft_version_id = ${v.id}`;
   const attachments = [];
   for (const a of atts) {
@@ -118,7 +132,7 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
     values (${o.workspace_id}, ${v.project_id}, ${v.contact_id}, ${o.draft_id}, ${account.id}, ${normalizeEmail(v.to_email)}, ${v.subject}, ${res.messageId}, ${res.threadId}, ${o.rfc_message_id}, 'atlas')
     on conflict do nothing`;
   await sql`update email_drafts set status = 'sent', updated_at = now() where id = ${o.draft_id}`;
-  if (v.contact_id) {
+  if (v.contact_id && v.project_id) {
     await sql`update project_contacts set status = 'sent', next_action = 'Await reply', updated_at = now() where project_id = ${v.project_id} and contact_id = ${v.contact_id}`;
   }
   // Link the provider thread to the project deterministically, so replies land in the right project inbox.
@@ -126,9 +140,9 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
     const [t] = await sql`insert into email_threads (workspace_id, account_id, provider_thread_id, subject, last_message_at)
       values (${o.workspace_id}, ${account.id}, ${res.threadId}, ${v.subject}, now())
       on conflict (account_id, provider_thread_id) do update set last_message_at = now() returning id`;
-    await sql`insert into thread_project_links (thread_id, project_id, source) values (${t.id}, ${v.project_id}, 'provider_thread') on conflict do nothing`;
+    if (v.project_id) await sql`insert into thread_project_links (thread_id, project_id, source) values (${t.id}, ${v.project_id}, 'provider_thread') on conflict do nothing`;
   }
-  if (v.kind === "initial") {
+  if (v.kind === "initial" && v.project_id) {
     const days = Number(v.email_config?.follow_up_days ?? 0);
     if (days > 0) {
       await sql`insert into follow_up_tasks (workspace_id, project_id, contact_id, original_draft_id, due_at)
@@ -144,7 +158,7 @@ async function recordSent(sql: Db, o: Record<string, any>, v: Record<string, any
 
 async function mailboxBlock(sql: Db, o: Row, account: Row): Promise<string | null> {
   if (account.status !== "connected") return `${account.email} is ${account.status === "reauth_required" ? "signed out (reconnect it in Integrations)" : account.status}`;
-  const [d] = await sql`select d.reply_to_thread_id, p.email_config from email_drafts d join projects p on p.id = d.project_id where d.id = ${o.draft_id}`;
+  const [d] = await sql`select d.reply_to_thread_id, d.project_id, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config from email_drafts d left join projects p on p.id = d.project_id where d.id = ${o.draft_id}`;
   try {
     await assertDraftAccount(sql, o.workspace_id, d ?? {}, o.email_account_id);
   } catch (e) {
@@ -398,8 +412,8 @@ export async function resolveUncertainSend(sql: Sql, workspaceId: string, userId
   await sql.begin(async (tx) => {
     const [o] = await tx`select * from outbox_jobs where id = ${outboxId} and status = 'uncertain' for update`;
     if (!o) throw new Error("This send was already resolved.");
-    const [v] = await tx`select v.*, d.project_id, d.contact_id, d.kind, p.email_config from draft_versions v join email_drafts d on d.id = v.draft_id
-      join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
+    const [v] = await tx`select v.*, d.project_id, d.contact_id, d.kind, coalesce(p.email_config, jsonb_strip_nulls(jsonb_build_object('account_id', d.account_id))) as email_config from draft_versions v join email_drafts d on d.id = v.draft_id
+      left join projects p on p.id = d.project_id where v.id = ${o.draft_version_id}`;
     if (resolution === "confirmed_sent") {
       await recordSent(tx, o, v, account, found ?? { messageId: null, threadId: null });
     } else {

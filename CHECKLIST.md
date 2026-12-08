@@ -172,5 +172,5 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Send bound to the version and mailbox on screen; unchecked emails can't be sent; rewrites never overwrite newer edits | Done | Unit tests |
 | Emails follow their purpose (research position, discussion, job, networking, other); signature exactly once | Done | Unit tests. Real-model quality unrated |
 | Project overview: ready, sent, replied first; understanding and activity folded | Done | Screenshots before/after |
-| Standalone email and replies without a project | No | Needs a reviewed migration (see EMAIL_UX_PROGRESS.md) |
+| Standalone email and replies without a project | Yes | Migration 0024. A reply in a conversation no project owns, and a one-off email asked for in chat ("write a thank-you to my TA sam@…"), are saved for approval with no project. Same approval, outbox, mailbox, do-not-contact and pause rules. Uses the ChatGPT plan only (no paid AI outside a project). Tests: `standalone.test.ts`, e2e stage |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |

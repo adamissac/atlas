@@ -53,7 +53,7 @@ const PURPOSE_GUIDE: Record<EmailPurpose, string> = {
  * ask and the shape, never the honesty rules. No rigid paragraph order: a paper-first opening and a who-I-am-first
  * opening are both fine. Ordinary courtesy (greeting, thanks) may read like any other email; the substance may not.
  */
-export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intro"; purpose?: EmailPurpose | "" } = {}) {
+export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intro" | "direct"; purpose?: EmailPurpose | "" } = {}) {
   const kind = o.kind ?? "initial";
   const common = `HOW TO WRITE THE EMAIL
 - Write as this user, to this one person. Specific and genuine beats polished and generic.
@@ -67,6 +67,11 @@ export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intr
 REPLY
 - Answer what they actually wrote, directly and warmly. Match their length and register; a short message gets a short answer.
 - Do not bring in papers or research they did not raise. One clear next step if one is needed.`;
+  if (kind === "direct") return `${common}
+ONE-OFF EMAIL (the user asked for this one email: a thank-you, an extension, a question, a note to someone they know)
+- Do exactly what they asked, in their voice. Usually short; fit the length to the purpose.
+- No research, papers or background about the user unless they asked for it or it is the point of the email.
+- One clear ask if there is one. Nothing they did not ask to say.`;
   if (kind === "follow_up") return `${common}
 FOLLOW-UP
 - A short, polite nudge in the same conversation (usually 40-100 words). Refer to the earlier email in a phrase; never repeat it.
@@ -84,8 +89,9 @@ ${PURPOSE_GUIDE[o.purpose || "other"]}`;
 export const EMAIL_RULES = emailGuide();
 
 /** The signature an email ends with: the project's, else the profile's, else the sender's name. One place decides it. */
-export function resolveSignature(project: { email_config: { signature?: string; sender_name?: string } }, profile: { signature?: string | null; full_name?: string | null }) {
-  return (project.email_config.signature || profile.signature || project.email_config.sender_name || profile.full_name || "").trim();
+export function resolveSignature(project: { email_config: { signature?: string; sender_name?: string } } | null, profile: { signature?: string | null; full_name?: string | null }) {
+  const c = project?.email_config ?? {};
+  return (c.signature || profile.signature || c.sender_name || profile.full_name || "").trim();
 }
 
 const SIGN_OFF = /^(best( regards| wishes)?|kind regards|warm regards|warmest regards|warmly|regards|sincerely|yours sincerely|cheers|all the best|many thanks|thanks|best,?)[,.!]?$/i;
@@ -114,6 +120,28 @@ export function signOff(body: string, signature: string, o: { kind?: string } = 
 const DOC_LIMIT = 12_000;
 const TOTAL_DOC_LIMIT = 30_000;
 const FOCUSED_DOC_LIMIT = 4_000;
+
+/**
+ * What an email outside any project is written from: the user's profile, the memory that fits the task (general rules only,
+ * no project's), what never to mention and the emails they approved as examples. Confirmed, non-private facts only, as with
+ * assembleContext. No documents: a one-off email does not quote the user's files.
+ */
+export async function standaloneContext(sql: Db, workspaceId: string, focus: string) {
+  const profile = await getAgentProfileContext(sql, workspaceId);
+  const memory = await retrieveMemory(sql, workspaceId, { projectId: null, focus });
+  const sections: { title: string; body: string }[] = [];
+  const facts = memory.facts.map((f) => (f.value.replace(/\s+/g, " ").startsWith(f.label) ? `[${f.section}] ${f.value}` : `[${f.section}] ${f.label}: ${f.value}`));
+  sections.push({ title: "USER PROFILE (the only source of truth about the user)", body: [profile.full_name && `Name: ${profile.full_name}`, profile.headline && `Headline: ${profile.headline}`, ...facts].filter(Boolean).join("\n") || "(empty)" });
+  const prefs = memory.rules.filter((r) => r.kind !== "exclusion");
+  if (prefs.length || profile.writing_preferences) sections.push({ title: "USER PREFERENCES (follow them)", body: [...prefs.map((r) => `- ${r.value}`), profile.writing_preferences && `- ${profile.writing_preferences}`].filter(Boolean).join("\n") });
+  const never = memory.rules.filter((r) => r.kind === "exclusion").map((r) => r.value);
+  if (never.length) sections.push({ title: "NEVER MENTION", body: never.map((n) => `- ${n}`).join("\n") });
+  if (memory.examples.length) sections.push({ title: "EMAILS THE USER APPROVED BEFORE (match the voice, length and directness; never reuse their sentences, facts or recipient details)", body: memory.examples.map((e) => `--- ${e.label} ---\n${e.value.slice(0, 1800)}`).join("\n\n") });
+  return {
+    profile, sections, text: sections.map((x) => `## ${x.title}\n${x.body}`).join("\n\n"),
+    used: { facts: [profile.full_name, profile.headline, ...facts].filter(Boolean) as string[], never, examples: memory.examples.map((e) => e.value) },
+  };
+}
 
 export interface AssembledContext {
   project: ProjectRow;

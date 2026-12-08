@@ -61,7 +61,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                     <li key={d.id}>
                       <Link href={`/approvals?view=${view}&draft=${d.id}`} aria-current={d.id === selected ? "true" : undefined} className={cn("block px-4 py-3 hover:bg-panel-2", d.id === selected && "@4xl:bg-panel-2")}>
                         <div className="flex items-center justify-between gap-2"><span className="truncate text-[13px] font-medium">{d.contact_name ?? d.to_email}</span><Badge tone={tone}>{txt}</Badge></div>
-                        <div className="truncate text-xs text-muted">{d.project_title} · {ago(d.updated_at)}</div>
+                        <div className="truncate text-xs text-muted">{d.project_title ?? "No project"} · {ago(d.updated_at)}</div>
                       </Link>
                     </li>
                   );
