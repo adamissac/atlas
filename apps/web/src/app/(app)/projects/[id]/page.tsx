@@ -39,7 +39,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       (select count(*)::int from email_drafts where project_id = ${id} and status in ('pending_approval','approved')) as pending,
       (select count(*)::int from project_contacts where project_id = ${id} and status = 'existing_relationship') as prior,
       (select count(*)::int from sent_messages where project_id = ${id} and source = 'atlas') as sent,
-      (select count(distinct m.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id where l.project_id = ${id} and m.direction = 'inbound') as replies,
+      (select count(distinct m.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id where l.project_id = ${id} and m.direction = 'inbound'
+        and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')) as replies,
       (select count(*)::int from research_items where project_id = ${id} and kind in ('finding','opportunity') and coalesce(user_status, '') <> 'dismissed') as results,
       (select count(*)::int from research_items where project_id = ${id} and kind in ('finding','opportunity') and verification_status = 'verified') as verified_results,
       (select count(*)::int from research_items where project_id = ${id} and kind = 'opportunity' and user_status = 'applied') as applied,
@@ -115,7 +116,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
       left join contacts c on c.id = d.contact_id left join organizations o on o.id = c.organization_id
       where d.workspace_id = ${ws} and d.project_id = ${p.id} and d.status in ('pending_approval','approved') order by d.created_at desc limit 6`,
     sql`select t.id, t.subject, coalesce(c.full_name, m.from_name) as from_name, m.from_email, m.classification, m.sent_at from thread_project_links l join email_threads t on t.id = l.thread_id
-      join lateral (select from_name, from_email, classification, sent_at from email_messages where thread_id = t.id and direction = 'inbound' order by sent_at desc limit 1) m on true
+      join lateral (select from_name, from_email, classification, sent_at from email_messages m where m.thread_id = t.id and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure') order by m.sent_at desc limit 1) m on true
       left join lateral (select c.full_name from contact_email_addresses a join contacts c on c.id = a.contact_id where a.workspace_id = ${ws} and a.email_normalized = lower(m.from_email) limit 1) c on true
       where l.project_id = ${p.id} and t.workspace_id = ${ws} order by m.sent_at desc limit 4`,
   ]) : [[], []];

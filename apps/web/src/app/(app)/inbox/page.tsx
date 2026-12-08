@@ -31,7 +31,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
     where t.workspace_id = ${s.workspaceId}
       ${sp.project ? sql`and exists (select 1 from thread_project_links l where l.thread_id = t.id and l.project_id = ${sp.project})` : sql``}
       ${filter === "unread" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.is_unread)` : sql``}
-      ${filter === "replies" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.direction = 'inbound')` : sql``}
+      ${filter === "replies" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure'))` : sql``}
       ${filter === "positive" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ${sql(core.POSITIVE)})` : sql``}
       ${filter === "meetings" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ('meeting_invitation','interview_invitation'))` : sql``}
       ${filter === "review" ? sql`and t.needs_review` : sql``}
