@@ -455,6 +455,22 @@ describe("B04 a light first pass, a closer look only where it pays", () => {
   });
 });
 
+describe("B05 their lab's paper is not their paper", () => {
+  it("the writer is told it's the lab's work, and isn't handed it as theirs", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([{ ...cand("Lab Head", "Georgia Institute of Technology", "head@gatech.edu"), publications: [] }]));
+    ai.people["Lab Head"] = { research_interests: ["robot learning"], publications: [{ title: "Students Wrote This", url: "https://arxiv.org/abs/0000.00003", year: 2025, venue: null, summary: "s" }], claims: [], alignment_rationale: "fits" };
+    const labOnly: Verifier = { ...allVerified, publication: async () => ({ status: "partially_verified", labOnly: true, detail: "their lab's work" }) };
+    await startProject(sql, ws, p);
+    await runStep(p, ai, labOnly);
+    const input = ai.calls.find((c) => c.schema === "personalized_email")!.input;
+    expect(input).toMatch(/FROM THEIR LAB OR GROUP[^\n]*never "your paper"\):\n- Students Wrote This/);
+    expect(input).not.toMatch(/PAPER_TITLE: Students Wrote This/);
+    expect(input).toMatch(/No specific paper, post or product of theirs could be verified/);
+  });
+});
+
 describe("F10 failed candidates resume without rediscovery", () => {
   it("a generation failure keeps the candidate and retries only the drafting stage", async () => {
     const p = await newProject();

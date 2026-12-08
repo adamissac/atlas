@@ -11,7 +11,7 @@ import { support } from "../domain/quality";
  * own claims are never taken as verification.
  */
 
-export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean; /** publications: whether the summary's content is on the cited page */ summarySupported?: boolean; /** people: which of the claimed interests appear on the profile page */ interestsOnPage?: string[] };
+export type VerificationResult = { status: "verified" | "partially_verified" | "unverified"; detail: string; /** the page could not be loaded; worth retrying later */ unreachable?: boolean; /** publications: whether the summary's content is on the cited page */ summarySupported?: boolean; /** people: which of the claimed interests appear on the profile page */ interestsOnPage?: string[]; /** publications: the title is on the page and so is the person, but not as its author (likely their lab's work) */ labOnly?: boolean };
 
 const MAX_BYTES = 2_000_000;
 const CACHE_MAX = 200;
@@ -230,6 +230,10 @@ export async function verifyEmailOnPage(email: string, url: string | null, profi
 }
 
 /** Publication verification: the cited page must show the paper's title and the person's last name. */
+/** How far around a title its author line is looked for, in characters of page text. */
+const AUTHOR_BEFORE = 300;
+const AUTHOR_AFTER = 600;
+
 export async function verifyPublication(p: { title: string; url: string; summary?: string }, authorName: string): Promise<VerificationResult> {
   const page = await fetchPublicPage(p.url);
   if (!page.text) return { status: "unverified", detail: `Could not open (${page.error}).` };
@@ -237,15 +241,21 @@ export async function verifyPublication(p: { title: string; url: string; summary
   const title = pageText(p.title).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   const flat = text.replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ");
   const head = title.split(" ").slice(0, 8).join(" ");
-  const titleFound = !!head && flat.includes(head);
-  const author = textMentionsPerson(text, authorName);
-  if (titleFound && (author.full || author.lastOnly)) {
+  const at = head ? flat.indexOf(head) : -1;
+  if (at < 0) return { status: "unverified", detail: "Title not found on the cited page." };
+  // B05: their name must be with this title (the author line sits right around it), not just somewhere on the page. A lab's
+  // publication list names the lab's head in its heading over papers by others in the lab.
+  const near = textMentionsPerson(flat.slice(Math.max(0, at - AUTHOR_BEFORE), at + title.length + AUTHOR_AFTER), authorName);
+  if (near.full || near.lastOnly) {
     // The title being real says nothing about the model's summary of the paper: most of its content words must be on the page too.
     const summarySupported = p.summary ? support(p.summary, [flat]) >= 0.6 : undefined;
-    return { status: "verified", detail: `Title and author found on ${new URL(p.url).hostname}${summarySupported === false ? "; the summary could not be confirmed there" : ""}.`, summarySupported };
+    return { status: "verified", detail: `Title and author found together on ${new URL(p.url).hostname}${summarySupported === false ? "; the summary could not be confirmed there" : ""}.`, summarySupported };
   }
-  if (titleFound) return { status: "partially_verified", detail: "Title found, author not confirmed." };
-  return { status: "unverified", detail: "Title not found on the cited page." };
+  const anywhere = textMentionsPerson(flat, authorName);
+  if (anywhere.full || anywhere.lastOnly) {
+    return { status: "partially_verified", labOnly: true, detail: "Title found, and their name is on the page, but not with this title: it may be their lab's work rather than their own." };
+  }
+  return { status: "partially_verified", detail: "Title found, author not confirmed." };
 }
 
 /**
