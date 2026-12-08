@@ -305,3 +305,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
   The larger model (Qwen3.5-9B) was benchmarked: 52.4%, stays a candidate. Gates of 80% / 95% still not met.
 - 2026-12-08 · Atlas 2.0 merged into `remediation` (PR 61, merge 6ac608e) on the owner's instruction; deployed by
   Vercel; migration 0027 applied to production. Tasks and Atlas's own models run only on the owner's Mac.
+- 2026-12-08: both trained adapters (final weights, config, logs) and the training data are now in git, so nothing of Atlas 2.0 exists only on the Mac. Checkpoints stay local.

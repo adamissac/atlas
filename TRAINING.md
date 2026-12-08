@@ -7,11 +7,11 @@ unchanged model are in `EVAL_REPORT.md`. Nothing here used the owner's email, r�
 
 | Thing | Where | State |
 |---|---|---|
-| Training data from verified runs | `pnpm tasks:dataset` → `ml/train/data/` (not in git; rebuilt from seeds), manifest in `ml/train/dataset-manifest.json` | Built 2026-12-08 |
+| Training data from verified runs | `pnpm tasks:dataset` → `ml/train/data/` (in git: the build the third run uses), manifest in `ml/train/dataset-manifest.json` | Built 2026-12-08 |
 | The expert that produces them | `ml/train/expert.ts` | Used by the dataset and by `tasks-product.test.ts` |
 | Supervised fine-tune (LoRA) | `ml/train/train.sh` | **Run once, on this Mac, 2026-12-08** |
-| Adapter `atlas-fast-tasks-lora-v1` | `ml/train/adapters/atlas-fast-tasks-lora-v1/` (not in git, 65 MB) | Trained; compared with the base in `EVAL_REPORT.md` |
-| Adapter `atlas-fast-tasks-lora-v2` | `ml/train/adapters/atlas-fast-tasks-lora-v2/` (not in git, 65 MB) | Trained on reworded and reordered layouts; the better one. See "Second run" |
+| Adapter `atlas-fast-tasks-lora-v1` | `ml/train/adapters/atlas-fast-tasks-lora-v1/` (in git, 65 MB; checkpoints are not) | Trained; compared with the base in `EVAL_REPORT.md` |
+| Adapter `atlas-fast-tasks-lora-v2` | `ml/train/adapters/atlas-fast-tasks-lora-v2/` (in git, 65 MB; checkpoints are not) | Trained on reworded and reordered layouts; the better one. See "Second run" |
 | Serving base + adapter | `ATLAS_ADAPTER=ml/train/adapters/<name> pnpm models` | Works; every run's record then says `atlas-fast + adapter <name>` |
 | Reinforcement learning | none | **Not done.** See "Not done" |
 | Visual model fine-tune (Fara / MolmoWeb) | none | **Not done** |
@@ -72,7 +72,7 @@ was benchmarked. Token accuracy on expert turns is **not** task success: see `EV
 when it drives the browser itself.
 
 Adapter file SHA-256: `215dce5c763846639143071a1a7be852442002a4037a15eff8b7434011c402df`. Full log:
-`ml/train/adapters/atlas-fast-tasks-lora-v1/train.log` (local only).
+`ml/train/adapters/atlas-fast-tasks-lora-v1/train.log`.
 
 ## Second run: adapter `atlas-fast-tasks-lora-v2`
 
@@ -91,7 +91,7 @@ ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v2 ml/train/train.sh 1200
 - **Validation loss** 0.027 at 600, 0.029 at 900, 0.030 at 1,200 (token accuracy 99.2–99.3%). It stopped improving
   after 600; the final weights were benchmarked, the checkpoint at 600 was not.
 - **File.** `ml/train/adapters/atlas-fast-tasks-lora-v2/adapters.safetensors`, SHA-256
-  `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`, local only.
+  `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`.
 - **Result** (`EVAL_REPORT.md`): 71.4% of the 63 benchmark tasks against 60.3% for the first adapter and 46.0% for the
   unchanged model; held-out test templates 12 of 21 against 8 and 8. It also learned to press "Submit" where the
   request said to save a draft; that is now refused by a rule outside the model.

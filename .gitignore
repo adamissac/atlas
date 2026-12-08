@@ -22,6 +22,5 @@ apps/web/AGENTS.md
 .venv/
 __pycache__/
 
-# Atlas 2: generated training data and adapters (rebuild with pnpm tasks:dataset)
-ml/train/data/
-ml/train/adapters/
+# Atlas 2: the final adapters and the training data are kept in git; the training checkpoints are not
+ml/train/adapters/*/0*_adapters.safetensors

@@ -54,7 +54,7 @@ Not measured: any real website, any hosted speed or cost, behaviour in thinking 
 
 LoRA (rank 8) on the frozen weights above, 600 examples from verified AtlasBench runs, fictional data only
 (`TRAINING.md`). File SHA-256 `215dce5c763846639143071a1a7be852442002a4037a15eff8b7434011c402df`, kept on the owner's Mac
-only (`ml/train/adapters/`, not in git). Served only when `ATLAS_ADAPTER` is set; records then say
+in git (`ml/train/adapters/`). Served only when `ATLAS_ADAPTER` is set; records then say
 `atlas-fast + adapter atlas-fast-tasks-lora-v1`. Same benchmark: 47.6% succeeded, but held-out templates 4 of 21 and it
 asks less often (69.7%). It learned the layouts it was trained on, not the skill. (Numbers from the morning's engine;
 with the evening's engine it scores 60.3%.)
