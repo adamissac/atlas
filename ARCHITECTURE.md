@@ -85,7 +85,7 @@ working record; `SECURITY.md` has the Tasks threat model; `RUNBOOK.md` has the c
  Owner's browser ──► apps/web  (/tasks, /tasks/[id]; task-actions.ts: create, answer, approve, pause, cancel)
                         │  rows only: tasks, task_approvals, control, owner_input        no browser code in the web app
                         ▼
-                   PostgreSQL ── tasks · task_steps · task_approvals · task_artifacts (migration 0026)
+                   PostgreSQL ── tasks · task_steps · task_approvals · task_artifacts (migration 0027)
                         ▲
                         │  claim (lease + token), kill switch read before every action, steps, heartbeat (mode "tasks")
         services/browser-worker/run.mts  ── the Tasks runner, its own process (pnpm tasks:worker)
@@ -139,7 +139,7 @@ run's model name. There is no fallback to another provider. See `MODEL_CARD.md`.
 | Runner → browser | Typed actions on listed elements; fixed page-reading code | No model- or page-supplied code is ever evaluated |
 | Browser → website | Requests | In-app filter (`BrowserSession.refuse`). It does **not** see redirects, and there is no network-layer guard yet |
 | Website → runner | Page content, redirects, pop-ups, dialogs, downloads | **Hostile.** Visible text only, marked untrusted; pop-ups, dialogs and downloads refused |
-| Runner → storage / database | Screenshots, steps, results | Private storage, workspace-scoped rows, RLS on with no policies (0026, 0007) |
+| Runner → storage / database | Screenshots, steps, results | Private storage, workspace-scoped rows, RLS on with no policies (0027, 0007) |
 
 What is missing at these boundaries (containers, sandbox, network egress rules, live view) is listed, not implied, in
 `SECURITY.md` under "NOT IMPLEMENTED".

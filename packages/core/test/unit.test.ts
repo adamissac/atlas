@@ -99,6 +99,14 @@ describe("reply classification", () => {
     expect(c("Re: inquiry", "Thanks for reaching out, this sounds great.")).toBe("positive_response");
     expect(c("Re: inquiry", "Unfortunately I can't take students.")).toBe("rejection");
   });
+  it("a meeting called off; one moved to another time is still a yes", () => {
+    expect(c("Re: our call", "So sorry, I need to cancel our call tomorrow. Things got busy.")).toBe("meeting_cancelled");
+    expect(c("Re: interview", "Unfortunately we have to cancel the interview.")).toBe("meeting_cancelled");
+    expect(c("Re: chat", "I won't be able to make our meeting on Friday, apologies.")).toBe("meeting_cancelled");
+    expect(c("Re: chat", "I need to cancel our call tomorrow, could we reschedule for next week?")).toBe("meeting_invitation");
+    expect(c("Re: chat", "Can't make it Tuesday, can we do Thursday instead?")).toBe("meeting_invitation");
+    expect(c("Re: inquiry", "Happy to chat! Can we schedule a call next week?")).toBe("meeting_invitation");
+  });
   it("ignores quoted text", () => {
     expect(stripQuoted("Sounds good!\n\nOn Mon, Jan 1, 2026 at 9:00 AM Someone wrote:\n> unfortunately")).not.toContain("unfortunately");
   });
@@ -122,6 +130,9 @@ describe("MIME and Gmail parsing", () => {
     expect(m.to).toEqual(["me@x.com", "other@y.com"]);
     expect(m.bodyText).toBe("Hello!");
     expect(m.inReplyTo).toBe("<atlas.1@atlas.local>");
+    expect(m.replyTo).toBeUndefined();
+    const withReplyTo = parseGmailMessage({ id: "m2", threadId: "t1", payload: { mimeType: "text/plain", headers: [{ name: "From", value: "jane@mit.edu" }, { name: "Reply-To", value: '"Lab Admin" <admin@mit.edu>' }], body: { data: Buffer.from("x").toString("base64url") } } });
+    expect(withReplyTo.replyTo).toBe("admin@mit.edu");
     expect(m.attachments).toHaveLength(1);
     expect(m.isUnread).toBe(true);
   });

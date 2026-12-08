@@ -68,7 +68,7 @@ does mail and outbox only.
   from the database before every action. A model's "done" is never evidence: the outcome is read back from the page.
 - `store.ts`: database-only functions the web app uses (no browser code is loaded by the site).
 - `services/browser-worker/run.mts` (`pnpm tasks:worker`): the runner, its own process.
-- Migration `0026_atlas_intelligence_tasks.sql`: `tasks`, `task_steps`, `task_approvals`, `task_artifacts` (RLS on,
+- Migration `0027_atlas_intelligence_tasks.sql`: `tasks`, `task_steps`, `task_approvals`, `task_artifacts` (RLS on,
   no anon access) and `atlas` as an allowed AI provider. Additive only. **Applied to local test databases only.**
 
 ### 3. AtlasBench (`ml/atlasbench/server.mjs`)

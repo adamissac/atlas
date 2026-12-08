@@ -48,7 +48,18 @@ const cases: [string, AssistantContext][] = [
   ["remember i like short follow-ups, 3 sentences max", {}],
   ["dont mention my gpa in this project", { projectId: project }],
   ["make this one warmer but keep it short", { projectId: project, draftId: row.draft }],
+  // The handoff's own phrases (START_CLAUDE_HERE §5), as the owner types them.
+  ["keep the paper discussion but make the ending nicer", { projectId: project, draftId: row.draft }],
+  ["mention that im eager to learn and can attend meetings", { projectId: project, draftId: row.draft }],
+  ["dont change the first paragraph, make the rest shorter", { projectId: project, draftId: row.draft }],
+  // Answered from the person's whole history (Atlas and the synced mailbox), not a guess.
+  ["have i contacted him before", { projectId: project, contactId: row.contact }],
+  ["make the rest of the emails like this", { projectId: project, draftId: row.draft }],
+  ["write a nice email to my TA", {}],
 ];
+// "write a response to this" needs a conversation with a reply in it.
+const [convo] = await sql`select t.id from email_threads t where exists (select 1 from email_messages m where m.thread_id = t.id and m.direction = 'inbound') limit 1`;
+if (convo) cases.push(["write a response to this", { threadId: convo.id }]);
 const only = process.argv[2];
 for (const [text, ctx] of cases) if (!only || text.includes(only)) await ask(text, ctx);
 await sql.end();

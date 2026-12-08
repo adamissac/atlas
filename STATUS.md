@@ -275,8 +275,18 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B05 whose work: a paper is verified as theirs only when their name is with its title on the page; a title
   on a page that names them elsewhere (a lab list) is "their lab's work", passed to the writer as such, and an email that
   calls it "your paper" gets a "Whose work" warning.
+- 2026-12-08 · Scenario 09: "Called off the meeting" is a reply kind (`meeting_cancelled`, in SAID_NO): the yes leaves
+  Home and the person's stage says so; a cancel offering another time, or a later reschedule, is still a yes.
+- 2026-12-08 · Inbox: ways to answer a reply (`REPLY_IDEAS` in `email/classify.ts`), matched to the latest reply's kind;
+  a click starts "Write a reply: …" in Ask Atlas (OpenAsk `text`, shell prefill); the person sends it. e2e phone menu click retried.
+- 2026-12-08 · Scenario 08 Reply-To: migration 0026 (additive) adds `email_messages.reply_to_email`; sync keeps it when it
+  differs from From; replies (chat and Inbox) go there via `replyRecipient`, with a "Reply-To" warn check. The Mac applies
+  0026 on its next `./atlas update` (backup first); the site shows "update needed" until then.
+- 2026-12-08 · Ask Atlas history: `contactHistory`/`describeHistory` (domain/contacts.ts) give one line per person over all
+  addresses (Atlas sends + synced mail, deduped; replies without auto-replies; unsent emails), for the selected person and
+  up to 3 named ones. Handoff §5 phrases added to `scripts/eval-assistant.mts` for the real-model run.
 - 2026-12-08 · Atlas 2.0 started on branch `feature/atlas-intelligence-tasks` (from `remediation` 8681558): Atlas's own
   models as an AI provider (`atlas`, open weights served locally, `pnpm models`), a Tasks engine (own browser, rules
   outside the model, exact approvals, results read back from the page), a fictional test site, and Tasks pages in the app.
-  Migration 0026 (additive; local test databases only). Tests 411. What works, what doesn't and how to resume:
+  Migration 0027 (additive; local test databases only). Tests 411. What works, what doesn't and how to resume:
   `ATLAS_2_PROGRESS.md`. Outreach still runs on ChatGPT; nothing was deployed.

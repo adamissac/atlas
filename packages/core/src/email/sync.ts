@@ -139,9 +139,9 @@ export async function storeMessage(sql: Sql, workspaceId: string, accountId: str
     }
     const classification = outbound ? null : classifyMessage({ from: m.from, subject: m.subject, body: m.bodyText });
     await tx`insert into email_messages (workspace_id, account_id, thread_id, provider_message_id, rfc_message_id, in_reply_to, references_header,
-        from_email, from_name, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
+        from_email, from_name, reply_to_email, to_emails, cc_emails, subject, snippet, body_text, sent_at, direction, is_unread, classification, classification_source, attachments)
       values (${workspaceId}, ${accountId}, ${thread.id}, ${m.id}, ${m.rfcMessageId ?? null}, ${m.inReplyTo ?? null}, ${m.references ?? null},
-        ${m.from}, ${m.fromName ?? null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
+        ${m.from}, ${m.fromName ?? null}, ${!outbound && m.replyTo && normalizeEmail(m.replyTo) !== normalizeEmail(m.from) ? normalizeEmail(m.replyTo) : null}, ${m.to}, ${m.cc}, ${m.subject}, ${m.snippet}, ${m.bodyText}, ${m.date}, ${outbound ? "outbound" : "inbound"},
         ${m.isUnread && !outbound}, ${classification}, ${classification ? "rules" : null}, ${tx.json(m.attachments)})
       on conflict (account_id, provider_message_id) do nothing`;
 
@@ -232,7 +232,7 @@ async function associate(sql: Db, workspaceId: string, threadId: string, m: Prov
 /** Replies that mean "yes, let's talk": a call, a meeting or an interview. A friendly "interesting, thanks" is not a yes. */
 export const SAID_YES = ["meeting_invitation", "interview_invitation"];
 /** Replies that take a yes back. The latest reply in a conversation decides. */
-export const SAID_NO = ["rejection", "no_positions", "unsubscribe"];
+export const SAID_NO = ["rejection", "no_positions", "unsubscribe", "meeting_cancelled"];
 
 async function onInbound(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
   const sender = normalizeEmail(m.from);

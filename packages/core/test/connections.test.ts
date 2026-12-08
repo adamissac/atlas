@@ -7,7 +7,7 @@ import { addFact } from "../src/domain/profile";
 import { createProject } from "../src/domain/projects";
 import { replyInsight } from "../src/domain/stats";
 import { connectSimulatedAccount } from "../src/email/accounts";
-import { storeMessage } from "../src/email/sync";
+import { SAID_NO, SAID_YES, storeMessage } from "../src/email/sync";
 import { SimulatedProvider } from "../src/ai/simulated";
 import { answerAssistant, postAssistantMessage } from "../src/workflow/assistant";
 import { getBrief, prepareBrief } from "../src/workflow/brief";
@@ -181,5 +181,21 @@ describe("a brief when they say yes", () => {
   it("does not make one for a no", async () => {
     await storeMessage(sql, ws, account, ME, msg("no-1", "brief-2", "tia@other.org", "Unfortunately I am not able to take anyone on."));
     expect((await sql`select 1 from workflow_jobs where type = 'brief.prepare'`).length).toBe(1);
+  });
+
+  it("a call that's called off later takes the yes off Home too; a new time brings it back", async () => {
+    await storeMessage(sql, ws, account, ME, msg("c-1", "brief-4", "ada@cs.stanford.edu", "Sure, let's set up a call."));
+    const [t] = await sql`select id from email_threads where provider_thread_id = 'brief-4'`;
+    await sql`insert into notifications (workspace_id, kind, title, body, link) values (${ws}, 'brief', 'Ada Lovelace said yes', 'x', ${`/inbox?thread=${t.id}`})`;
+    await storeMessage(sql, ws, account, ME, msg("c-2", "brief-4", "ada@cs.stanford.edu", "So sorry, I need to cancel our call. Things got busy this month."));
+    const [m] = await sql`select classification from email_messages where provider_message_id = 'c-2'`;
+    expect(m.classification).toBe("meeting_cancelled");
+    const [note] = await sql`select read_at from notifications where kind = 'brief' and link = ${`/inbox?thread=${t.id}`}`;
+    expect(note.read_at).not.toBeNull();
+    const latest = async () => (await sql`select m.classification from email_messages m where m.thread_id = ${t.id} and m.direction = 'inbound'
+      and m.classification in ${sql([...SAID_YES, ...SAID_NO])} order by m.sent_at desc, m.created_at desc limit 1`)[0].classification;
+    expect(await latest()).toBe("meeting_cancelled"); // what Home reads: no "said yes"
+    await storeMessage(sql, ws, account, ME, msg("c-3", "brief-4", "ada@cs.stanford.edu", "Could we reschedule for next week instead?"));
+    expect(await latest()).toBe("meeting_invitation");
   });
 });

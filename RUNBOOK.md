@@ -49,7 +49,7 @@ pnpm typecheck && pnpm lint && pnpm test
   edits: 449 passed, 54 s]**. `ATLAS_2_PROGRESS.md` records 411 passed for the last commit.
 - `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm e2e` **[not run: other sessions had half-finished edits in the tree]**.
 
-## Apply migration 0026 to a LOCAL database
+## Apply migration 0027 to a LOCAL database
 
 ```bash
 psql -h localhost -d postgres -c "create database atlas_scratch"
@@ -60,8 +60,8 @@ psql postgres://$USER@localhost:5432/atlas_scratch -Atc "select name from atlas_
 psql postgres://$USER@localhost:5432/atlas_scratch -Atc "select relname, relrowsecurity from pg_class where relname like 'task%' and relkind = 'r'"
 ```
 
-**[ran, database named `atlas_docs_check`]**: applied `0001` through `0026`; last row
-`0026_atlas_intelligence_tasks.sql`; `tasks`, `task_steps`, `task_approvals`, `task_artifacts` all with row level
+**[ran, database named `atlas_docs_check`]**: applied `0001` through `0027` (numbered 0026 when this was run; renumbered after `0026_reply_to.sql` landed); last row
+`0027_atlas_intelligence_tasks.sql`; `tasks`, `task_steps`, `task_approvals`, `task_artifacts` all with row level
 security on. The throwaway key and data folder keep this scratch database from being tied to the real installation.
 Remove it with `psql -h localhost -d postgres -c "drop database atlas_scratch"`.
 
@@ -97,7 +97,7 @@ resumed could send something twice.
 
 ## Rolling back
 
-**Preferred: roll back the code, leave the tables.** 0026 is additive. Its own header says code from before it works
+**Preferred: roll back the code, leave the tables.** 0027 is additive. Its own header says code from before it works
 against it unchanged. Redeploy the previous commit; the four tables sit unused.
 
 **Only if the tables themselves must go**, this is the down script. It is documentation: **[not run anywhere]**. It
@@ -119,7 +119,7 @@ drop table if exists tasks;
 alter table ai_connections drop constraint if exists ai_connections_provider_check;
 alter table ai_connections add constraint ai_connections_provider_check
   check (provider in ('codex_local','openai_api','simulated','chatgpt'));   -- as left by 0003_chatgpt_signin.sql
-delete from atlas_migrations where name = '0026_atlas_intelligence_tasks.sql';
+delete from atlas_migrations where name = '0027_atlas_intelligence_tasks.sql';
 commit;
 ```
 
@@ -141,7 +141,7 @@ depends on these tables.
 
 ## Needs the owner's explicit approval, every time
 
-- **Any change to the hosted database**: applying 0026, or merging to a branch whose build migrates automatically.
+- **Any change to the hosted database**: applying 0027, or merging to a branch whose build migrates automatically.
 - **Any deploy**: the web app, a hosted Tasks runner, a hosted model service.
 - **Any spend**: a GPU, a VM, a paid search or model API. Agree a budget cap first (`docs/atlas2/HOSTING_COSTS.md`).
 - **Running Tasks against a real website** with real facts, and any real submission.
