@@ -316,7 +316,12 @@ async function main() {
   say("Home box: a one-off email needs no project, is reviewed like any other, and goes out only on Send");
   const projectsNow = Number(q(`select count(*) from projects`));
   await page.goto(URL_);
-  await main.locator("textarea").fill("write a thank-you email to my ta sam.rivera@example.edu");
+  // Typed before the page is interactive, the text doesn't count yet: type again until Continue is ready.
+  for (let i = 0; i < 20; i++) {
+    await main.locator("textarea").fill("write a thank-you email to my ta sam.rivera@example.edu");
+    if (await main.getByRole("button", { name: "Continue" }).isEnabled()) break;
+    await page.waitForTimeout(250);
+  }
   await main.getByRole("button", { name: "Continue" }).click();
   const written = () => q(`select count(*) from assistant_actions where type = 'write_email' and status = 'done'`) !== "0";
   for (let i = 0; i < 120 && !written(); i++) await page.waitForTimeout(1000); // the worker may still be busy with the research project

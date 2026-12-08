@@ -8,6 +8,7 @@ import { linkProjectContact, upsertContact, warmPaths } from "../domain/contacts
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
 import { createDraft, DuplicateDraftError, validateDraftContent, type Validation } from "../domain/drafts";
+import { claimsUsed } from "../domain/quality";
 import { autoSendIfOn } from "./autosend";
 import { emitEvent } from "../domain/events";
 import { finishMonitor } from "./monitor";
@@ -190,7 +191,8 @@ export async function runProjectStep(sql: Sql, job: Job, deps: StepDeps = {}): P
 }
 
 async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
-  const ctx0 = await assembleContext(sql, run.workspace_id, run.project_id);
+  // The research turns search the web: they get the search-safe context (no documents, past emails or "never mention").
+  const ctx0 = await assembleContext(sql, run.workspace_id, run.project_id, { forSearch: true });
   const project = ctx0.project;
   const cfg = project.execution_config;
   const cp: Checkpoint = { step: 0, qualified: 0, exhausted: false, ...(run.checkpoint ?? {}) };
@@ -499,7 +501,9 @@ async function processCandidate(
     ({ g, body, validation } = await write(fixable));
   }
   const problems = validation.checks.filter((c) => c.status === "fail").map((c) => c.detail || c.name);
-  const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`;
+  // The email's evidence is the claims it actually rests on, not everything found about the person.
+  const claims = claimsUsed({ to, subject: g.data.subject, body }, await sql<{ id: string; claim: string; source_title: string | null }[]>`select id, claim, source_title from research_claims
+    where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`);
   try {
     const { draftId } = await createDraft(sql, {
       workspaceId: run.workspace_id, projectId: run.project_id, contactId, kind: "initial", to: cand.email, subject: g.data.subject, body,

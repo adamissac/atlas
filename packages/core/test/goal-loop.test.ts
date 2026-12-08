@@ -9,6 +9,8 @@ import { handleJob } from "../src/workflow/handlers";
 import { RetryLater, type Job } from "../src/workflow/queue";
 import { MAX_CANDIDATE_ATTEMPTS, repairable, type Verifier } from "../src/workflow/goal-loop";
 import { followProject } from "../src/workflow/follow";
+import { setProjectDocuments, uploadDocument } from "../src/domain/documents";
+import { remember } from "../src/domain/memory";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../src/ai/types";
 import { BudgetExceededError } from "../src/ai/gate";
 import { createDraft, type Validation } from "../src/domain/drafts";
@@ -315,6 +317,28 @@ describe("B17 an email that fails its checks is not counted as done", () => {
     await sql`update ai_runs set created_at = now() - interval '1 hour' where project_id = ${p}`;
     const later = (await followProject(sql, ws, p))!;
     expect([later.foundThisRun, later.results]).toEqual([0, 1]);
+  });
+});
+
+describe("B06/B07 nothing personal goes to the web-search turn", () => {
+  it("research sees the request and confirmed facts, never documents, past emails or the never-mention list; the writer still does", async () => {
+    const p = await newProject({ max_qualified_total: 1 });
+    const doc = await uploadDocument(sql, { workspaceId: ws, filename: "cv.txt", data: Buffer.from("RESUME-MARKER-4471 Built a fictional rover at summer camp.") });
+    await setProjectDocuments(sql, ws, p, [{ documentId: doc.documentId, usage: "context" }]);
+    await remember(sql, ws, { kind: "exclusion", text: "NEVER-MARKER my old grades", projectId: p });
+    await remember(sql, ws, { kind: "example", label: "An earlier email", text: "EXAMPLE-MARKER Hi Professor Doe, a fictional earlier email." });
+    await remember(sql, ws, { kind: "fact", label: "Interest", text: "FACT-MARKER robot learning", section: "interests" });
+    const ai = new Scripted();
+    ai.research.push(research([cand("Search Safe", "Georgia Institute of Technology", "searchsafe@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    const searchTurn = ai.calls.find((c) => c.schema === "research_candidates")!.input;
+    expect(searchTurn).toMatch(/FACT-MARKER/);
+    expect(searchTurn).not.toMatch(/RESUME-MARKER|NEVER-MARKER|EXAMPLE-MARKER/);
+    expect(searchTurn).toMatch(/Never put the user's name, personal details or anything from their profile into a search query/);
+    const writeTurn = ai.calls.find((c) => c.schema === "personalized_email")!.input;
+    expect(writeTurn).toMatch(/RESUME-MARKER/); // the writer (no web search) still uses the résumé and the rules
+    expect(writeTurn).toMatch(/NEVER-MARKER/);
   });
 });
 

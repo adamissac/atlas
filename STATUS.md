@@ -215,3 +215,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   2-5 s because per-conversation lookups had no index; migration 0025 adds 11 indexes (additive only) and pages now take
   0.1-0.4 s. People and Emails to approve show 100 at a time with the true total instead of stopping silently at 500/300.
   Tests 339, e2e and smoke pass. The Mac picks up 0025 with `./atlas update`.
+- 2026-12-08 · B06/B07: the web-search research turn no longer gets the résumé text, approved past emails or the
+  "never mention" list (a search-safe context); an email's evidence is the claims it actually uses, worked out again on
+  every rewrite or edit. B07 privacy traced through every model input: already central since P0-7. Tests 343, e2e pass
+  (one e2e step now waits for the Home box to be ready).
