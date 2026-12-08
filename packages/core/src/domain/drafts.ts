@@ -34,6 +34,19 @@ export function parseLengthRange(s?: string): [number, number] {
 }
 
 /** Deterministic validation run on every generated or edited version. */
+/**
+ * Where a reply goes: the address they asked replies to go to (their Reply-To), else the sender. When the two differ, a
+ * warn check says so, so the person sees it before approving: it is usually an assistant or a shared inbox, but it is
+ * their call.
+ */
+export function replyRecipient(m: { from_email: string; reply_to_email?: string | null }): { to: string; check: Check | null } {
+  const to = m.reply_to_email && normalizeEmail(m.reply_to_email) !== normalizeEmail(m.from_email) ? m.reply_to_email : m.from_email;
+  return {
+    to,
+    check: to === m.from_email ? null : { name: "Reply-To", status: "warn", detail: `They asked for replies to go to ${to} (their Reply-To), so this goes there, not to ${m.from_email}. Check that's right before approving.` },
+  };
+}
+
 export function validateDraftContent(input: {
   to: string;
   subject: string;

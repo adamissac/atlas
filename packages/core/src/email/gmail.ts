@@ -136,6 +136,7 @@ export function parseGmailMessage(m: { id: string; threadId: string; labelIds?: 
     references: headers.get("references"),
     from: from.email,
     fromName: from.name,
+    replyTo: splitAddresses(headers.get("reply-to"))[0],
     to: splitAddresses(headers.get("to")),
     cc: splitAddresses(headers.get("cc")),
     subject: headers.get("subject") ?? "",

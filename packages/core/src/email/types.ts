@@ -31,6 +31,8 @@ export interface ProviderMessage {
   references?: string;
   from: string;
   fromName?: string;
+  /** Reply-To, when the sender set one: where they asked replies to go. */
+  replyTo?: string;
   to: string[];
   cc: string[];
   subject: string;

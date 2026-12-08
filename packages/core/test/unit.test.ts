@@ -130,6 +130,9 @@ describe("MIME and Gmail parsing", () => {
     expect(m.to).toEqual(["me@x.com", "other@y.com"]);
     expect(m.bodyText).toBe("Hello!");
     expect(m.inReplyTo).toBe("<atlas.1@atlas.local>");
+    expect(m.replyTo).toBeUndefined();
+    const withReplyTo = parseGmailMessage({ id: "m2", threadId: "t1", payload: { mimeType: "text/plain", headers: [{ name: "From", value: "jane@mit.edu" }, { name: "Reply-To", value: '"Lab Admin" <admin@mit.edu>' }], body: { data: Buffer.from("x").toString("base64url") } } });
+    expect(withReplyTo.replyTo).toBe("admin@mit.edu");
     expect(m.attachments).toHaveLength(1);
     expect(m.isUnread).toBe(true);
   });

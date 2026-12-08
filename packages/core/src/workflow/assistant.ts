@@ -3,7 +3,7 @@ import { getProvider, noProjectProviderId } from "../ai/registry";
 import { projectScope, runAI, type AIScope } from "../ai/gate";
 import { AssistantSchemaJson, AssistantZ, type AssistantAction } from "../ai/schemas";
 import { AIProviderError } from "../ai/types";
-import { createDraft, getDraft, rejectDraft, validateDraftContent } from "../domain/drafts";
+import { createDraft, getDraft, rejectDraft, replyRecipient, validateDraftContent } from "../domain/drafts";
 import { createProjectFromBrief, readUnderstanding, requestStart } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, isValidEmail, normalizeEmail } from "../domain/normalize";
@@ -527,10 +527,12 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
           const body = signOff(text, resolveSignature(p, await getAgentProfileContext(sql, workspaceId)), { kind: "reply" });
           const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
           const never = [...(await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value), ...exclusionsIn(turn.said)];
-          const validation = validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });
+          const dest = replyRecipient(last as { from_email: string; reply_to_email: string | null });
+          const validation = validateDraftContent({ to: dest.to, subject, body, verifiedEmails: [dest.to], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });
+          if (dest.check) validation.checks.push(dest.check);
           const [c] = await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${normalizeEmail(last.from_email)}`;
           const [t] = await sql`select account_id from email_threads where id = ${tid} and workspace_id = ${workspaceId}`;
-          const { draftId } = await createDraft(sql, { workspaceId, projectId: pid, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: tid, accountId: pid ? null : t?.account_id ?? null });
+          const { draftId } = await createDraft(sql, { workspaceId, projectId: pid, contactId: c?.contact_id ?? null, kind: "reply", to: dest.to, subject, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: tid, accountId: pid ? null : t?.account_id ?? null });
           return {
             result: validation.passed ? "Saved for your approval. Nothing is sent until you approve it." : "Saved, but it has a problem you need to fix before it can be approved. Open it to see what.",
             link: `/approvals?draft=${draftId}`,

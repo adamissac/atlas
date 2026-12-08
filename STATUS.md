@@ -279,3 +279,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   Home and the person's stage says so; a cancel offering another time, or a later reschedule, is still a yes.
 - 2026-12-08 · Inbox: ways to answer a reply (`REPLY_IDEAS` in `email/classify.ts`), matched to the latest reply's kind;
   a click starts "Write a reply: …" in Ask Atlas (OpenAsk `text`, shell prefill); the person sends it. e2e phone menu click retried.
+- 2026-12-08 · Scenario 08 Reply-To: migration 0026 (additive) adds `email_messages.reply_to_email`; sync keeps it when it
+  differs from From; replies (chat and Inbox) go there via `replyRecipient`, with a "Reply-To" warn check. The Mac applies
+  0026 on its next `./atlas update` (backup first); the site shows "update needed" until then.

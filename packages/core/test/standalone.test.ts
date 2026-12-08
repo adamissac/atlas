@@ -7,6 +7,7 @@ import { processOutbox, requestProviderDraft, requestSend } from "../src/domain/
 import { addFact } from "../src/domain/profile";
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { simulatedMailbox } from "../src/email/simulated";
+import { storeMessage } from "../src/email/sync";
 import type { AIProvider } from "../src/ai/types";
 import { answerAssistant, postAssistantMessage, resolveAssistantAction, startFreshConversation } from "../src/workflow/assistant";
 import { sendThisVersion } from "../src/workflow/follow";
@@ -108,6 +109,28 @@ describe("a reply in a conversation no project owns", () => {
     expect((await sql`select 1 from outbox_jobs where draft_id = ${draftId} and action = 'send' and status <> 'cancelled'`).length).toBe(0);
     await expect(createDraft(sql, { workspaceId: ws, projectId: null, contactId: null, kind: "direct", to: "casey.ng@example.edu", subject: "Hi",
       body: "A short note to say hello.", attachments: [], validation: ok, generatedBy: "user", accountId: account })).rejects.toThrow(/do-not-contact/);
+  });
+
+  it("goes to the address they asked replies to go to (Reply-To), and says so before approval", async () => {
+    // Synced the real way, so the stored Reply-To comes from the message.
+    const box = simulatedMailbox(ME);
+    const m = box.receive({ from: "prof.vale@example.edu", fromName: "Jordan Vale", replyTo: "Vale Lab Admin <vale-admin@example.edu>", subject: "Scheduling", body: "Happy to meet. My assistant handles my calendar; are you free Thursday?" });
+    await storeMessage(sql, ws, account, ME, m);
+    const [row] = await sql`select thread_id, from_email, reply_to_email from email_messages where provider_message_id = ${m.id}`;
+    expect([row.from_email, row.reply_to_email]).toEqual(["prof.vale@example.edu", "vale-admin@example.edu"]);
+    await ask("reply saying thursday works", { threadId: row.thread_id });
+    const p = await lastAction();
+    await resolveAssistantAction(sql, ws, user, p.id, true);
+    const [a] = await sql`select * from assistant_actions where id = ${p.id}`;
+    const d = await getDraft(sql, ws, draftFrom(a)!);
+    expect(d.current.to_email).toBe("vale-admin@example.edu");
+    const check = (d.current.validation as Validation).checks.find((c) => c.name === "Reply-To");
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check!.detail).toMatch(/vale-admin@example\.edu.*not to prof\.vale@example\.edu/);
+    // A Reply-To that is just their own address changes nothing.
+    const same = box.receive({ from: "drew.kim@example.edu", replyTo: "Drew.Kim@example.edu", subject: "Hi", body: "Thanks!" });
+    await storeMessage(sql, ws, account, ME, same);
+    expect((await sql`select reply_to_email from email_messages where provider_message_id = ${same.id}`)[0].reply_to_email).toBeNull();
   });
 
   it("a reply typed in Inbox is saved for approval the same way", async () => {

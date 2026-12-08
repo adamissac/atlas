@@ -43,10 +43,10 @@ export class SimulatedMailbox implements EmailProvider {
   }
 
   /** Test helper: simulate an inbound reply. */
-  receive(p: { from: string; fromName?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }) {
+  receive(p: { from: string; fromName?: string; replyTo?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }) {
     const m: ProviderMessage = {
       id: randomUUID(), threadId: p.threadId ?? randomUUID(), rfcMessageId: `<${randomUUID()}@sim>`, inReplyTo: p.inReplyTo,
-      references: p.inReplyTo, from: p.from, fromName: p.fromName, to: [this.address], cc: [], subject: p.subject, snippet: p.body.slice(0, 120),
+      references: p.inReplyTo, from: p.from, fromName: p.fromName, replyTo: p.replyTo, to: [this.address], cc: [], subject: p.subject, snippet: p.body.slice(0, 120),
       bodyText: p.body, date: new Date(), labels: ["INBOX", "UNREAD"], isDraft: false, isUnread: true, attachments: [],
     };
     this.add(m);
