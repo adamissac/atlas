@@ -45,7 +45,16 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
   const live = ["queued", "sending", "sent", "uncertain"].includes(d.draft.status);
   const editable = !live && ["pending_approval", "approved", "failed"].includes(d.draft.status);
   const lastSend = d.outbox.find((o) => o.action === "send");
-  const inMailbox = d.outbox.some((o) => o.action === "provider_draft" && o.status === "succeeded" && o.draft_version_id === d.current.id);
+  const copies = d.outbox.filter((o) => o.action === "provider_draft");
+  const inMailbox = copies.some((o) => o.status === "succeeded" && ["active", "kept_user_edited"].includes(o.mailbox_state) && o.draft_version_id === d.current.id);
+  // What Atlas knows about its Gmail copy, in one line: edited there (Atlas won't send over it), or never confirmed.
+  const latestCopy = copies.find((o) => o.draft_version_id === d.current.id);
+  const mailboxNote = live || d.draft.status === "sent" ? null
+    : copies.some((o) => o.mailbox_state === "kept_user_edited")
+      ? "Your Gmail copy of this email was changed in Gmail. Send that one from Gmail, or delete it there before sending from Atlas."
+      : latestCopy && ["failed", "uncertain"].includes(latestCopy.status) && /confirm|Not in Gmail drafts/.test(latestCopy.last_error ?? "")
+        ? "Gmail didn't confirm the copy was saved. Look in Gmail Drafts; saving again won't make a second copy."
+        : null;
   const [rewriting] = editable ? await sql`select 1 from workflow_jobs where workspace_id = ${workspaceId} and type = 'draft.regenerate'
     and payload->>'draftId' = ${draftId} and status in ('queued','running') limit 1` : [];
   const [conflict] = editable ? await sql`select metadata from agent_events where workspace_id = ${workspaceId} and type = 'draft.rewrite_conflict'
@@ -96,9 +105,16 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
       />
       {rewriting && <AutoRefresh every={2500} />}
 
-      {lastSend && (
+      {mailboxNote && (
+        <div className="border-t border-line px-4 py-3 md:px-5"><Notice tone="warn">{mailboxNote}</Notice></div>
+      )}
+      {lastSend && !(lastSend.status === "cancelled" && mailboxNote) && (
         <div className="border-t border-line px-4 py-3 text-xs text-muted md:px-5">
-          {lastSend.status === "succeeded" ? `Sent ${dateTime(lastSend.updated_at)}${selected ? ` from ${selected.email}` : ""}` : lastSend.status === "uncertain" ? "Checking whether it went out…" : lastSend.status === "failed" ? <span className="text-err">Couldn't send: {lastSend.last_error ?? "unknown error"}</span> : "Sending…"}
+          {lastSend.status === "succeeded" ? `Sent ${dateTime(lastSend.updated_at)}${selected ? ` from ${selected.email}` : ""}`
+            : lastSend.status === "uncertain" ? "Checking whether it went out…"
+            : lastSend.status === "failed" ? <span className="text-err">Couldn&apos;t send: {lastSend.last_error ?? "unknown error"}</span>
+            : lastSend.status === "cancelled" ? <span className="text-warn">Not sent yet: {lastSend.last_error ?? "it was stopped before sending"}</span>
+            : "Sending…"}
         </div>
       )}
       {lastSend?.status === "uncertain" && (
