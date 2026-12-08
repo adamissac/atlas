@@ -229,3 +229,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B19 (part): the Codex model-list adjustment is made only for the expected shape (else Codex runs as
   shipped), `ATLAS_CODEX_CATALOG=shipped` turns it off, and a run that can't search says when Codex ran as shipped.
   Real-plan check waits for the Mac. Tests 347.
+- 2026-12-08 · B21 (read-only check): live site = `e2d330e` (newest on remediation), database `0025` current, Mac worker
+  on the same version; release gate backed up and migrated as designed. Open: the Supabase project the connector sees is a
+  separate copy at `0011`; the site's `DATABASE_URL` points at a different, current database.
