@@ -55,7 +55,8 @@ Not done in this pass:
 | Sources, history | Done | "Why this person" is open by default. "Every check" and "Version history" (diff plus earlier versions) are folded. |
 | Bug found: browsers post line breaks as `\r\n` | Fixed | A saved email differed from what was typed, so the editor stayed "edited". The server now normalizes line breaks. |
 | Attachments: change from the editor | No | Shown and openable, but not changeable here. |
-| Undo to an earlier version in one click | No | Earlier versions are readable; restoring one means copying it. |
+| Undo to an earlier version in one click | Done (Dec 8) | Each earlier version in Version history has **Go back to this version**. Nothing is overwritten: the earlier text becomes a new version, checked again (same checks as an edit) and waiting for your OK; refused if the email changed since the page was shown. Audited as `draft.version_restored`. e2e: edit, go back, a third version with the first text that needs approval again. |
+| Bug found: a version made elsewhere read as your unsaved edit | Fixed (Dec 8) | The editor compared the box with the newest version, so when a version arrived that you didn't type (an Atlas rewrite while the page was open, or going back), the box kept the old text and said "A newer version arrived while you were editing". It now compares with the version your edit started from: with no edit of yours the new version shows; with one it is kept and Save is refused as before. |
 
 ## Project, Home, Ask Atlas
 

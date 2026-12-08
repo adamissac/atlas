@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react";
 import { checkState, db, getDraft, listEmailAccounts, wordDiff } from "@atlas/core";
-import { resolveSendAction, saveExampleAction } from "@/app/actions";
+import { resolveSendAction, restoreVersionAction, saveExampleAction } from "@/app/actions";
 import { ActionButton } from "./action-form";
 import { AutoRefresh } from "./auto-refresh";
 import { EmailEditor, type EditorCheck } from "./email-editor";
@@ -172,6 +172,11 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
                 <details>
                   <summary className="cursor-pointer text-muted">Version {ver.version} · {ver.generated_by === "ai" ? "Atlas" : "You"} · {dateTime(ver.created_at)}</summary>
                   <div className="mt-1 whitespace-pre-wrap text-muted">{ver.body_text}</div>
+                  {editable && (ver.subject !== d.current.subject || ver.body_text !== d.current.body_text) && (
+                    <ActionButton action={restoreVersionAction} hidden={{ draftId: d.draft.id, from: String(ver.version), version: String(d.current.version) }} variant="secondary" className="mt-2">
+                      Go back to this version
+                    </ActionButton>
+                  )}
                 </details>
               </li>
             ))}

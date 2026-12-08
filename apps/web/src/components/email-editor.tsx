@@ -49,18 +49,19 @@ export function EmailEditor(p: EditorProps) {
   const [subject, setSubject] = useState(p.subject);
   const [body, setBody] = useState(p.body);
   const same = (a: string, b: string) => a.replace(/\r\n?/g, "\n").trim() === b.replace(/\r\n?/g, "\n").trim();
-  const dirty = !same(subject, p.subject) || !same(body, p.body);
   const [saveState, save, saving] = useActionState(editDraftAction, null);
-  // The version an edit started from. A save is checked against it, so an edit never silently replaces a newer version.
-  const [base, setBase] = useState(p.version);
+  // The version an edit started from, and its text. Edited means different from that text, not from whatever arrived
+  // since: a version made elsewhere (a rewrite, going back to an earlier one) is not the person's edit. A save is
+  // checked against this version, so an edit never silently replaces a newer one.
+  const [base, setBase] = useState({ version: p.version, subject: p.subject, body: p.body });
+  const dirty = !same(subject, base.subject) || !same(body, base.body);
   // A new version arrived (saved, or rewritten by Atlas): show it, unless the person is in the middle of their own edit.
-  const [seen, setSeen] = useState(p.version);
-  if (seen !== p.version) {
-    setSeen(p.version);
-    if (!dirty) { setSubject(p.subject); setBody(p.body); setBase(p.version); }
+  if (base.version !== p.version && (!dirty || (same(subject, p.subject) && same(body, p.body)))) {
+    setBase({ version: p.version, subject: p.subject, body: p.body });
+    setSubject(p.subject);
+    setBody(p.body);
   }
-  if (!dirty && base !== p.version) setBase(p.version);
-  const movedOn = dirty && base !== p.version;
+  const movedOn = dirty && base.version !== p.version;
 
   useEffect(() => {
     if (!dirty) return;
@@ -80,7 +81,7 @@ export function EmailEditor(p: EditorProps) {
     <div>
       <form id={formId} action={save} className="px-4 pt-2 md:px-5">
         <input type="hidden" name="draftId" value={p.draftId} />
-        <input type="hidden" name="version" value={base} />
+        <input type="hidden" name="version" value={base.version} />
         <dl className="divide-y divide-line border-b border-line text-[13px]">
           <div className="flex items-baseline gap-3 py-2">
             <dt className="w-16 shrink-0 text-xs text-muted">From</dt>
