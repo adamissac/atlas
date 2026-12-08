@@ -66,8 +66,14 @@ const isModelRefused = (e: unknown) => /model is not supported|model_not_found|d
  * hosted web_search tool is in the request, and no code runner. Taken from the Codex binary in use, cached per binary.
  * Returns undefined when it can't (Codex then behaves as shipped).
  */
+/** What the last ChatGPT-plan run used: Codex's catalog adjusted for web search, or Codex as shipped (switched off or unreadable). */
+let catalogState: "adjusted" | "shipped" | null = null;
+export const codexCatalogState = () => catalogState;
+
 export function planModelCatalog(bin: string | undefined, dir: string): string | undefined {
   try {
+    // The owner's switch back to Codex exactly as shipped (for example after a Codex update changes its catalog).
+    if (process.env.ATLAS_CODEX_CATALOG === "shipped") return undefined;
     if (!bin) return undefined;
     const st = statSync(bin);
     const out = join(dir, `atlas-models-${st.size}-${Math.round(st.mtimeMs)}.json`);
@@ -86,7 +92,10 @@ export function planModelCatalog(bin: string | undefined, dir: string): string |
     }
     if (end < 0) return undefined;
     const catalog = JSON.parse(buf.subarray(start, end).toString("utf8")) as { models: Record<string, unknown>[] };
+    // Only a catalog shaped as expected is touched: every entry an object with a model name. Anything else means this
+    // Codex changed its format, and Atlas leaves it as shipped rather than guess.
     if (!Array.isArray(catalog.models) || !catalog.models.length) return undefined;
+    if (!catalog.models.every((m) => m && typeof m === "object" && typeof m.slug === "string" && m.slug)) return undefined;
     for (const m of catalog.models) {
       if (m.tool_mode === "code_mode_only") delete m.tool_mode;
       if (m.use_responses_lite) m.use_responses_lite = false;
@@ -244,6 +253,7 @@ export class CodexLocalProvider implements AIProvider {
       cfg = { ...CODEX_LOCKDOWN, ...CHATGPT_PLAN_PROVIDER };
       const catalog = planModelCatalog((await this.binary()) ?? (await resolveBundledCodex()), env.CODEX_HOME);
       if (catalog) cfg.model_catalog_json = catalog;
+      catalogState = catalog ? "adjusted" : "shipped";
     }
     const codex = new Codex({ codexPathOverride: await this.binary(), env, config: cfg as never });
     const scratch = (req.workdirKey ?? "shared").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || "shared";

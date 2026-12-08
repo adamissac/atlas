@@ -103,5 +103,11 @@ describe("Codex tool guard", () => {
     expect(c.models[0].use_responses_lite).toBe(false);
     expect(c.models[0].note).toBe("has } and { and \\\" inside");
     expect(planModelCatalog(join(dir, "missing"), join(dir, "home"))).toBeUndefined();
+    // B19: a catalog in a shape Atlas doesn't know is left as shipped, and the owner can switch the adjustment off.
+    const odd = join(dir, "codex-odd");
+    writeFileSync(odd, Buffer.from(JSON.stringify({ models: [{ name: "no-slug", tool_mode: "code_mode_only" }] }, null, 2)));
+    expect(planModelCatalog(odd, join(dir, "home2"))).toBeUndefined();
+    process.env.ATLAS_CODEX_CATALOG = "shipped";
+    try { expect(planModelCatalog(fakeBin, join(dir, "home3"))).toBeUndefined(); } finally { delete process.env.ATLAS_CODEX_CATALOG; }
   });
 });
