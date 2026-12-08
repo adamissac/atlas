@@ -290,8 +290,8 @@ export async function scanFollowUps(sql: Sql, workspaceId: string, deps: StepDep
     const { draftId } = await createDraft(sql, { workspaceId, projectId: f.project_id, contactId: f.contact_id, kind: "follow_up", to: original.current.to_email, subject: `Re: ${f.subject ?? original.current.subject}`, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: f.thread_id, rationale: email.rationale });
     await sql`update follow_up_tasks set status = 'drafted' where id = ${f.id}`;
     if ((await autoSendIfOn(sql, workspaceId, draftId)) === "sent") continue;
-    await emitEvent(sql, { workspaceId, projectId: f.project_id, type: "followup.drafted", message: `Follow-up drafted for ${original.current.to_email}` });
-    await notify(sql, { workspaceId, kind: "followup", title: "Follow-up ready for review", body: original.current.to_email, link: "/approvals" });
+    await emitEvent(sql, { workspaceId, projectId: f.project_id, type: "followup.drafted", message: `Follow-up drafted for ${original.current.to_email}`, metadata: { draftId } });
+    await notify(sql, { workspaceId, kind: "followup", title: "Follow-up ready for review", body: original.current.to_email, link: `/approvals?draft=${draftId}` });
   }
 }
 

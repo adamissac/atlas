@@ -239,3 +239,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · F02: one activity line on the project page (folded): what Atlas is doing now, this run's people found/
   checked/excluded and emails written, then totals; readable steps with times inside, the full log (raw searches) one
   click further. The separate Activity box is gone. Tests 355.
+- 2026-12-08 · F11: Home has Needs you (each email and reply by name, opening that exact one), Atlas is working, and
+  Waiting on others; the Gmail note no longer says drafts need it and shows only when something waits to go. A link to
+  an already-sent email now opens it (it opened another one).

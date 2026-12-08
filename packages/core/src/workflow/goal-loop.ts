@@ -543,7 +543,7 @@ async function processCandidate(
       return;
     }
     if (validation.passed && target) await requestProviderDraft(sql, run.workspace_id, draftId, target.id);
-    await log("approval.requested", `Draft for ${cand.full_name} is waiting for your approval${validation.passed ? "" : " (validation issues)"}`, { draftId }, validation.passed ? "info" : "warning");
+    await log("approval.requested", `Email to ${cand.full_name} is waiting for your OK${validation.passed ? "" : " (it needs fixing first)"}`, { draftId }, validation.passed ? "info" : "warning");
   } catch (e) {
     if (e instanceof DuplicateDraftError) {
       await log("contact.duplicate_detected", `Another live draft to ${normalizeEmail(cand.email)} already exists; not creating a second.`, {}, "warning");

@@ -249,6 +249,18 @@ async function main() {
   await main.getByText("Your brief").first().waitFor();
   await main.getByText("Ask them").first().waitFor();
 
+  say("Home: Needs you lists the emails and replies themselves, each opening that exact one");
+  await page.goto(URL_);
+  const needs = main.locator("h2", { hasText: "Needs you" }).locator("xpath=following-sibling::*[1]");
+  const kimRow = needs.getByRole("link", { name: /Kim Known/ }).first();
+  await kimRow.waitFor();
+  const kimDraft = q(`select d.id from email_drafts d join contacts c on c.id = d.contact_id where c.full_name = 'Kim Known' order by d.created_at desc limit 1`);
+  ok((await kimRow.getAttribute("href")) === `/approvals?draft=${kimDraft}`, "the email line should open that email");
+  ok(await needs.getByRole("link", { name: /wrote back/ }).first().getAttribute("href").then((h) => /^\/inbox\?thread=/.test(h ?? "")), "a reply line should open its conversation");
+  await kimRow.click();
+  await page.waitForURL(/\/approvals\?draft=/);
+  await main.getByText("Kim Known").first().waitFor();
+
   say("one person: every email with them in one list, newest last, each opening where it lives");
   const themId = q(`select contact_id from contact_email_addresses where email_normalized = '${them}' limit 1`);
   await page.goto(`${URL_}/projects/${outreach}?tab=results&item=${themId}`);

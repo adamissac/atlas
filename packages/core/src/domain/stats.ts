@@ -132,6 +132,15 @@ export function waitsOnYou(sql: Db) {
     and not exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'queued', 'sending'))`;
 }
 
+/**
+ * A conversation waits on them when you wrote last, it isn't marked done, and it didn't bounce. `t` is the
+ * email_threads alias. Inbox's "Waiting on them" and Home's "Waiting on others" use this one definition.
+ */
+export function waitsOnThem(sql: Db) {
+  return sql`t.done_at is null and (select m.direction from email_messages m where m.thread_id = t.id and not m.is_draft order by m.sent_at desc limit 1) = 'outbound'
+    and not exists (select 1 from email_messages m where m.thread_id = t.id and m.classification = 'delivery_failure')`;
+}
+
 export async function repliesWaiting(sql: Db, workspaceId: string): Promise<number> {
   const [r] = await sql`select count(*)::int as n from email_threads t where t.workspace_id = ${workspaceId} and ${waitsOnYou(sql)}`;
   return r.n;

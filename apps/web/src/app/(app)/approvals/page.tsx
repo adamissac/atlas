@@ -24,8 +24,12 @@ const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent
 export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string; list?: string; n?: string }> }) {
   const s = await requireSession();
   const sp = await searchParams;
-  const view = (sp.view && sp.view in VIEWS ? sp.view : "todo") as keyof typeof VIEWS;
   const sql = db();
+  // A link to one email (from Home, a notification, a project) opens the list that holds it, so it lands on that email.
+  const own = !(sp.view && sp.view in VIEWS) && sp.draft && /^[0-9a-f-]{36}$/i.test(sp.draft)
+    ? (await sql`select status from email_drafts where id = ${sp.draft} and workspace_id = ${s.workspaceId}`)[0]?.status as string | undefined : undefined;
+  const holder = own ? (Object.keys(VIEWS) as (keyof typeof VIEWS)[]).find((k) => (VIEWS[k].status as readonly string[]).includes(own)) : undefined;
+  const view = (sp.view && sp.view in VIEWS ? sp.view : holder ?? "todo") as keyof typeof VIEWS;
   const status = [...VIEWS[view].status];
   const [drafts, total, followups] = await Promise.all([
     listDrafts(sql, s.workspaceId, { status }),

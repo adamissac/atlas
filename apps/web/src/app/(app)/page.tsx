@@ -1,6 +1,7 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
-import { chatGPTStatus, db, dueReminders, homeDigest, repliesWaiting, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, workerStatus } from "@atlas/core";
+import { chatGPTStatus, db, dueReminders, homeDigest, repliesWaiting, listAIConnections, listEmailAccounts, listProjects, overviewStats, replyInsight, SAID_NO, SAID_YES, waitsOnThem, waitsOnYou, workerStatus } from "@atlas/core";
 import { insightAction, reminderAction } from "@/app/actions";
 import { ActionButton } from "@/components/action-form";
 import { Composer } from "@/components/composer";
@@ -13,13 +14,30 @@ import { requireSession } from "@/lib/session";
 export const metadata = { title: "Home" };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** One line of a Home list: what it is, a muted second line, and where it goes. */
+function Row({ tone, href, go, text, sub }: { tone: Tone; href: string; go: string; text: ReactNode; sub?: string }) {
+  return (
+    <li>
+      <Link href={href} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] hover:bg-panel-2">
+        <Dot tone={tone} />
+        <span className="min-w-0 flex-1"><span className="line-clamp-2">{text}</span>{sub && <span className="block truncate text-xs text-muted">{sub}</span>}</span>
+        <span className="flex shrink-0 items-center gap-1 text-accent">{go} <ChevronRight size={14} /></span>
+      </Link>
+    </li>
+  );
+}
+const More = ({ href, text }: { href: string; text: string }) => (
+  <li><Link href={href} className="block px-4 py-2 pl-9 text-xs text-muted hover:text-fg">{text} ›</Link></li>
+);
 /** Events worth a line on Home: something was found, written, sent, answered or finished. Not every step of the machinery. */
-const MEANINGFUL = ["research.result", "approval.requested", "email.sent", "email.sent_from_mailbox", "reply.received", "followup.drafted", "project.understood", "run.completed", "email.failed"];
+// Emails waiting for the owner are listed under Needs you, so they aren't repeated here.
+const MEANINGFUL = ["research.result", "email.sent", "email.sent_from_mailbox", "reply.received", "project.understood", "run.completed", "email.failed"];
 
 export default async function HomePage() {
   const s = await requireSession();
   const sql = db();
-  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest, waiting] = await Promise.all([
+  const [st, projects, worker, accounts, conns, [me], recent, insight, briefs, due, digest, waiting, toReview, toAnswer, [others]] = await Promise.all([
     overviewStats(sql, s.workspaceId), listProjects(sql, s.workspaceId), workerStatus(sql),
     listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId),
     sql`select (select count(*)::int from documents where workspace_id = ${s.workspaceId} and (is_default_resume or category in ('resume', 'cv') or title ~* '(r[eé]sum[eé]|(^|[^a-z])cv([^a-z]|$))'))
@@ -30,7 +48,7 @@ export default async function HomePage() {
         where c.workspace_id = ${s.workspaceId} and pc.remind_on <= current_date order by pc.remind_on limit 5) x) as reminders,
       (select coalesce(json_agg(x), '[]'::json) from (select a.project_id, p.title, count(*)::int as n from assistant_actions a left join projects p on p.id = a.project_id
         where a.workspace_id = ${s.workspaceId} and a.status = 'proposed' and exists (select 1 from agent_messages g where g.id = a.message_id and g.archived_at is null) group by 1, 2 limit 4) x) as proposals`,
-    sql`select e.id, e.message, e.created_at, e.project_id, p.title from agent_events e left join projects p on p.id = e.project_id
+    sql`select e.id, e.type, e.message, e.created_at, e.project_id, e.metadata, p.title from agent_events e left join projects p on p.id = e.project_id
       where e.workspace_id = ${s.workspaceId} and e.type in ${sql(MEANINGFUL)} and e.message not like 'No new people%' order by e.created_at desc limit 6`,
     replyInsight(sql, s.workspaceId),
     // Briefs from the last week, where their latest reply still says yes to a call or interview (a later "sorry, can't" wins).
@@ -41,6 +59,15 @@ export default async function HomePage() {
     dueReminders(sql, s.workspaceId),
     homeDigest(sql, s.workspaceId),
     repliesWaiting(sql, s.workspaceId),
+    // The emails and replies themselves, so each line opens that exact email or conversation.
+    sql`select d.id, d.kind, d.status, coalesce(c.full_name, v.to_email) as name, v.subject, (v.validation->>'passed')::boolean as passed, count(*) over ()::int as total
+      from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
+      where d.workspace_id = ${s.workspaceId} and d.status in ('pending_approval', 'approved', 'failed', 'uncertain') order by d.status = 'failed' desc, d.created_at desc limit 4`,
+    sql`select t.id, t.subject, (select coalesce(c.full_name, m.from_name, m.from_email) from email_messages m
+        left join contact_email_addresses a on a.workspace_id = m.workspace_id and a.email_normalized = lower(m.from_email) left join contacts c on c.id = a.contact_id
+        where m.thread_id = t.id and m.direction = 'inbound' order by m.sent_at desc limit 1) as name
+      from email_threads t where t.workspace_id = ${s.workspaceId} and ${waitsOnYou(sql)} order by t.last_message_at desc nulls last limit 3`,
+    sql`select count(*)::int as n, min(t.last_message_at) as oldest from email_threads t where t.workspace_id = ${s.workspaceId} and ${waitsOnThem(sql)}`,
   ]);
   // "Since you were last here", in plain counts; nothing shows when nothing happened.
   const away = [digest.results && plural(digest.results, "new result", "new results"), digest.sent && plural(digest.sent, "email sent", "emails sent"),
@@ -49,9 +76,7 @@ export default async function HomePage() {
 
   // Everything that waits on the owner, most urgent first. Setup gaps come last and only while they still block something.
   const todo: { tone: Tone; text: string; href: string; go: string; ask?: boolean }[] = [];
-  if (st.awaiting_approval) todo.push({ tone: "accent", text: `${plural(st.awaiting_approval, "email", "emails")} ready for review`, href: "/approvals", go: "Review" });
-  // Replies that wait on you (filed under a project or not), then mail Atlas couldn't place: two separate things.
-  if (waiting) todo.push({ tone: "accent", text: `${plural(waiting, "reply waits", "replies wait")} for your answer`, href: "/inbox?filter=waiting", go: "Open" });
+  // The emails to review and the replies to answer are listed one by one above these; mail Atlas couldn't place is separate.
   if (st.unassigned_threads) todo.push({ tone: "neutral", text: `${plural(st.unassigned_threads, "conversation", "conversations")} Atlas couldn't match to a project`, href: "/inbox?filter=review", go: "Look" });
   for (const b of briefs) todo.push({ tone: "accent", text: `${b.name} said yes. Your brief is ready`, href: `/inbox?thread=${b.thread_id}`, go: "Open" });
   for (const r of me.reminders as { project_id: string; contact_id: string; full_name: string; next_action: string | null }[]) {
@@ -63,7 +88,10 @@ export default async function HomePage() {
   }
   if (me.unchecked) todo.push({ tone: "accent", text: `${plural(me.unchecked, "fact", "facts")} about you to check before Atlas uses ${me.unchecked === 1 ? "it" : "them"}`, href: "/profile", go: "Check" });
   if (!aiOk) todo.push({ tone: "warn", text: "AI isn't connected, so nothing can be researched or written", href: "/integrations", go: "Connect" });
-  if (!accounts.length) todo.push({ tone: "warn", text: "Gmail isn't connected, so emails can't be drafted or sent", href: "/integrations", go: "Connect" });
+  // Atlas writes emails without a mailbox; only sending needs one, so say so only when something is waiting to go or an outreach project is live.
+  if (!accounts.some((a) => a.status === "connected") && (toReview.length || projects.some((p) => p.workflow === "outreach" && p.status === "active"))) {
+    todo.push({ tone: "warn", text: accounts.length ? "Gmail needs you to sign in again. Emails are kept; none can go until you do" : "Gmail isn't connected. Atlas can write emails, but none can be sent until it is", href: "/integrations", go: "Connect" });
+  }
   // A résumé helps first emails to people you don't know; a reply or a one-off email doesn't need one, so don't ask until it would be used.
   if (!me.resumes && projects.some((p) => p.workflow === "outreach" && p.status !== "archived")) todo.push({ tone: "neutral", text: "Adding your résumé lets Atlas mention your real experience in first emails", href: "/profile", go: "Add it" });
   if (!worker.macOnline) {
@@ -71,6 +99,17 @@ export default async function HomePage() {
       ? { tone: "neutral", text: "Your Mac is off. Mail and sending still run; research waits for it", href: "/settings#diagnostics", go: "Details" }
       : { tone: "err", text: "Atlas isn't running anywhere, so research, mail and sending wait", href: "/settings#diagnostics", go: "Details" });
   }
+  const live = projects.filter((p) => p.status !== "archived").slice(0, 5);
+  /** Where a recent result opens: the email, the conversation or the person it is about, else its project. */
+  const target = (e: { type: string; project_id: string | null; metadata: Record<string, string> | null }) => {
+    const m = e.metadata ?? {};
+    if (m.threadId) return `/inbox?thread=${m.threadId}`;
+    if (m.draftId) return `/approvals?draft=${m.draftId}`;
+    if (m.contactId && e.project_id) return `/projects/${e.project_id}?tab=results&item=${m.contactId}`;
+    if (m.itemId && e.project_id) return `/projects/${e.project_id}?tab=results`;
+    return e.project_id ? `/projects/${e.project_id}` : "/activity";
+  };
+  const reviewTotal = toReview[0]?.total ?? 0;
   const sub = (p: (typeof projects)[number]) => p.workflow === "outreach"
     ? [p.contacts && plural(p.contacts, "person found", "people found"), p.pending_approval && `${p.pending_approval} to review`, p.sent && `${p.sent} sent`, p.replies && plural(p.replies, "reply", "replies")].filter(Boolean).join(" · ") || "Nobody found yet"
     : p.results ? plural(p.results, p.workflow === "opportunities" ? "opportunity" : "finding", p.workflow === "opportunities" ? "opportunities" : "findings") : "Nothing found yet";
@@ -80,12 +119,9 @@ export default async function HomePage() {
       <h1 className="mb-4 text-2xl font-semibold tracking-tight">What do you want to do?</h1>
       <Composer />
 
-      {(away.length > 0 || digest.working.length > 0) && (
-        <Card className="mt-4 space-y-1 px-4 py-3 text-[13px]" data-testid="digest">
-          {away.length > 0 && digest.since && <p><span className="text-muted">Since you were here {ago(digest.since)}:</span> {away.join(" · ")}</p>}
-          {digest.working.map((w) => (
-            <p key={w.id} className="truncate"><Link href={`/projects/${w.id}`} className="hover:underline"><span className="text-muted">Working on</span> {w.title}{w.step && <span className="text-muted"> · {w.step}</span>}</Link></p>
-          ))}
+      {away.length > 0 && digest.since && (
+        <Card className="mt-4 px-4 py-3 text-[13px]" data-testid="digest">
+          <p><span className="text-muted">Since you were here {ago(digest.since)}:</span> {away.join(" · ")}</p>
         </Card>
       )}
 
@@ -109,12 +145,21 @@ export default async function HomePage() {
         </>
       )}
 
-      <h2 className="mt-8 mb-2 text-base font-semibold">Needs your attention</h2>
+      <h2 className="mt-8 mb-2 text-base font-semibold">Needs you</h2>
       <Card>
-        {!todo.length ? (
+        {!todo.length && !toReview.length && !toAnswer.length ? (
           <p className="px-4 py-4 text-[13px] text-muted">Nothing needs you right now</p>
         ) : (
           <ul className="divide-y divide-line">
+            {toReview.map((d) => {
+              const what = d.kind === "follow_up" ? "Follow-up to " : d.kind === "reply" ? "Reply to " : "";
+              const state = d.status === "failed" ? "didn't send" : d.status === "uncertain" ? "checking the send" : d.status === "approved" ? "approved, not sent" : d.passed === false ? "needs fixing" : null;
+              return <Row key={d.id} tone={d.status === "failed" || d.passed === false ? "warn" : "accent"} href={`/approvals?draft=${d.id}`} go="Review"
+                text={<>{what}{d.name}{state && <span className="text-muted"> · {state}</span>}</>} sub={d.subject} />;
+            })}
+            {reviewTotal > toReview.length && <More href="/approvals" text={`All ${reviewTotal} emails to review`} />}
+            {toAnswer.map((t) => <Row key={t.id} tone="accent" href={`/inbox?thread=${t.id}`} go="Answer" text={<>{t.name ?? "Someone"} <span className="text-muted">wrote back</span></>} sub={t.subject} />)}
+            {waiting > toAnswer.length && <More href="/inbox?filter=waiting" text={`All ${waiting} replies waiting for your answer`} />}
             {todo.map((t) => (
               <li key={t.text + t.href}>
                 {t.ask ? (
@@ -136,6 +181,30 @@ export default async function HomePage() {
         )}
       </Card>
 
+      {digest.working.length > 0 && (
+        <>
+          <h2 className="mt-8 mb-2 text-base font-semibold">Atlas is working</h2>
+          <Card>
+            <ul className="divide-y divide-line">
+              {digest.working.map((w) => <Row key={w.id} tone="ok" href={`/projects/${w.id}`} go="Open" text={w.title} sub={w.step ?? undefined} />)}
+            </ul>
+          </Card>
+        </>
+      )}
+
+      {others.n > 0 && (
+        <>
+          <h2 className="mt-8 mb-2 text-base font-semibold">Waiting on others</h2>
+          <Card>
+            <ul className="divide-y divide-line">
+              <Row tone="neutral" href="/inbox?filter=them" go="See them"
+                text={`${plural(others.n, "conversation where", "conversations where")} you wrote last`}
+                sub={others.oldest ? `The oldest went quiet ${ago(others.oldest)}. Atlas drafts follow-ups for your OK when they're due.` : undefined} />
+            </ul>
+          </Card>
+        </>
+      )}
+
       {insight && (
         <Card className="mt-3 p-4 text-[13px]">
           <p className="font-medium">{insight.title}</p>
@@ -148,16 +217,16 @@ export default async function HomePage() {
         </Card>
       )}
 
-      {projects.length > 0 && (
+      {live.length > 0 && (
         <>
           <div className="mt-8 mb-2 flex items-baseline justify-between">
             <h2 className="text-base font-semibold">Your projects</h2>
             <Link href="/projects" className="text-xs text-muted hover:text-fg">See all</Link>
           </div>
           <div className="space-y-2">
-            {projects.slice(0, 6).map((p) => {
+            {live.map((p) => {
               return (
-                <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3 hover:border-muted/50">
+                <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2.5 hover:border-muted/50">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium">{p.title}</div>
                     <div className="truncate text-xs text-muted">{sub(p)}</div>
@@ -178,7 +247,7 @@ export default async function HomePage() {
             <ul className="divide-y divide-line">
               {recent.map((e) => (
                 <li key={e.id}>
-                  <Link href={e.project_id ? `/projects/${e.project_id}` : "/activity"} className="flex items-baseline gap-3 px-4 py-2.5 text-[13px] hover:bg-panel-2">
+                  <Link href={target(e as never)} className="flex items-baseline gap-3 px-4 py-2.5 text-[13px] hover:bg-panel-2">
                     <span className="min-w-0 flex-1">{e.message}{e.title && <span className="text-muted"> · {e.title}</span>}</span>
                     <span className="shrink-0 text-xs text-muted">{ago(e.created_at)}</span>
                   </Link>
