@@ -75,7 +75,7 @@ export type StageInput = {
 
 const REPLY: Record<string, string> = {
   positive_response: "interested", interview_invitation: "invited you to talk", meeting_invitation: "wants to meet", question: "asked a question",
-  request_for_information: "asked for more", referral: "pointed you to someone", other: "wrote back", unclassified: "wrote back",
+  request_for_information: "asked for more", referral: "pointed you to someone", meeting_cancelled: "called off the meeting", other: "wrote back", unclassified: "wrote back",
 };
 
 export function personStage(r: StageInput, now = new Date()): PersonStage {

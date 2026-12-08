@@ -232,7 +232,7 @@ async function associate(sql: Db, workspaceId: string, threadId: string, m: Prov
 /** Replies that mean "yes, let's talk": a call, a meeting or an interview. A friendly "interesting, thanks" is not a yes. */
 export const SAID_YES = ["meeting_invitation", "interview_invitation"];
 /** Replies that take a yes back. The latest reply in a conversation decides. */
-export const SAID_NO = ["rejection", "no_positions", "unsubscribe"];
+export const SAID_NO = ["rejection", "no_positions", "unsubscribe", "meeting_cancelled"];
 
 async function onInbound(sql: Db, workspaceId: string, threadId: string, m: ProviderMessage, cls: ReturnType<typeof classifyMessage>, projectIds: string[]) {
   const sender = normalizeEmail(m.from);
