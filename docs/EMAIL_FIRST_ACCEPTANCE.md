@@ -30,7 +30,7 @@ Nothing in this pass was verified with real AI output or a real Gmail mailbox; t
 |---|---|---|
 | P0 | F01–F07 | Done. One overview (F01), one activity line (F02), one change mark (F03), one review/editor with next/previous (F04–F06), Send bound to the exact version and mailbox (F07/B09). |
 | P0 | B01–B04 | B01–B03 done. B04 done: people already contacted are caught at discovery, and research runs in two passes (a light "who" pass, then a look at their own work only for relevant people no one is in touch with). Tuning it with a real model is open. |
-| P0 | B05–B07 | B06 and B07 done. B05 part: numbers, years and units are checked where they are said. Author vs lab attribution needs real examples. |
+| P0 | B05–B07 | B06 and B07 done. B05 part: numbers, years and units are checked where they are said. Author vs lab: a paper is theirs only if their name is with its title; one on a page that names them elsewhere is "their lab's work", given to the writer as such, and "your paper" about it warns. Tuning on real pages needs real examples. |
 | P0 | B08–B13 | Done: compare-and-swap rewrites, version- and envelope-bound send, auto-send paused, mailbox coverage, Gmail-copy reconciliation, missing check blocks Send. |
 | P1 | F08–F13 | Done. |
 | P1 | F14–F17 | Done. |

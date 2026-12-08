@@ -525,6 +525,7 @@ async function processCandidate(
 
   // Only research Atlas verified itself is presented to the writer as verified.
   const verifiedPubs = v.publications.filter((p) => p.status === "verified");
+  const labPubs = v.publications.filter((p) => p.labOnly);
   const research = [
     `RECIPIENT_NAME: ${cand.full_name}`,
     `Role: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")} (identity verified on ${new URL(cand.profile_url).hostname})`,
@@ -535,6 +536,7 @@ async function processCandidate(
     verifiedPubs.length
       ? `VERIFIED WORK (papers, posts, products or talks; Atlas opened these pages and confirmed title + author):\n${verifiedPubs.map((p, i) => `${i === 0 ? "PAPER_TITLE: " : "- "}${p.title}\n  ${p.summarySupported === false ? "Summary: NOT CONFIRMED on the page. Name the paper only; do not describe what it found or how." : `Summary (its content was found on the page): ${p.summary}`}`).join("\n")}`
       : "No specific paper, post or product of theirs could be verified. Do NOT name or describe one; refer to their area of work instead.",
+    ...(labPubs.length ? [`FROM THEIR LAB OR GROUP (on a page that names them, but they are NOT confirmed as an author; if you mention one, call it their lab's or group's work, never "your paper"):\n${labPubs.map((p) => `- ${p.title}`).join("\n")}`] : []),
     `Why they fit: ${cand.alignment_rationale}`,
     `Opportunity: ${cand.opportunity_type}; eligibility: ${cand.eligibility_notes ?? "unknown"}; remote: ${cand.remote_notes ?? "unknown"}`,
   ].join("\n");
@@ -560,7 +562,7 @@ async function processCandidate(
     const body = signOff(g.data.body, signature);
     const validation = validateDraftContent({
       to, subject: g.data.subject, body, verifiedEmails: [to], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
-      attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
+      attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), labTitles: labPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
       knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, signature], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples, otherDrafts,
     });
     return { g, body, validation };

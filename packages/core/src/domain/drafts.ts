@@ -43,6 +43,8 @@ export function validateDraftContent(input: {
   attachedCount: number;
   attachmentProblems: string[];
   referenceTitles: string[];
+  /** Titles found on a page that names the recipient, but not as an author: their lab's work (B05). */
+  labTitles?: string[];
   targetLength?: string;
   duplicate?: DuplicateCheck;
   kind: DraftKind;
@@ -88,10 +90,16 @@ export function validateDraftContent(input: {
   const over = OVERCLAIM.filter((re) => re.test(input.body));
   add("Claims", over.length ? "warn" : "pass", over.length ? "Possible overclaim (e.g. having read a full paper or expertise). Verify against your profile." : "No overclaiming phrases detected.");
 
+  // A paper is often referred to by its short name ("GraspFlow" for "GraspFlow: Learning ..."), so accept either.
+  const forms = (t: string) => { const full = t.toLowerCase().trim(); const short = full.split(/[:\u2014]| - /)[0].trim(); return [full.slice(0, 40), ...(short.length >= 4 && short !== full ? [short] : [])]; };
+  if (input.kind === "initial" && input.labTitles?.length) {
+    // "your paper X" about a paper of their lab that they aren't confirmed to have written.
+    const sentences = `${input.subject}. ${input.body}`.toLowerCase().split(/(?<=[.!?])\s+|\n+/);
+    const owned = input.labTitles.filter((t) => t && sentences.some((sn) => forms(t).some((f) => sn.includes(f)) && /\b(your|you)\b/.test(sn) && !/\byour (lab|group|team|lab's|group's|team's)\b/.test(sn)));
+    if (owned.length) add("Whose work", "warn", `Atlas found ${owned.map((t) => `“${t.slice(0, 80)}”`).join(" and ")} on their lab's page, but couldn't confirm they are an author. Call it their lab's work, or check the author list.`);
+  }
   if (input.kind === "initial" && input.referenceTitles.length) {
     const lower = input.body.toLowerCase();
-    // A paper is often referred to by its short name ("GraspFlow" for "GraspFlow: Learning ..."), so accept either.
-    const forms = (t: string) => { const full = t.toLowerCase().trim(); const short = full.split(/[:\u2014]| - /)[0].trim(); return [full.slice(0, 40), ...(short.length >= 4 && short !== full ? [short] : [])]; };
     const hit = input.referenceTitles.some((t) => t && forms(t).some((f) => lower.includes(f)));
     add("Research reference", hit ? "pass" : "warn", hit ? "References a verified publication/project from research." : "Does not reference any verified publication title from the research record.");
   }
