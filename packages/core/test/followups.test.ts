@@ -94,6 +94,64 @@ describe("P0-10 follow-ups use the right mailbox and thread", () => {
   });
 });
 
+describe("B16 follow-ups fit what actually happened", () => {
+  const thread = async (draftId: string) => (await sql`select provider_thread_id from sent_messages where draft_id = ${draftId}`)[0].provider_thread_id as string;
+  const inDays = (d: number) => new Date(Date.now() + d * 86_400_000);
+  const spoken = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+
+  it("no follow-up to an address that bounced", async () => {
+    const s = await sentFrom(accA);
+    simulatedMailbox(A).receive({ from: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)", body: `Address not found: ${s.to} couldn't be reached.`, threadId: await thread(s.draftId) });
+    await syncAccount(sql, ws, accA);
+    expect(await task(s.draftId)).toMatchObject({ status: "cancelled", cancel_reason: "Delivery failed" }); // the sync calls it off
+    // And if it were still pending (say the bounce was filed elsewhere), the scan doesn't write one either.
+    await sql`update follow_up_tasks set status = 'pending', cancel_reason = null where original_draft_id = ${s.draftId}`;
+    await scanFollowUps(sql, ws, deps);
+    expect(await task(s.draftId)).toMatchObject({ status: "cancelled", cancel_reason: "The first email bounced" });
+    expect(await followUp(s.draftId)).toBeUndefined();
+  });
+
+  it("away until a date: the follow-up waits until two days after they're back, and says so", async () => {
+    const s = await sentFrom(accA);
+    const back = inDays(10);
+    simulatedMailbox(A).receive({ from: s.to, subject: "Automatic reply: Question", body: `I am out of the office until ${spoken(back)} with limited access to email.`, threadId: await thread(s.draftId) });
+    await syncAccount(sql, ws, accA);
+    await scanFollowUps(sql, ws, deps);
+    expect(await followUp(s.draftId)).toBeUndefined();
+    const [f] = await sql`select status, due_at from follow_up_tasks where original_draft_id = ${s.draftId}`;
+    expect(f.status).toBe("pending");
+    const expected = Date.UTC(back.getUTCFullYear(), back.getUTCMonth(), back.getUTCDate()) + 2 * 86_400_000;
+    expect(new Date(f.due_at).getTime()).toBe(expected);
+    const [pc] = await sql`select next_action from project_contacts where project_id = ${s.project} and contact_id = ${s.contactId}`;
+    expect(pc.next_action).toMatch(/^Away until .+ Follow-up waits until/);
+    await scanFollowUps(sql, ws, deps); // running again changes nothing
+    expect((await sql`select due_at from follow_up_tasks where original_draft_id = ${s.draftId}`)[0].due_at.getTime()).toBe(expected);
+  });
+
+  it("back already: the follow-up is written, with what's new since the first email and nothing private", async () => {
+    const s = await sentFrom(accA);
+    simulatedMailbox(A).receive({ from: s.to, subject: "Out of office", body: "I am away from my email.", threadId: await thread(s.draftId) });
+    await syncAccount(sql, ws, accA);
+    await sql`update email_messages set sent_at = now() - interval '9 days' where workspace_id = ${ws} and subject = 'Out of office'`;
+    await sql`insert into profile_facts (workspace_id, section, label, value, provenance, status, kind) values
+      (${ws}, 'experience', 'New result', 'Won the regional robotics prize', 'user', 'confirmed', 'fact'),
+      (${ws}, 'experience', 'Private note', 'Secret detail', 'user', 'confirmed', 'fact')`;
+    await sql`update profile_facts set is_private = true where workspace_id = ${ws} and label = 'Private note'`;
+    const prompts: string[] = [];
+    const spy = new Proxy(deps.provider, { get(t, k) {
+      const v = (t as unknown as Record<string | symbol, unknown>)[k];
+      if (k === "execute") return (req: { input: string; instructions: string }) => { prompts.push(`${req.instructions}\n${req.input}`); return t.execute(req as never); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    await scanFollowUps(sql, ws, { provider: spy as never });
+    expect((await task(s.draftId)).status).toBe("drafted");
+    const prompt = prompts.join("\n");
+    expect(prompt).toMatch(/NEW SINCE THE FIRST EMAIL[\s\S]*Won the regional robotics prize/);
+    expect(prompt).not.toMatch(/Secret detail/);
+    expect(prompt).toMatch(/out-of-office reply and should be back now/);
+  });
+});
+
 describe("finding 24: a reply that waits on you is counted, filed under a project or not", () => {
   it("waits until answered or marked done; an auto-reply never waits; a new message after Done waits again", async () => {
     const { repliesWaiting, markThreadDone } = await import("../src/domain/stats");
