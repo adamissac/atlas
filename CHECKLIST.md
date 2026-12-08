@@ -171,6 +171,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | One email editor everywhere: From/To/Subject, edit in place, ask for changes, one Send with a full confirmation, previous/next, moves on by itself | Done | e2e and a demo walkthrough; Send only to the simulated mailbox |
 | Send bound to the version and mailbox on screen; unchecked emails can't be sent; rewrites never overwrite newer edits | Done | Unit tests |
 | Gmail copies at send: one already sent from Gmail is recorded, not sent again; one changed in Gmail waits; a signed-out mailbox makes the email wait, not fail; no stale or second copies | Done | Unit tests (`mailbox-safety.test.ts`), simulated mailbox |
+| Pages stay current by themselves (only when something changed; never while typing; every tab; says when it can't update) | Done | Unit test, e2e two-tab stage |
 | Emails follow their purpose (research position, discussion, job, networking, other); signature exactly once | Done | Unit tests. Real-model quality unrated |
 | Project overview: ready, sent, replied first; understanding and activity folded | Done | Screenshots before/after |
 | Standalone email and replies without a project | Yes | Migration 0024. A reply in a conversation no project owns, and a one-off email asked for in chat ("write a thank-you to my TA sam@…"), are saved for approval with no project. Same approval, outbox, mailbox, do-not-contact and pause rules. Uses the ChatGPT plan only (no paid AI outside a project). Tests: `standalone.test.ts`, e2e stage |
