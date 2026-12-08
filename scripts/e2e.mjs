@@ -257,6 +257,21 @@ async function main() {
   await conv.getByText("Meeting invitation").first().waitFor();
   ok(await conv.getByRole("link", { name: "Re: research" }).first().getAttribute("href").then((h) => /\/inbox\?thread=/.test(h ?? "")), "a received email should open its conversation in Inbox");
 
+  say("Inbox: opens on what needs you; Later takes a conversation out until a set day");
+  await page.goto(`${URL_}/inbox`);
+  const yes = main.locator("ul li a", { hasText: "Re: research" }).first();
+  await yes.getByText("Needs your answer").waitFor(); // opened on Needs you, which holds it
+  const yesThread = q(`select thread_id from email_messages where provider_message_id = 'e2e-yes-1'`);
+  await page.goto(`${URL_}/inbox?filter=waiting&thread=${yesThread}`);
+  await main.getByText("1 message · in the simulated mailbox").first().waitFor();
+  await main.getByRole("button", { name: "Next week" }).click();
+  await main.getByRole("button", { name: "Not done" }).waitFor(); // out of the list: the conversation now offers to come back
+  await page.goto(`${URL_}/inbox?filter=waiting`);
+  ok((await main.locator("ul li a", { hasText: "Re: research" }).count()) === 0, "a conversation put off until next week should leave Needs you");
+  ok(q(`select count(*) from reminders where thread_id = '${yesThread}' and status = 'open'`) === "1", "Later should leave a reminder for that day");
+  ok((await main.locator('select[name="filter"] option').allTextContents()).includes("Good news"), "the narrower lists should be one pick away");
+  q(`update email_threads set done_at = null where id = '${yesThread}'; delete from reminders where thread_id = '${yesThread}'`); // back as it was, for later stages
+
   say("what gets answers: one card with plain counts, and its rule goes to Memory");
   q(`do $$ declare w uuid; a uuid; d uuid; t uuid; i int; e text; begin
     w := (${WS}); a := (${ACCT});

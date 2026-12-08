@@ -504,6 +504,15 @@ export async function threadDoneAction(_: ActionState, fd: FormData) {
   });
 }
 
+/** "Later" on a conversation: out of the list now, back on Home on that day (or sooner if they write). */
+export async function threadLaterAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const days = s(fd, "op") === "week" ? 7 : 1;
+    await core.snoozeThread(db(), ctx.workspaceId, s(fd, "threadId"), days);
+    return done(days === 7 ? "Back next week" : "Back tomorrow");
+  });
+}
+
 // ───────────── files & profile ─────────────
 /** A reminder on Home: done (a repeating one comes back), or later. */
 export async function reminderAction(_: ActionState, fd: FormData) {
