@@ -21,6 +21,8 @@ export type TrackerRow = {
   draft_id: string | null; draft_status: string | null; thread_id: string | null; draft_date: Date | null; sent_date: Date | null; subject: string | null; email_body: string | null;
   attachments: string | null; email_account: string | null; provider_message_id: string | null; provider_thread_id: string | null; response_status: string | null;
   follow_up_date: Date | null; next_action: string | null; notes: string | null; remind_on: string | null; thread_link: string | null;
+  /** The newest later email still in play (a follow-up or a reply waiting for your OK, ready, or stuck), if any. */
+  open_draft_id: string | null; open_draft_kind: string | null; open_draft_status: string | null;
 };
 
 export async function trackerRows(sql: Db, workspaceId: string, projectId: string): Promise<TrackerRow[]> {
@@ -43,7 +45,8 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
         and m.direction = 'inbound' and coalesce(m.classification, '') <> 'automatic_response'
         order by (m.classification is distinct from 'delivery_failure') desc, m.sent_at desc limit 1) as response_status,
       (select f.due_at from follow_up_tasks f where f.original_draft_id = d.id and f.status = 'pending') as follow_up_date,
-      pc.next_action, pc.notes, pc.remind_on::text as remind_on
+      pc.next_action, pc.notes, pc.remind_on::text as remind_on,
+      od.id as open_draft_id, od.kind as open_draft_kind, od.status as open_draft_status
     from project_contacts pc
     join contacts c on c.id = pc.contact_id
     left join organizations o on o.id = c.organization_id
@@ -53,6 +56,8 @@ export async function trackerRows(sql: Db, workspaceId: string, projectId: strin
     left join draft_versions v on v.draft_id = d.id and v.version = d.current_version
     left join lateral (select * from sent_messages s where s.draft_id = d.id limit 1) s on true
     left join email_accounts ea on ea.id = s.email_account_id
+    left join lateral (select x.id, x.kind, x.status from email_drafts x where x.project_id = pc.project_id and x.contact_id = c.id and x.kind in ('follow_up', 'reply')
+      and x.status in ('pending_approval', 'approved', 'queued', 'sending', 'uncertain', 'failed') order by x.created_at desc limit 1) od on true
     where pc.project_id = ${projectId} and c.workspace_id = ${workspaceId}
     order by pc.relevance_score desc nulls last, c.full_name`;
   return rows.map((r) => ({ ...r, thread_link: r.provider_thread_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(r.email_account ?? "")}#all/${r.provider_thread_id}` : null }));
@@ -169,4 +174,36 @@ export async function projectReport(sql: Db, workspaceId: string, projectId: str
     out.push("");
   }
   return out.join("\n");
+}
+
+export type TimelineItem = {
+  at: Date; kind: "sent" | "received" | "draft"; subject: string | null; snippet: string | null;
+  classification: string | null; thread_id: string | null; draft_id: string | null; draft_kind: string | null; draft_status: string | null;
+};
+
+/**
+ * Everything between the owner and one person, oldest first: mail Atlas keeps (either way, any project or none),
+ * emails sent from Atlas that the mailbox hasn't shown yet, and emails still waiting to go. Limited to the latest 40.
+ */
+export async function personTimeline(sql: Db, workspaceId: string, contactId: string): Promise<TimelineItem[]> {
+  const rows = await sql<TimelineItem[]>`
+    with addrs as (select email_normalized as a from contact_email_addresses where workspace_id = ${workspaceId} and contact_id = ${contactId})
+    select * from (
+      select m.sent_at as at, (case when m.direction = 'inbound' then 'received' else 'sent' end) as kind, m.subject, m.snippet, m.classification,
+        m.thread_id, null::uuid as draft_id, null::text as draft_kind, null::text as draft_status
+      from email_messages m where m.workspace_id = ${workspaceId} and not m.is_draft
+        and (lower(m.from_email) in (select a from addrs) or exists (select 1 from unnest(m.to_emails) t where lower(t) in (select a from addrs)))
+      union all
+      select s.sent_at, 'sent', s.subject, null, null, t.id, s.draft_id, d.kind, 'sent'
+      from sent_messages s left join email_drafts d on d.id = s.draft_id
+      left join email_threads t on t.provider_thread_id = s.provider_thread_id and t.account_id = s.email_account_id
+      where s.workspace_id = ${workspaceId} and (s.contact_id = ${contactId} or s.to_email_normalized in (select a from addrs))
+        and not exists (select 1 from email_messages m where m.workspace_id = ${workspaceId} and m.provider_message_id = s.provider_message_id)
+      union all
+      select d.updated_at, 'draft', v.subject, left(v.body_text, 160), null, d.reply_to_thread_id, d.id, d.kind, d.status
+      from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+      where d.workspace_id = ${workspaceId} and (d.contact_id = ${contactId} or d.recipient_email_normalized in (select a from addrs))
+        and d.status in ('pending_approval', 'approved', 'queued', 'sending', 'uncertain', 'failed')
+    ) x order by at desc limit 40`;
+  return rows.reverse();
 }

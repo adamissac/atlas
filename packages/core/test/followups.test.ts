@@ -187,6 +187,38 @@ describe("F08 an auto-reply or a bounce is not a reply", () => {
   });
 });
 
+describe("F09 one person: the email in play now, and every email with them", () => {
+  it("a follow-up waiting for your OK is what the row shows, and the timeline has the whole conversation", async () => {
+    const { trackerRows, personTimeline } = await import("../src/domain/tracker");
+    const s = await sentFrom(accA);
+    await scanFollowUps(sql, ws, deps);
+    const row = (await trackerRows(sql, ws, s.project)).find((r) => r.contact_id === s.contactId)!;
+    expect(row).toMatchObject({ open_draft_kind: "follow_up", open_draft_status: "pending_approval" });
+    expect(row.open_draft_id).not.toBe(row.draft_id);
+
+    simulatedMailbox(A).receive({ from: s.to, subject: "an unrelated note", body: "By the way, see you at the seminar." }); // outside any thread Atlas started
+    await syncAccount(sql, ws, accA);
+    const t = await personTimeline(sql, ws, s.contactId);
+    const kinds = t.map((x) => x.kind);
+    expect(kinds.indexOf("sent")).toBeGreaterThanOrEqual(0);
+    expect(kinds.indexOf("sent")).toBeLessThan(kinds.indexOf("draft")); // the first email, then the follow-up written after it
+    expect(t.find((x) => x.kind === "sent")?.subject).toMatch(/Question/);
+    expect(t.find((x) => x.kind === "draft")).toMatchObject({ draft_kind: "follow_up", draft_status: "pending_approval" });
+    expect(t.some((x) => x.kind === "received" && x.subject === "an unrelated note")).toBe(true);
+    expect(t.filter((x) => x.kind === "sent")).toHaveLength(1); // the sent email once, not again from Atlas's own record
+    for (let i = 1; i < t.length; i++) expect(+new Date(t[i].at)).toBeGreaterThanOrEqual(+new Date(t[i - 1].at));
+  });
+
+  it("someone else's emails never show in this person's timeline", async () => {
+    const { personTimeline } = await import("../src/domain/tracker");
+    const a = await sentFrom(accA);
+    const b = await sentFrom(accA);
+    const t = await personTimeline(sql, ws, a.contactId);
+    expect(t.every((x) => !String(x.subject).includes(`Question ${b.to.match(/\d+/)![0]}`))).toBe(true);
+    expect(t.filter((x) => x.kind === "sent")).toHaveLength(1);
+  });
+});
+
 describe("finding 24: a reply that waits on you is counted, filed under a project or not", () => {
   it("waits until answered or marked done; an auto-reply never waits; a new message after Done waits again", async () => {
     const { repliesWaiting, markThreadDone } = await import("../src/domain/stats");

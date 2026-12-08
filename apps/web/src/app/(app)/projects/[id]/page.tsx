@@ -21,7 +21,7 @@ const OLD: Record<string, string> = {
 };
 const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
-export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string; q?: string; sort?: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string; q?: string; sort?: string; n?: string }> }) {
   const s = await requireSession();
   const { id } = await params;
   const sp = await searchParams;
@@ -64,7 +64,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         { key: "instructions", label: "Instructions" },
       ]} />
       {tab === "overview" && <Overview ws={s.workspaceId} p={p} counts={counts} run={run} />}
-      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
+      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} n={Number(sp.n) || PAGE} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
       {tab === "instructions" && <InstructionsTab ws={s.workspaceId} p={p} />}
     </>
   );
@@ -250,6 +250,14 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
 
 /** Where one person stands, in the user's words. One function so the list, the filter and the detail agree. */
 function standing(r: core.TrackerRow): { key: string; text: string; tone: Tone } {
+  // A later email (a follow-up, or a reply to what they wrote) is the next thing to do with them, so it comes first.
+  if (r.open_draft_status) {
+    const what = r.open_draft_kind === "reply" ? "Reply" : "Follow-up";
+    if (r.open_draft_status === "pending_approval") return { key: "review", text: `${what} needs your OK`, tone: "accent" };
+    if (r.open_draft_status === "approved") return { key: "review", text: `${what} ready to send`, tone: "ok" };
+    if (r.open_draft_status === "failed") return { key: "review", text: `${what} didn't send`, tone: "warn" };
+    return { key: "review", text: r.open_draft_status === "uncertain" ? "Checking the send" : "Sending", tone: "neutral" };
+  }
   if (r.draft_status === "pending_approval") return { key: "review", text: "Needs your OK", tone: "accent" };
   if (r.draft_status === "approved") return { key: "review", text: "Ready to send", tone: "ok" };
   if (r.draft_status === "failed" || r.draft_status === "uncertain") return { key: "review", text: r.draft_status === "failed" ? "Send failed" : "Checking the send", tone: "warn" };
@@ -267,7 +275,9 @@ const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["wa
 const RARE = new Set(["declined", "bounced"]);
 
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
-async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string }) {
+const PAGE = 100;
+
+async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n = PAGE }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string; n?: number }) {
   const all = await core.trackerRows(core.db(), ws, id);
   if (!all.length) return <Card><Empty title="No one yet">People Atlas finds and checks show up here, each with the email it wrote for you to approve.</Empty></Card>;
   const needle = q.trim().toLowerCase();
@@ -277,7 +287,8 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
   // Best match first unless asked otherwise.
   if (sort === "name") rows.sort((a, b) => a.contact_name.localeCompare(b.contact_name));
   if (sort === "recent") rows.sort((a, b) => +new Date(b.sent_date ?? b.updated_at) - +new Date(a.sent_date ?? a.updated_at));
-  const href = (o: { item?: string; show?: string; sort?: string }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, q, sort: o.sort ?? sort, item: o.item }).filter(([, v]) => v) as [string, string][])}`;
+  const href = (o: { item?: string; show?: string; sort?: string; n?: number }) => `/projects/${id}?${new URLSearchParams(Object.entries({ tab: "results", show: o.show ?? show, q, sort: o.sort ?? sort, item: o.item, n: o.n && o.n !== PAGE ? String(o.n) : "" }).filter(([, v]) => v) as [string, string][])}`;
+  const shown = rows.slice(0, Math.max(PAGE, n));
   const picked = item ? all.find((r) => r.contact_id === item) : undefined;
   return (
     <>
@@ -305,7 +316,7 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
               <Table>
                 <thead><tr>{["Person", "Match", "Where it stands", "Last", "Next"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i >= 3) && wideOnly, i >= 3 && picked && "lg:hidden")}>{h}</th>)}</tr></thead>
                 <tbody>
-                  {rows.map((r) => {
+                  {shown.map((r) => {
                     const st = standing(r);
                     return (
                       <tr key={r.contact_id} className={cn("hover:bg-panel-2", r.contact_id === item && "bg-panel-2")}>
@@ -319,6 +330,11 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "" }: {
                   })}
                 </tbody>
               </Table>
+            )}
+            {rows.length > shown.length && (
+              <div className="border-t border-line px-3 py-2 text-xs text-muted">
+                Showing {shown.length} of {rows.length}. <Link href={href({ item, n: shown.length + PAGE })} className="text-accent underline">Show {Math.min(PAGE, rows.length - shown.length)} more</Link>
+              </div>
             )}
           </Card>
         }
@@ -336,6 +352,12 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
   const [intro] = await core.db()`select d.id, c.full_name from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
     where d.workspace_id = ${ws} and d.project_id = ${id} and d.kind = 'intro' and d.status not in ('rejected', 'superseded', 'failed') and v.body_text ilike ${"%" + r.contact_name + "%"} order by d.created_at desc limit 1`;
   const known = intro || r.next_action?.startsWith("Intro ask") ? undefined : (await core.warmPaths(core.db(), ws, r.contact_id))[0];
+  const timeline = await core.personTimeline(core.db(), ws, r.contact_id);
+  // Gmail's own search for every email with them: the way into history Atlas didn't keep (it keeps only project mail).
+  const [box] = await core.db()`select a.email, a.provider from projects p join email_accounts a on a.id::text = p.email_config->>'account_id' where p.id = ${id} and p.workspace_id = ${ws}`;
+  const mailbox = r.email_account ?? (box?.provider === "gmail" ? box.email : null);
+  const gmailHistory = r.email && mailbox ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailbox)}#search/${encodeURIComponent(r.email)}` : null;
+  const current = r.open_draft_id ?? r.draft_id;
   return (
     <div className="space-y-4">
       <Card>
@@ -374,10 +396,40 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
               <ActionButton action={followUpAction} hidden={{ projectId: id, contactId: r.contact_id, op: "cancel" }} variant="ghost">Don&apos;t follow up</ActionButton>
             </div>
           )}
-          {r.thread_id && <p className="text-xs"><Link href={`/inbox?thread=${r.thread_id}`} className="text-accent underline">Open the conversation</Link>{r.response_status ? ` (they replied: ${label(r.response_status).toLowerCase()})` : ""}</p>}
+          {r.outreach_status === "existing_relationship" && (
+            <p className="rounded-md bg-panel-2 px-3 py-2 text-xs">
+              You&apos;ve already been in touch with {r.contact_name.split(" ")[0]}, so Atlas didn&apos;t write a first email.{" "}
+              {timeline.length ? "Your emails with them are below." : "Atlas keeps only mail about your projects, so the earlier emails are in your mailbox."}
+              {gmailHistory && <> <a href={gmailHistory} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent underline">See them in Gmail<ExternalLink size={10} /></a></>}
+            </p>
+          )}
         </div>
       </Card>
-      {r.draft_id ? <DraftReview workspaceId={ws} draftId={r.draft_id} /> : <Card className="p-4 text-[13px] text-muted">No email written for this person{r.next_action ? `: ${r.next_action}` : ""}.</Card>}
+      {current ? <DraftReview workspaceId={ws} draftId={current} /> : <Card className="p-4 text-[13px] text-muted">No email written for this person{r.next_action ? `: ${r.next_action}` : ""}.</Card>}
+      {timeline.length > 0 && (
+        <Card>
+          <CardHeader title="Your emails with them" action={gmailHistory ? <a href={gmailHistory} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">All in Gmail<ExternalLink size={10} /></a> : undefined} />
+          <ol className="divide-y divide-line">
+            {timeline.map((t, i) => {
+              const who = t.kind === "received" ? r.contact_name.split(" ")[0] : t.kind === "sent" ? "You" : `${t.draft_kind === "follow_up" ? "Follow-up" : t.draft_kind === "reply" ? "Reply" : t.draft_kind === "initial" ? "First email" : "Email"}, not sent yet`;
+              const note = t.kind === "received" && t.classification && t.classification !== "unclassified" ? label(t.classification) : t.kind === "draft" ? (t.draft_status === "pending_approval" ? "Needs your OK" : t.draft_status === "approved" ? "Ready to send" : t.draft_status === "failed" ? "Didn't send" : label(t.draft_status)) : null;
+              const link = t.kind === "draft" && t.draft_id ? `/approvals?draft=${t.draft_id}` : t.thread_id ? `/inbox?thread=${t.thread_id}` : null;
+              return (
+                <li key={i} className="flex gap-3 px-4 py-2.5 text-[13px]">
+                  <span className="w-16 shrink-0 text-xs text-muted tabular-nums">{date(t.at)}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className={cn("font-medium", t.kind === "draft" && "text-accent")}>{who}</span>
+                      {note && <span className="text-xs text-muted">{note}</span>}
+                    </div>
+                    <div className="truncate text-xs text-muted">{link ? <Link href={link} className="hover:text-fg">{t.subject || "(no subject)"}</Link> : t.subject || "(no subject)"}{t.snippet ? ` · ${t.snippet}` : ""}</div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </Card>
+      )}
       <Card className="p-4">
         <ActionForm action={updateContactNoteAction} hidden={{ projectId: id, contactId: r.contact_id }} className="space-y-2">
           <Input name="nextAction" defaultValue={r.next_action ?? ""} placeholder="Next step" aria-label="Next step" />

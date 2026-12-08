@@ -183,3 +183,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   or sent after a bounce. The rule is one plain line in project settings. No migration. Tests 317, e2e pass.
 - 2026-12-08 · F08 replies: auto-replies and bounces no longer count as replies anywhere (project count and list,
   project list, Inbox filter); a real reply followed by an out-of-office note still reads "Replied". Tests 320, e2e pass.
+- 2026-12-08 · F09 (people list): a person's row and page follow the email in play (a follow-up or reply waiting for
+  you comes first); their page lists every email with them, oldest first, with a Gmail link; "Already in touch" links
+  to that history; the list shows 100 at a time. No migration. Tests 322, e2e pass.
