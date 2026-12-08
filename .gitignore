@@ -19,3 +19,5 @@ private/
 .env*
 apps/web/AGENTS.md
 .demo-project
+.venv/
+__pycache__/

@@ -63,5 +63,8 @@ export const config = {
   /** Simulated AI/email providers exist for automated tests and local demos only. */
   get simulatedProviders() { return env("ATLAS_ENABLE_SIMULATED_PROVIDERS") === "1"; },
   get codexPath() { return env("CODEX_PATH"); },
+  /** Atlas's own model service (services/inference). Set by whoever runs Atlas, never by a browser. */
+  get atlasInferenceUrl() { return env("ATLAS_INFERENCE_URL") || "http://127.0.0.1:8484/v1"; },
+  get atlasInferenceKey() { return env("ATLAS_INFERENCE_KEY"); },
   get workerToken() { return env("ATLAS_WORKER_ID"); },
 };

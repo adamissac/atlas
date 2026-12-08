@@ -5,7 +5,7 @@ import { audit, emitEvent } from "./events";
 import { assertTransition, ProjectTransitions } from "./state";
 
 export const ExecutionConfigSchema = z.object({
-  provider: z.enum(["codex_local", "openai_api", "simulated"]).default("codex_local"),
+  provider: z.enum(["atlas", "codex_local", "openai_api", "simulated"]).default("codex_local"),
   model: z.string().max(100).optional().default(""),
   reasoning_effort: z.enum(["minimal", "low", "medium", "high"]).optional().default("medium"),
   mode: z.enum(["research_only", "research_and_drafts", "research_with_approved_outreach"]).default("research_and_drafts"),

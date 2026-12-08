@@ -1,0 +1,24 @@
+// The Tasks runner: its own process, separate from the web app and the outreach worker. It takes queued tasks one at a
+// time and runs each in its own throwaway browser.   Run: pnpm tasks:worker   (ATLAS_TASKS_HEADED=1 shows the browser)
+import { claimTask, createSql, config, loadEnv, schemaStatus } from "../../packages/core/src/index";
+import { reapLostTasks, runTask } from "../../packages/core/src/tasks/agent";
+
+loadEnv();
+const sql = createSql(config.databaseUrl, 3);
+const owner = `tasks-${process.pid}`;
+const once = process.argv.includes("--once");
+const schema = await schemaStatus(sql);
+if (!schema.ok) { console.error(`Database is behind this code (missing ${schema.missing.join(", ")}). Run pnpm db:migrate.`); process.exit(1); }
+let stopping = false;
+process.on("SIGINT", () => { stopping = true; });
+process.on("SIGTERM", () => { stopping = true; });
+console.log(`Tasks runner ${owner} ready.`);
+while (!stopping) {
+  await reapLostTasks(sql).catch(() => 0);
+  const task = await claimTask(sql, owner);
+  if (!task) { if (once) break; await new Promise((r) => setTimeout(r, 2000)); continue; }
+  console.log(`▶ ${task.id} ${task.goal.slice(0, 80)}`);
+  const status = await runTask(sql, task, { headless: process.env.ATLAS_TASKS_HEADED !== "1", owner });
+  console.log(`■ ${task.id} ${status}`);
+}
+await sql.end();

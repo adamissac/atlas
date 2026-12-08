@@ -1,6 +1,6 @@
 /** Normalized AI execution provider interface. */
 
-export type ProviderId = "codex_local" | "openai_api" | "simulated";
+export type ProviderId = "atlas" | "codex_local" | "openai_api" | "simulated";
 
 export interface Capabilities {
   persistentSessions: boolean;

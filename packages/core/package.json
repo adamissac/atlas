@@ -17,6 +17,7 @@
     "@openai/codex-sdk": "^0.173.0",
     "exceljs": "^4.4.0",
     "mammoth": "^1.13.0",
+    "playwright-core": "^1.65.2",
     "postgres": "^4.2.0",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"

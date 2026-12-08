@@ -2,6 +2,7 @@ import type { Db } from "../db/client";
 import { config } from "../config";
 import { decrypt, encrypt, redact } from "../security/crypto";
 import { emitEvent } from "../domain/events";
+import { AtlasProvider } from "./atlas";
 import { CodexLocalProvider } from "./codex";
 import { OpenAIResponsesProvider } from "./openai";
 import { SimulatedProvider } from "./simulated";
@@ -47,6 +48,7 @@ export async function getProvider(sql: Db, workspaceId: string, id: ProviderId):
     if (!config.simulatedProviders) throw new Error("Simulated provider is disabled (set ATLAS_ENABLE_SIMULATED_PROVIDERS=1 for tests/demos).");
     return simulatedProvider();
   }
+  if (id === "atlas") return new AtlasProvider();
   if (id === "codex_local") return new CodexLocalProvider({ sql, workspaceId });
   const [c] = await sql`select encrypted_secret from ai_connections where workspace_id = ${workspaceId} and provider = 'openai_api'`;
   if (!c?.encrypted_secret) throw new Error("OpenAI API is not connected. Add an API key in Integrations.");

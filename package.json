@@ -18,7 +18,10 @@
     "smoke:local": "node scripts/smoke-local.mjs",
     "demo": "node scripts/demo.mjs",
     "eval:email": "cd packages/core && node --import tsx ../../scripts/eval-email-quality.mts",
-    "perf:seed": "cd packages/core && node --import tsx ../../scripts/perf-seed.mts"
+    "perf:seed": "cd packages/core && node --import tsx ../../scripts/perf-seed.mts",
+    "tasks:worker": "cd packages/core && node --import tsx ../../services/browser-worker/run.mts",
+    "tasks:slice": "cd packages/core && node --import tsx ../../scripts/task-slice.mts",
+    "models": "services/inference/start.sh"
   },
   "engines": {
     "node": ">=22"
