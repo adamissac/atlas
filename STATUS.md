@@ -236,3 +236,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   send problem, waiting, follow-up due, replied, declined, bounced, no published address, already in touch. List,
   filters, counts ("Emails need you" now includes approved and failed sends), exports and Ask Atlas share it; Sent opens
   everyone emailed. Tests 354.
+- 2026-12-08 · F02: one activity line on the project page (folded): what Atlas is doing now, this run's people found/
+  checked/excluded and emails written, then totals; readable steps with times inside, the full log (raw searches) one
+  click further. The separate Activity box is gone. Tests 355.

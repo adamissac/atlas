@@ -139,6 +139,12 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
       where l.project_id = ${p.id} and t.workspace_id = ${ws} order by m.sent_at desc limit 4`,
   ]) : [[], []];
   const fresh = p.status === "draft" || !!u?.question || reading;
+  const fullLog = (
+    <details className="mt-2 text-xs">
+      <summary className="cursor-pointer text-muted hover:text-fg">Every step, with the searches</summary>
+      <div className="mt-1 max-h-[420px] overflow-y-auto rounded-md border border-line"><LiveFeed initial={events as unknown as FeedEvent[]} projectId={p.id} compact /></div>
+    </details>
+  );
   return (
     <div className="space-y-4">
       {(reading || running) && <AutoRefresh every={reading ? 3000 : 6000} />}
@@ -149,10 +155,15 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
           {next.href && <ButtonLink href={next.tone === "accent" && ready[0] ? `/approvals?draft=${ready[0].id}` : next.href} variant={next.tone === "accent" ? "primary" : "secondary"}>{next.tone === "accent" ? "Review emails" : next.go}</ButtonLink>}
         </div>
         {next.detail && <p className="pl-5 text-xs text-muted">{next.detail}</p>}
-        {/* What it is doing, in real numbers: this run's searches and new finds, then the project's emails waiting and sent. Opens to the real steps. */}
-        {follow && (run || follow.steps.length > 0) && (
-          <Steps live={!!running} steps={follow.steps}
-            title={<span>{running ? "Working… " : "Last run: "}<span className="text-muted">{follow.searches} web {follow.searches === 1 ? "search" : "searches"}, {follow.foundThisRun} new{outreach ? ` · ${follow.waiting} ${follow.waiting === 1 ? "email" : "emails"} waiting for you${follow.needsFixing ? ` (${follow.needsFixing} ${follow.needsFixing === 1 ? "needs" : "need"} fixing)` : ""} · ${follow.sent} sent in all` : ` · ${follow.results} in all`}</span></span>} />
+        {/* F02: the one activity line. What it is doing now (from the last real step), this run's numbers, the project's totals.
+            Opens to the readable steps; the full log with raw searches is one more click. */}
+        {follow && (run || follow.steps.length > 0) ? (
+          <Steps live={!!running} steps={follow.steps.filter((x) => !x.raw)} openWhileLive={false}
+            title={<span>{running ? <span className="text-fg">{follow.phase ?? "Working"}…</span> : <>Last run{follow.runAt ? `, ${dateTime(follow.runAt)}` : ""}</>}
+              <span className="text-muted"> · {runSummary(follow, outreach)}</span></span>}
+            more={fullLog} />
+        ) : events.length > 0 && (
+          <details className="text-xs"><summary className="cursor-pointer text-muted hover:text-fg">Activity</summary>{fullLog}</details>
         )}
       </Card>
 
@@ -254,16 +265,23 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
         </details>
       </Card>
 
-      <Card>
-        <details>
-          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">Activity <span className="font-normal text-muted">· every step Atlas took</span></summary>
-          <div className="max-h-[520px] overflow-y-auto border-t border-line">
-            <LiveFeed initial={events as unknown as FeedEvent[]} projectId={p.id} compact />
-          </div>
-        </details>
-      </Card>
     </div>
   );
+}
+
+/** This run's numbers, then the project's totals, in a few words. Only counted things; nothing estimated. */
+function runSummary(f: core.ProjectFollow, outreach: boolean) {
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const pl = f.pipeline;
+  const left = pl ? [pl.alreadyEmailed && `${pl.alreadyEmailed} already emailed`, pl.notFit && `${pl.notFit} not a fit`, pl.unconfirmed && `${pl.unconfirmed} not confirmed`,
+    pl.noAddress && `${pl.noAddress} with no published address`].filter(Boolean) : [];
+  const run = [n(f.searches, "web search", "web searches"),
+    pl ? `${pl.found} found, ${pl.checked} checked${left.length ? ` (${left.join(", ")})` : ""}` : `${f.foundThisRun} new`,
+    pl?.written ? `${n(pl.written, "email")} written` : null].filter(Boolean).join(", ");
+  const all = outreach
+    ? `${f.waiting} waiting for you${f.needsFixing ? ` (${f.needsFixing} ${f.needsFixing === 1 ? "needs" : "need"} fixing)` : ""}, ${f.sent} sent`
+    : `${f.results}`;
+  return `this run: ${run} · in all: ${all}`;
 }
 
 /** What the waiting emails need, in a few words: read and approve, fix, send, or look at a send that didn't go. */
