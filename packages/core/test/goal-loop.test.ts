@@ -320,6 +320,30 @@ describe("B17 an email that fails its checks is not counted as done", () => {
   });
 });
 
+describe("F02 one activity line", () => {
+  it("says what this run did with the people it found, and keeps raw searches out of the readable steps", async () => {
+    const { phaseOf } = await import("../src/workflow/follow");
+    const p = await newProject({ max_qualified_total: 5, max_steps_per_run: 1 });
+    const ai = new Scripted();
+    ai.research.push(research([cand("Has Address", "Georgia Institute of Technology"), cand("No Address", "Georgia Institute of Technology", null)]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    const [r] = await sql`select id from ai_runs where project_id = ${p} order by created_at desc limit 1`;
+    await sql`insert into agent_events (workspace_id, project_id, run_id, type, severity, message) values (${ws}, ${p}, ${r.id}, 'tool.web_search', 'info', 'Web search: RAW-QUERY-MARKER')`;
+    const f = (await followProject(sql, ws, p))!;
+    expect(f.pipeline).toMatchObject({ found: 2, checked: 2, noAddress: 1, written: 1, alreadyEmailed: 0 });
+    expect(f.searches).toBeGreaterThanOrEqual(1); // counted
+    expect(f.steps.filter((x) => !x.raw).map((x) => x.text).join("\n")).not.toContain("RAW-QUERY-MARKER"); // the project page shows it only in the full log
+    expect(f.steps.find((x) => x.text.includes("RAW-QUERY-MARKER"))?.raw).toBe(true); // the chat still shows searches, as asked
+    expect(f.runAt).toBeTruthy();
+    expect(f.running ? f.phase : null).toBe(f.phase);
+    expect(phaseOf("tool.web_search")).toBe("Searching the web");
+    expect(phaseOf("approval.requested")).toBe("Writing emails");
+    expect(phaseOf("contact.discovered")).toBe("Checking what it found");
+  });
+});
+
 describe("B06/B07 nothing personal goes to the web-search turn", () => {
   it("research sees the request and confirmed facts, never documents, past emails or the never-mention list; the writer still does", async () => {
     const p = await newProject({ max_qualified_total: 1 });

@@ -6,7 +6,7 @@ import { approveDraft, rejectDraft, type Validation } from "../domain/drafts";
 import { audit } from "../domain/events";
 import { requestSend } from "../domain/outbox";
 
-export type FollowStep = { text: string; at: string; tone?: "ok" | "warn" | "err" };
+export type FollowStep = { text: string; at: string; tone?: "ok" | "warn" | "err"; /** A raw search or checkpoint: the chat shows it, the project page keeps it in the full log. */ raw?: boolean };
 export type FollowDraft = {
   id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string;
   /** Checked and passed. An email whose checks never ran is not "passed". */
@@ -20,13 +20,33 @@ export type ProjectFollow = {
   searches: number; foundThisRun: number;
   /** Project totals: everything found, emails waiting for you (and how many of those need fixing first), emails sent. */
   results: number; steps: FollowStep[]; drafts: FollowDraft[]; sent: number; waiting: number; needsFixing: number;
+  /** While it runs: what it is doing now, from the last thing it recorded ("Searching the web"). Null when idle. */
+  phase: string | null;
+  /** When the latest run started (ISO), so "last run" can say when. */
+  runAt: string | null;
+  /** People this run (outreach only): found, checked, and what became of them. Null for other projects or no run. */
+  pipeline: { found: number; checked: number; alreadyEmailed: number; notFit: number; unconfirmed: number; noAddress: number; written: number } | null;
 };
+
+/** Raw steps (search queries, checkpoints, malformed model output): marked, so the project page can keep them to its full log. */
+const RAW = new Set(["tool.web_search", "tool.command", "checkpoint.saved", "research.invalid_output", "research.candidate_rejected"]);
+
+/** What the latest recorded step says Atlas is doing. Only real events; nothing estimated. */
+export function phaseOf(type: string | undefined): string {
+  if (!type) return "Starting";
+  if (type === "tool.web_search" || type === "research.started") return "Searching the web";
+  if (type === "contact.discovered" || type === "contact.duplicate_detected" || type === "research.result" || type === "candidate.failed") return "Checking what it found";
+  if (type === "draft.repair" || type === "approval.requested" || type.startsWith("intro.")) return "Writing emails";
+  if (type === "checkpoint.saved") return "Saving progress";
+  if (type === "provider.rate_limited") return "Waiting for the AI to accept more requests";
+  return "Working";
+}
 
 const NOISY = new Set(["ai.usage", "agent.retry", "agent.message", "agent.reasoning"]);
 
 /** One project, as the chat shows it under "Started …". Read-only. */
 export async function followProject(sql: Sql, workspaceId: string, projectId: string): Promise<ProjectFollow | null> {
-  const [p] = await sql`select id, title, status, understanding from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
+  const [p] = await sql`select id, title, status, understanding, workflow from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
   if (!p) return null;
   const [run] = await sql`select id, status, created_at from ai_runs where project_id = ${projectId} and workspace_id = ${workspaceId} order by created_at desc limit 1`;
   const reading = !run && (await sql`select 1 from workflow_jobs where project_id = ${projectId} and type = 'project.interpret' and status in ('queued', 'running') limit 1`).length > 0;
@@ -35,7 +55,7 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
     order by created_at desc limit 40`;
   const steps: FollowStep[] = events.filter((e) => !NOISY.has(e.type) && e.message).slice(0, 14).reverse().map((e) => ({
     text: String(e.message).slice(0, 240), at: new Date(e.created_at).toISOString(),
-    tone: e.severity === "error" ? "err" : e.severity === "warning" ? "warn" : undefined,
+    tone: e.severity === "error" ? "err" : e.severity === "warning" ? "warn" : undefined, ...(RAW.has(e.type) ? { raw: true } : {}),
   }));
   const [c] = await sql`select
       (select count(*)::int from agent_events where workspace_id = ${workspaceId} and project_id = ${projectId} and type = 'tool.web_search' ${run ? sql`and run_id = ${run.id}` : sql``}) as searches,
@@ -54,8 +74,21 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
       count(*) filter (where d.status = 'pending_approval' and not coalesce((v.validation->>'passed')::boolean, false))::int as needs_fixing
     from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.project_id = ${projectId} and d.workspace_id = ${workspaceId}`;
   const u = (p.understanding ?? {}) as { question?: string | null };
+  const running = run?.status === "running" || run?.status === "queued" || reading;
+  const pipeline = run && p.workflow === "outreach" ? (await sql`select
+      count(*) filter (where created_at >= ${run.created_at})::int as found,
+      count(*) filter (where updated_at >= ${run.created_at} and stage <> 'discovered')::int as checked,
+      count(*) filter (where updated_at >= ${run.created_at} and stage = 'skipped' and last_error like 'Already contacted%')::int as already_emailed,
+      count(*) filter (where updated_at >= ${run.created_at} and stage = 'rejected')::int as not_fit,
+      count(*) filter (where updated_at >= ${run.created_at} and stage = 'needs_review')::int as unconfirmed,
+      count(*) filter (where updated_at >= ${run.created_at} and stage = 'skipped' and last_error like 'No verified email%')::int as no_address,
+      count(*) filter (where updated_at >= ${run.created_at} and stage = 'drafted')::int as written
+    from project_candidates where project_id = ${projectId} and workspace_id = ${workspaceId}`)[0] : null;
   return {
-    id: p.id, title: p.title, status: p.status, running: run?.status === "running" || run?.status === "queued" || reading, question: u.question ?? null, reading,
+    id: p.id, title: p.title, status: p.status, running, question: u.question ?? null, reading,
+    phase: running ? (reading ? "Reading your request" : phaseOf(events.find((e) => !NOISY.has(e.type))?.type)) : null,
+    runAt: run ? new Date(run.created_at).toISOString() : null,
+    pipeline: pipeline && { found: pipeline.found, checked: pipeline.checked, alreadyEmailed: pipeline.already_emailed, notFit: pipeline.not_fit, unconfirmed: pipeline.unconfirmed, noAddress: pipeline.no_address, written: pipeline.written },
     searches: Number(c.searches), foundThisRun: Number(c.found_this_run), results: Number(c.results), steps,
     drafts: drafts.map((d) => {
       const v = checkState(d.validation);

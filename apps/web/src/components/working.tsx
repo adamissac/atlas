@@ -16,10 +16,16 @@ function span(steps: Step[]) {
  * What Atlas is doing, or did, as a line you can open: "Working… ▾" with the live steps while it runs, then "Worked for 12s ▸".
  * Only steps Atlas really recorded are listed; nothing is made up to look busy.
  */
-export function Steps({ steps, live, title, className }: { steps: Step[]; live: boolean; title?: ReactNode; className?: string }) {
-  const [open, setOpen] = useState(live);
-  useEffect(() => { setOpen(live); }, [live]); // open while it works, folded once it is done
-  if (!steps.length && !live) return title ? <div className={cn("text-xs text-muted", className)}>{title}</div> : null;
+export function Steps({ steps, live, title, className, openWhileLive = true, more }: {
+  steps: Step[]; live: boolean; title?: ReactNode; className?: string;
+  /** Open by itself while it works (the chat). The project page keeps it folded: the title already says what is happening. */
+  openWhileLive?: boolean;
+  /** Shown under the steps when opened: the full log, with raw searches. */
+  more?: ReactNode;
+}) {
+  const [open, setOpen] = useState(live && openWhileLive);
+  useEffect(() => { setOpen(live && openWhileLive); }, [live, openWhileLive]); // open while it works, folded once it is done
+  if (!steps.length && !live && !more) return title ? <div className={cn("text-xs text-muted", className)}>{title}</div> : null;
   const last = steps.at(-1);
   const took = span(steps);
   const label = title ?? (live ? <>Working…{last && <span className="text-muted"> {last.text}</span>}</> : `Worked${took ? ` for ${took}` : ""}`);
@@ -45,6 +51,7 @@ export function Steps({ steps, live, title, className }: { steps: Step[]; live: 
         })}
         {live && !steps.length && <li className="flex items-center gap-1.5 text-muted"><Loader2 size={12} className="animate-spin" /> Starting</li>}
       </ol>
+      {more}
     </details>
   );
 }

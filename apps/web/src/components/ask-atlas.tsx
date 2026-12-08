@@ -13,7 +13,7 @@ type Act = { id: string; summary: string; status: "proposed" | "running" | "done
 type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; steps: Step[]; actions: Act[] };
 type Project = { id: string; title: string };
 type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; checked: boolean; problems: string[]; from: string | null; attachments: string[] };
-type Follow = { id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean; searches: number; foundThisRun: number; results: number; steps: Step[]; drafts: FollowDraft[]; sent: number; waiting: number; needsFixing: number };
+type Follow = { id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean; searches: number; foundThisRun: number; results: number; steps: Step[]; drafts: FollowDraft[]; sent: number; waiting: number; needsFixing: number; phase?: string | null };
 
 /** One email a chat-started project wrote: read it, then Send (this exact version), Edit (opens it), or Skip. */
 function ChatEmail({ d, onDone }: { d: FollowDraft; onDone: (error?: string) => void }) {
@@ -51,7 +51,7 @@ function ChatEmail({ d, onDone }: { d: FollowDraft; onDone: (error?: string) => 
 /** A project started from the chat, followed in the chat: what it is doing right now and the emails it wrote. */
 function FollowCard({ f, onDone }: { f: Follow; onDone: (error?: string) => void }) {
   const counts = `${f.searches} web ${f.searches === 1 ? "search" : "searches"} · ${f.foundThisRun} new${f.sent ? ` · ${f.sent} sent in all` : ""}`;
-  const title = f.reading ? "Reading your request…" : f.running ? <>Working… <span className="text-muted">{counts}</span></>
+  const title = f.reading ? "Reading your request…" : f.running ? <>{f.phase ?? "Working"}… <span className="text-muted">{counts}</span></>
     : <>{f.status === "paused" ? "Paused" : "Finished"} · <span className="text-muted">{counts}</span></>;
   return (
     <div className="mt-2 space-y-2">
