@@ -4,6 +4,7 @@ import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
 import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, monitorAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
+import { ProjectStatus } from "@/components/project-status";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Steps } from "@/components/working";
 import { DraftReview } from "@/components/draft-review";
@@ -49,13 +50,24 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   ]);
   const running = run && ["queued", "running"].includes(run.status);
   const base = `/projects/${id}`;
+  // Why the last run ended, said by kind (done, nothing left, a limit, a pause, a real error), with the one action that fits.
+  const stopType = run && !running ? await core.stopEventType(sql, s.workspaceId, run.id) : null;
+  const stop = run && !running ? core.describeStop(run as { status: string; stop_reason: string | null }, stopType) : null;
+  // An empty list says which kind of empty it is: not started, looking now, nothing fit, or what stopped it.
+  const noun = outreach ? "people" : p.workflow === "opportunities" ? "opportunities" : "findings";
+  const emptyNote: { title: string; body: string; href?: string; go?: string } =
+    p.status === "draft" ? { title: "Not started yet", body: "Check what Atlas understood, then press Start.", href: base, go: "Overview" }
+    : running ? { title: "Atlas is looking now", body: `${noun[0].toUpperCase()}${noun.slice(1)} show up here as soon as each one is checked.` }
+    : stop?.kind === "nothing_left" ? { title: `Atlas looked and found no ${noun} that fit`, body: stop.detail ?? "Broader instructions usually help: more places, more kinds of people, fewer must-haves.", href: `${base}?tab=instructions`, go: "Widen the search" }
+    : stop && stop.tone !== "ok" ? { title: `No ${noun} yet`, body: stop.title, href: stop.action && stop.action !== "resume" ? ({ instructions: `${base}?tab=instructions`, connections: "/integrations", settings: "/settings", results: base } as Record<string, string>)[stop.action] : undefined, go: stop.go }
+    : { title: `No ${noun} yet`, body: outreach ? "People Atlas finds and checks show up here, each with the email it wrote for you to approve." : "Each result shows its source, and Atlas opens that page to check the quoted evidence." };
 
   return (
     <>
       <PageHeader
         crumb={<Link href="/projects" className="hover:text-fg">← Projects</Link>}
         title={p.title}
-        sub={<Badge tone={statusTone(running ? "running" : p.status)}>{running ? "Working" : p.status === "draft" ? "Not started" : label(p.status)}</Badge>}
+        sub={<ProjectStatus status={p.status} run={{ status: run?.status ?? null, stop_reason: run?.stop_reason ?? null, stop_type: stopType }} />}
         actions={<RunControls id={id} status={p.status} runStatus={run?.status} />}
       />
       <Tabs base={base} active={tab} tabs={[
@@ -63,8 +75,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         { key: "results", label: outreach ? "People and emails" : p.workflow === "opportunities" ? "Opportunities" : "Findings", count: outreach ? counts.contacts : counts.results },
         { key: "instructions", label: "Instructions" },
       ]} />
-      {tab === "overview" && <Overview ws={s.workspaceId} p={p} counts={counts} run={run} />}
-      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} n={Number(sp.n) || PAGE} /> : <ResultsTab ws={s.workspaceId} p={p} />)}
+      {tab === "overview" && <Overview ws={s.workspaceId} p={p} counts={counts} run={run} stop={stop} />}
+      {tab === "results" && (outreach ? <PeopleAndEmails ws={s.workspaceId} id={id} item={item} show={sp.show} q={sp.q} sort={sp.sort} n={Number(sp.n) || PAGE} empty={emptyNote} /> : <ResultsTab ws={s.workspaceId} p={p} empty={emptyNote} />)}
       {tab === "instructions" && <InstructionsTab ws={s.workspaceId} p={p} />}
     </>
   );
@@ -87,12 +99,14 @@ function RunControls({ id, status, runStatus }: { id: string; status: string; ru
 type Counts = Record<string, number>;
 
 /** What Atlas made of the request, the one thing to do next, the numbers that matter for this kind of project, and what happened lately. */
-async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow; counts: Counts; run?: Record<string, any> }) {
+async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.ProjectRow; counts: Counts; run?: Record<string, any>; stop: core.StopView | null }) {
   const sql = core.db();
   const [events, coverage, accounts, conns, worker, follow] = await Promise.all([
     core.listEvents(sql, ws, { projectId: p.id, limit: 20 }), core.mailCoverage(sql, p.id), core.listEmailAccounts(sql, ws), core.listAIConnections(sql, ws), core.workerStatus(sql),
     core.followProject(sql, ws, p.id),
   ]);
+  // Continuing is the Resume / Run again button beside the title, so a stop whose action is "resume" adds no button here.
+  const stopHref: Record<string, string> = { results: `/projects/${p.id}?tab=results`, instructions: `/projects/${p.id}?tab=instructions`, connections: "/integrations", settings: "/settings" };
   const u = core.readUnderstanding(p);
   const outreach = p.workflow === "outreach";
   const reading = !!u && u.by === "rules" && !u.note && Date.now() - Date.parse(u.at || "") < 180_000;
@@ -101,14 +115,14 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
   const mailbox = accounts.find((a) => a.id === p.email_config.account_id && a.status === "connected");
   const running = run && ["queued", "running"].includes(run.status);
   // The one next thing, most blocking first.
-  const next: { tone: Tone; text: string; href?: string; go?: string } =
+  const next: { tone: Tone; text: string; href?: string; go?: string; detail?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
     : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} ready for you to read and send`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : u?.start_when_ready && !run ? { tone: "ok", text: u.question ? "Answer the question below and Atlas starts" : "Starts by itself as soon as Atlas has read your request" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
-    : run?.stop_reason ? { tone: run.status === "failed" ? "err" : "neutral", text: `Stopped: ${run.stop_reason}` }
+    : stop ? { tone: stop.tone, text: stop.title, detail: stop.detail, href: stop.action && stop.action !== "resume" ? stopHref[stop.action] : undefined, go: stop.go }
     : { tone: "neutral", text: "Nothing waiting on you" };
   // Outcomes first: what is ready for the person, what went out, who answered. How Atlas got there is folded away.
   const [ready, replied] = drafts || outreach ? await Promise.all([
@@ -130,6 +144,7 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
           <span className={cn("min-w-0 flex-1", next.tone === "accent" && "font-medium")}>{next.text}</span>
           {next.href && <ButtonLink href={next.tone === "accent" && ready[0] ? `/approvals?draft=${ready[0].id}` : next.href} variant={next.tone === "accent" ? "primary" : "secondary"}>{next.tone === "accent" ? "Review emails" : next.go}</ButtonLink>}
         </div>
+        {next.detail && <p className="pl-5 text-xs text-muted">{next.detail}</p>}
         {/* What it is doing, in real numbers: searches made, things found, emails written and sent. Opens to the real steps. */}
         {follow && (run || follow.steps.length > 0) && (
           <Steps live={!!running} steps={follow.steps}
@@ -275,9 +290,12 @@ const RARE = new Set(["declined", "bounced"]);
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
 const PAGE = 100;
 
-async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n = PAGE }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string; n?: number }) {
+type EmptyNote = { title: string; body: string; href?: string; go?: string };
+const EmptyCard = ({ e }: { e: EmptyNote }) => <Card><Empty title={e.title} action={e.href ? <ButtonLink href={e.href}>{e.go}</ButtonLink> : undefined}>{e.body}</Empty></Card>;
+
+async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n = PAGE, empty }: { ws: string; id: string; item?: string; show?: string; q?: string; sort?: string; n?: number; empty: EmptyNote }) {
   const all = await core.trackerRows(core.db(), ws, id);
-  if (!all.length) return <Card><Empty title="No one yet">People Atlas finds and checks show up here, each with the email it wrote for you to approve.</Empty></Card>;
+  if (!all.length) return <EmptyCard e={empty} />;
   const needle = q.trim().toLowerCase();
   const rows = all
     .filter((r) => !show || standing(r).key === show)
@@ -442,11 +460,11 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
 
 const USER_STATUS: [string, string][] = [["new", "New"], ["interested", "Interested"], ["applied", "Applied"], ["dismissed", "Dismissed"]];
 
-async function ResultsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
+async function ResultsTab({ ws, p, empty }: { ws: string; p: core.ProjectRow; empty: EmptyNote }) {
   const opp = p.workflow === "opportunities";
   const items = await core.db()`select * from research_items where project_id = ${p.id} and workspace_id = ${ws} and kind in ('finding','opportunity')
     order by coalesce(user_status, '') = 'dismissed', ${opp ? core.db()`(data->>'deadline') nulls last,` : core.db()``} created_at desc limit 500`;
-  if (!items.length) return <Card><Empty title={opp ? "No opportunities yet" : "No findings yet"}>Start the project. Each result shows its source, and Atlas opens that page to check the quoted evidence.</Empty></Card>;
+  if (!items.length) return <EmptyCard e={empty} />;
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div className="space-y-2">

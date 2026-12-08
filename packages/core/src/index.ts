@@ -46,6 +46,7 @@ export * from "./ai/registry";
 export * from "./research/verify";
 export * from "./workflow/queue";
 export * from "./workflow/runs";
+export * from "./workflow/stop";
 export * from "./workflow/goal-loop";
 export * from "./workflow/handlers";
 export * from "./workflow/assistant";
