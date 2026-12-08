@@ -1,4 +1,4 @@
-import { cachedSchemaStatus, changeMark, chatGPTStatus, config, db, overviewStats, repliesWaiting, workerMatches, workerStatus } from "@atlas/core";
+import { atlasModelsOnline, cachedSchemaStatus, changeMark, chatGPTStatus, config, db, overviewStats, repliesWaiting, workerMatches, workerStatus } from "@atlas/core";
 import { LiveRefresh } from "@/components/live-refresh";
 import { SchemaBehind } from "@/components/schema-behind";
 import { Shell } from "@/components/shell";
@@ -26,7 +26,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // Unread is its own number: a conversation can be unread and need nothing, or read and still wait for your answer.
     sql<{ n: number }[]>`select count(distinct thread_id)::int as n from email_messages where workspace_id = ${s.workspaceId} and direction = 'inbound' and is_unread and not is_draft`,
   ]);
-  const providerOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected");
+  // Atlas's own models count: no outside AI account is needed when they are running.
+  const providerOk = chatGPTStatus(conns).status === "connected" || conns.some((c) => c.provider === "openai_api" && c.status === "connected") || (await atlasModelsOnline());
   return (
     <Shell
       productName={config.productName}

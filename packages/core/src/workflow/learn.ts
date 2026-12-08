@@ -2,9 +2,6 @@ import type { Sql } from "../db/client";
 import { projectScope, runAI } from "../ai/gate";
 import { getProvider, noProjectProviderId } from "../ai/registry";
 import { LessonSchemaJson, LessonZ, MemoryExtractSchemaJson, MemoryExtractZ } from "../ai/schemas";
-import { chatGPTStatus, listAIConnections } from "../ai/registry";
-import { AIProviderError } from "../ai/types";
-import { config } from "../config";
 import { emitEvent, notify } from "../domain/events";
 import { remember } from "../domain/memory";
 import { getDraft } from "../domain/drafts";
@@ -75,9 +72,8 @@ export async function proposeFromRejection(sql: Sql, workspaceId: string, draftI
  * Atlas cannot read a ChatGPT account: this pasted text is the only bridge. Runs on the ChatGPT plan only.
  */
 export async function extractMemory(sql: Sql, workspaceId: string, text: string, deps: StepDeps = {}) {
-  const providerId = chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected" ? "codex_local" : config.simulatedProviders ? "simulated" : null;
-  if (!providerId) throw new AIProviderError("ChatGPT isn't connected, so Atlas can't read the pasted text yet.", "unavailable");
-  const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
+  const providerId = await noProjectProviderId(sql, workspaceId, "Reading pasted text");
+  const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId));
   const r = await runAI(sql, provider, { workspaceId, projectId: null, providerId }, {
     instructions: `${SECURITY_POLICY}
 

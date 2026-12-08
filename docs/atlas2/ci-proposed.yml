@@ -1,0 +1,98 @@
+# PROPOSED replacement for .github/workflows/ci.yml. NOT ACTIVE: it lives in docs/ on purpose.
+# The token used by the coding sessions has no "workflow" scope and cannot push workflow files. To adopt it, the owner
+# runs `gh auth refresh -h github.com -s workflow`, copies this file to .github/workflows/ci.yml and pushes.
+# It has never run. Changes from the current file, each marked "NEW":
+#   1. The pinned Chromium is installed BEFORE the tests, and the 8 Tasks browser tests use it
+#      (ATLAS_BROWSER_CHANNEL=bundled) instead of whatever Chrome the runner image happens to ship.
+#   2. A "containers" job: compose file validated by Docker itself, the static check, a lint of both Dockerfiles, and a
+#      real build of the Tasks runner image, started once under the limits in deploy/compose.yml.
+#      The GPU image is linted, not built: it is many GB and cannot run without a GPU.
+name: CI
+on:
+  push:
+    branches: [main, remediation]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: atlas_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/atlas_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: node scripts/release-check.mjs   # no credentials or personal files in tracked files
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      # NEW (moved up from the smoke step): the browser the Tasks tests drive, pinned to playwright-core's version.
+      - run: npx -y playwright@$(node -p "require('playwright-core/package.json').version") install --with-deps chromium
+      - run: pnpm test
+        env:
+          ATLAS_BROWSER_CHANNEL: bundled      # NEW
+      - run: pnpm build
+      # Release rehearsal: a database at an old version with fictional data → the hosted release step (backup, migrate,
+      # re-check) → the production build → a signed-in check of Home, Projects, Inbox, Library, Settings and Ask Atlas.
+      - run: pnpm smoke:local
+        env:
+          SMOKE_SKIP_BUILD: "1"
+          SMOKE_DATABASE_URL: postgres://postgres@localhost:5432/atlas_smoke
+      - run: pnpm smoke:local
+        env:
+          SMOKE_SKIP_BUILD: "1"
+          SMOKE_FROM: 0011_intros_briefs.sql
+          SMOKE_DATABASE_URL: postgres://postgres@localhost:5432/atlas_smoke
+
+  # NEW
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node deploy/check.mjs
+      - name: Compose file is valid (dummy values; nothing is started)
+        run: docker compose -f deploy/compose.yml --profile gpu config --quiet
+        env:
+          DATABASE_URL: postgres://ci@localhost/ci
+          ATLAS_ENCRYPTION_KEY: ci
+          ATLAS_INFERENCE_URL: http://127.0.0.1:8000/v1
+          ATLAS_INFERENCE_KEY: ci
+          SUPABASE_URL: https://ci.invalid
+          SUPABASE_SECRET_KEY: ci
+          ATLAS_MODELS_HOST_DIR: /tmp/models
+          ATLAS_MODEL_DIR: ci
+          ATLAS_SERVED_MODEL_NAME: ci
+          ATLAS_INFERENCE_BIND_IP: 127.0.0.1
+      - name: Lint both Dockerfiles
+        run: |
+          docker run --rm -i hadolint/hadolint < services/browser-worker/Dockerfile
+          docker run --rm -i hadolint/hadolint < services/inference/Dockerfile
+      - name: Build the Tasks runner image
+        run: docker build -f services/browser-worker/Dockerfile -t atlas-browser-worker:ci .
+      - name: Bundled Chromium starts as pwuser under the compose limits
+        run: >-
+          docker run --rm --init --user pwuser --read-only
+          --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g,mode=1777 --shm-size 1g
+          --cap-drop ALL --security-opt no-new-privileges:true
+          --security-opt seccomp=services/browser-worker/seccomp.json
+          --memory 4g --cpus 2 --pids-limit 512
+          --entrypoint node atlas-browser-worker:ci
+          -e "require('playwright-core').chromium.launch().then(async b => { console.log(b.version()); await b.close(); })"

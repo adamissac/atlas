@@ -56,7 +56,7 @@ async function main() {
 
   say("navigation has five places");
   const nav = await page.locator("aside nav a").allTextContents();
-  ok(["Home", "Projects", "Inbox", "Library", "Settings"].every((n, i) => nav[i]?.startsWith(n)), `nav was ${nav.join(", ")}`);
+  ok(["Home", "Outreach", "Tasks", "Inbox", "Library", "Settings"].every((n, i) => nav[i]?.startsWith(n)), `nav was ${nav.join(", ")}`);
 
   say("turn on the test mailbox");
   await page.goto(`${URL_}/integrations`);
@@ -401,7 +401,7 @@ async function main() {
   ok(Number(q(`select count(*) from outbox_jobs where draft_id = '${oneOff}'`)) === 0, "writing it must not send it");
   await page.goto(`${URL_}/approvals?draft=${oneOff}`);
   await main.getByText("Email · No project").first().waitFor();
-  await main.getByText("sam.rivera@example.edu").first().waitFor();
+  await main.getByText("sam.rivera@example.edu").filter({ visible: true }).first().waitFor();
   page.once("dialog", (d) => d.accept());
   await main.getByRole("button", { name: "Send…" }).click();
   for (let i = 0; i < 60 && q(`select status from email_drafts where id = '${oneOff}'`) !== "sent"; i++) await page.waitForTimeout(500);
@@ -439,7 +439,7 @@ async function main() {
   const width = async (l) => (await l.boundingBox()).width;
   await page.waitForTimeout(1000);
   ok((await shellPanel.count()) === 0, "Ask Atlas should stay closed when it was left closed");
-  const projectsLink = sideBar.getByRole("link", { name: "Projects", exact: true });
+  const projectsLink = sideBar.getByRole("link", { name: "Outreach", exact: true });
   await projectsLink.focus();
   await page.keyboard.press("Control+j");
   await shellPanel.waitFor();
@@ -474,7 +474,7 @@ async function main() {
   await shellPanel.getByRole("button", { name: "Earlier chats" }).or(shellPanel.getByRole("button", { name: "Make Ask Atlas wider" })).first().focus();
   await page.keyboard.press("Escape"); // anywhere in the panel, not only in the box
   await shellPanel.waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Projects");
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Outreach");
   await sideBar.getByRole("button", { name: "New email" }).click();
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message Atlas"]')?.value === "Write an email to ");
   ok(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Message Atlas"), "New email should leave the cursor at the end of the started message");
@@ -482,7 +482,7 @@ async function main() {
   await shellPanel.waitFor({ state: "detached" });
   await sideBar.getByRole("button", { name: "Make the sidebar narrow" }).click();
   ok((await width(sideBar)) <= 60, "the sidebar should narrow to icons");
-  ok((await sideBar.getByRole("link", { name: "Projects", exact: true }).count()) === 1, "icons keep their names for screen readers");
+  ok((await sideBar.getByRole("link", { name: "Outreach", exact: true }).count()) === 1, "icons keep their names for screen readers");
   await page.reload();
   ok((await width(sideBar)) <= 60, "the narrow sidebar should stay narrow between visits");
   await sideBar.getByRole("button", { name: "Show the full sidebar" }).click();

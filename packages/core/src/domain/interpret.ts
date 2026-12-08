@@ -1,5 +1,6 @@
 import type { Sql } from "../db/client";
 import { getProvider, listAIConnections, chatGPTStatus } from "../ai/registry";
+import { newProjectAI } from "../ai/choice";
 import { projectScope, runAI } from "../ai/gate";
 import { BriefSchemaJson, BriefZ } from "../ai/schemas";
 import { AIProviderError, type AIProvider } from "../ai/types";
@@ -107,7 +108,7 @@ export async function createProjectFromBrief(sql: Sql, workspaceId: string, user
     workflow: r.workflow, title: r.title, objective: text.slice(0, 5000), master_prompt: "",
     email_config: { account_id: accounts.length === 1 ? accounts[0].id : "", sender_name: profile.full_name ?? "", signature: profile.signature ?? "", purpose: r.workflow === "outreach" ? guessPurpose(text) : "",
       ...(r.workflow === "outreach" ? { relationship: guessRelationship(text), soft_ask: guessSoftAsk(text) } : {}), ...(r.tone ? { tone: r.tone } : {}) } as never,
-    execution_config: { provider } as never,
+    execution_config: ((await newProjectAI(sql, workspaceId)) ?? { provider }) as never,
     documents: (o.documentIds ?? []).map((documentId) => ({ documentId, usage: "context" as const })),
   });
   const made = await getProject(sql, workspaceId, id);

@@ -18,3 +18,18 @@ export function routeRequest(text: string): "project" | "ask" {
     || /^(what|who|when|where|why|how|which|is|are|can|could|do|does|did|should|would|will|tell me|explain|summari[sz]e|remember|remind me|don'?t mention|never mention|make (it|this|that)|rewrite|reply|write (a|an|one|him|her|them|back|my)|(e-?mail|send) (a|an|my|him|her|them|back)\b|draft (a|an|one) (email|reply|note|message)|thank)\b/.test(t);
   return oneOff ? "ask" : "project";
 }
+
+/**
+ * Is this a job for Tasks (work done in a browser: a form, an application, a portal)? Returns the first link in the text, or
+ * "" when it names none. null: not a task. Rules, not a model; a request about emailing people is never a task.
+ */
+export function routeTask(text: string): { link: string } | null {
+  const t = text.trim().toLowerCase();
+  const link = /\bhttps?:\/\/[^\s<>"')]+/i.exec(text.trim())?.[0].replace(/[.,;]+$/, "") ?? "";
+  const form = /\b(fill (in|out)|complete|submit|file)\b.{0,60}\b(form|application|registration|request|questionnaire)\b/.test(t)
+    || /\b(apply (to|for|on)|register (as|for|on|with)|sign (me )?up (for|on))\b/.test(t) && (!!link || /\b(form|application|portal|site|website|online)\b/.test(t))
+    || /\b(download|get|grab)\b.{0,40}\b(invoice|receipt|statement)\b.{0,60}\b(portal|site|website|account)\b/.test(t)
+    || /\bupdate\b.{0,60}\b(crm|record|portal|listing)\b/.test(t);
+  const web = !!link && /\b(fill|apply|submit|register|download|update|complete|book|enter|upload)\b/.test(t);
+  return form || web ? { link } : null;
+}

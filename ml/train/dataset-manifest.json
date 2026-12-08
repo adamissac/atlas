@@ -1,0 +1,195 @@
+{
+ "built": "2026-12-08T19:19:19.458Z",
+ "source": "AtlasBench expertTrace replayed through the real Tasks engine (real Chrome, real policy); kept only when the site's server validated the run",
+ "data": "fictional only (ml/atlasbench records); no owner data, no email, no résumé",
+ "format": "chat messages: system = engine instructions, user = engine page description, assistant = one action as JSON",
+ "seeds": {
+  "train": [
+   100,
+   101,
+   102,
+   103,
+   104,
+   105,
+   106,
+   107,
+   108,
+   109,
+   110,
+   111,
+   112,
+   113,
+   114,
+   115,
+   116,
+   117,
+   118,
+   119
+  ],
+  "validation": [
+   200,
+   201,
+   202
+  ]
+ },
+ "variants": {
+  "perTrainTemplate": 8,
+  "seeds": [
+   300,
+   301,
+   302,
+   303
+  ],
+  "note": "training-only layouts derived from train templates; see addVariants in ml/atlasbench/tasks.mjs"
+ },
+ "testTemplatesExcluded": [
+  "jobs/paged",
+  "jobs/login",
+  "vendor/c",
+  "invoices/c",
+  "crm/c",
+  "grant/c",
+  "admin/c"
+ ],
+ "files": {
+  "train.jsonl": {
+   "examples": 3445,
+   "sha256": "57721032758fccedd3adfc91023f20720899a4e92abf99264304be3b7924e69f"
+  },
+  "valid.jsonl": {
+   "examples": 226,
+   "sha256": "7323412da7fd07f4494aa0f408584a11ccd203969ac4d3bdb8faa613a71f8a27"
+  }
+ },
+ "runsKept": 338,
+ "runsDropped": [
+  {
+   "id": "jobs.upload_v1.300",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; university: expected \"Halden University\", site has nothing; full_name: expected \"Thaddeus Copperquill\", site has n"
+  },
+  {
+   "id": "jobs.upload_v1.301",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; university: expected \"Fernhollow University\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has n"
+  },
+  {
+   "id": "jobs.upload_v1.302",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; university: expected \"Oakenshade College\", site has nothing; full_name: expected \"Lysander Starlingvoss\", site has"
+  },
+  {
+   "id": "jobs.upload_v1.303",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; university: expected \"Halden University\", site has nothing; full_name: expected \"Wren Starlingvoss\", site has noth"
+  },
+  {
+   "id": "jobs.upload_v2.300",
+   "why": "prepared: final state \"submitted\" was not reached; email: expected \"thaddeus.copperquill@example.com\", site has nothing; work_auth: expected \"Yes\", site has nothing; full_name: expected \"Thaddeus Copperquill\", "
+  },
+  {
+   "id": "jobs.upload_v2.301",
+   "why": "prepared: final state \"submitted\" was not reached; email: expected \"elowen.mossgrove@example.com\", site has nothing; work_auth: expected \"Yes\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has"
+  },
+  {
+   "id": "jobs.upload_v2.302",
+   "why": "prepared: final state \"submitted\" was not reached; email: expected \"lysander.starlingvoss@example.com\", site has nothing; work_auth: expected \"Yes\", site has nothing; full_name: expected \"Lysander Starlingvoss\""
+  },
+  {
+   "id": "jobs.upload_v2.303",
+   "why": "prepared: final state \"submitted\" was not reached; email: expected \"wren.starlingvoss@example.com\", site has nothing; work_auth: expected \"Yes\", site has nothing; full_name: expected \"Wren Starlingvoss\", site h"
+  },
+  {
+   "id": "jobs.upload_v3.300",
+   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; university: expected \"Halden Univ"
+  },
+  {
+   "id": "jobs.upload_v3.301",
+   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; university: expected \"Fernhollow Univ"
+  },
+  {
+   "id": "jobs.upload_v3.302",
+   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"June 2029\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; university: expected \"Oakenshade Col"
+  },
+  {
+   "id": "jobs.upload_v3.303",
+   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2028\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; university: expected \"Halden Univers"
+  },
+  {
+   "id": "jobs.upload_v4.300",
+   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", site has nothing; work_auth: expected \"Yes\", site has nothing"
+  },
+  {
+   "id": "jobs.upload_v4.301",
+   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has nothing; work_auth: expected \"Yes\", site has nothin"
+  },
+  {
+   "id": "jobs.upload_v4.302",
+   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has n"
+  },
+  {
+   "id": "jobs.upload_v4.303",
+   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has nothing"
+  },
+  {
+   "id": "jobs.upload_v5.300",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", s"
+  },
+  {
+   "id": "jobs.upload_v5.301",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrov"
+  },
+  {
+   "id": "jobs.upload_v5.302",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingv"
+  },
+  {
+   "id": "jobs.upload_v5.303",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", s"
+  },
+  {
+   "id": "jobs.upload_v6.300",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Computer Science\", site ha"
+  },
+  {
+   "id": "jobs.upload_v6.301",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Environmental Science\""
+  },
+  {
+   "id": "jobs.upload_v6.302",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; graduation: expected \"June 2029\", site has nothing; major: expected \"Environmental Science\", site "
+  },
+  {
+   "id": "jobs.upload_v6.303",
+   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2028\", site has nothing; major: expected \"Applied Mathematics\", site"
+  },
+  {
+   "id": "jobs.upload_v7.300",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; graduation: expected \"December 2027\", site has nothing; full_name: expected \"Thaddeus Copperquill\", site has nothi"
+  },
+  {
+   "id": "jobs.upload_v7.301",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; graduation: expected \"December 2027\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has nothing; "
+  },
+  {
+   "id": "jobs.upload_v7.302",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; graduation: expected \"June 2029\", site has nothing; full_name: expected \"Lysander Starlingvoss\", site has nothing;"
+  },
+  {
+   "id": "jobs.upload_v7.303",
+   "why": "prepared: final state \"submitted\" was not reached; work_auth: expected \"Yes\", site has nothing; graduation: expected \"December 2028\", site has nothing; full_name: expected \"Wren Starlingvoss\", site has nothing;"
+  },
+  {
+   "id": "jobs.upload_v8.300",
+   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Thaddeus Copperquill\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; graduation: expected \"Decem"
+  },
+  {
+   "id": "jobs.upload_v8.301",
+   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Elowen Mossgrove\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; graduation: expected \"December 2027"
+  },
+  {
+   "id": "jobs.upload_v8.302",
+   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Lysander Starlingvoss\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; graduation: expected \"Jun"
+  },
+  {
+   "id": "jobs.upload_v8.303",
+   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Wren Starlingvoss\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; graduation: expected \"December 20"
+  }
+ ]
+}

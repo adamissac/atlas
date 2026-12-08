@@ -63,5 +63,15 @@ export const config = {
   /** Simulated AI/email providers exist for automated tests and local demos only. */
   get simulatedProviders() { return env("ATLAS_ENABLE_SIMULATED_PROVIDERS") === "1"; },
   get codexPath() { return env("CODEX_PATH"); },
+  /** Atlas's own model service (services/inference). Set by whoever runs Atlas, never by a browser. */
+  get atlasInferenceUrl() { return env("ATLAS_INFERENCE_URL") || "http://127.0.0.1:8484/v1"; },
+  get atlasInferenceKey() { return env("ATLAS_INFERENCE_KEY"); },
+  /** The name of the adapter the model service was started with (the folder name given as ATLAS_ADAPTER), or "". */
+  get atlasAdapter() { return (env("ATLAS_ADAPTER") || "").replace(/\/+$/, "").split("/").pop() ?? ""; },
   get workerToken() { return env("ATLAS_WORKER_ID"); },
+  /** Web search for Atlas's built-in models, off unless set: "academic" (OpenAlex + Crossref, no key) or "brave" (needs searchApiKey). */
+  get searchProvider() { return env("ATLAS_SEARCH_PROVIDER").toLowerCase(); },
+  get searchApiKey() { return env("ATLAS_SEARCH_API_KEY"); },
+  /** Optional free OpenAlex key of the owner's; without it searches share a small daily allowance per IP address. */
+  get openAlexApiKey() { return env("ATLAS_OPENALEX_API_KEY"); },
 };

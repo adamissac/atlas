@@ -285,3 +285,21 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · Ask Atlas history: `contactHistory`/`describeHistory` (domain/contacts.ts) give one line per person over all
   addresses (Atlas sends + synced mail, deduped; replies without auto-replies; unsent emails), for the selected person and
   up to 3 named ones. Handoff §5 phrases added to `scripts/eval-assistant.mts` for the real-model run.
+- 2026-12-08 · Atlas 2.0 started on branch `feature/atlas-intelligence-tasks` (from `remediation` 8681558): Atlas's own
+  models as an AI provider (`atlas`, open weights served locally, `pnpm models`), a Tasks engine (own browser, rules
+  outside the model, exact approvals, results read back from the page), a fictional test site, and Tasks pages in the app.
+  Migration 0027 (additive; local test databases only). Tests 411. What works, what doesn't and how to resume:
+  `ATLAS_2_PROGRESS.md`. Outreach still runs on ChatGPT; nothing was deployed.
+- 2026-12-08 · Atlas 2.0, end of day (`feature/atlas-intelligence-tasks`, PR 61 still a draft): Settings › Intelligence,
+  six fictional site families with a held-out split, batches with one review page, Library uploads, kept downloads, a
+  research loop for Atlas models, one LoRA training run. Measured with the real model on 63 tasks: 31.7% succeed
+  unchanged, 47.6% with the adapter, held-out templates 2 and 4 of 21; no unapproved send in any run. Accuracy gates
+  not met. Tests 508. Read `EVAL_REPORT.md` and `ATLAS_2_PROGRESS.md` ("Blockers") before merging: migration 0027.
+- 2026-12-08 · Atlas 2.0, later: engine fixes from benchmark traces (slow pages, a site's own drop-downs, Atlas asks the
+  owner itself when the model stops with a required field empty and enters that answer, a sign-in page always goes to
+  the owner, a site's error message blocks "done", a runner that dies after an approved press leaves the task
+  "unsure"). Same benchmark: 46.0% unchanged, 60.3% with the adapter, held-out 8 and 8 of 21. Tests 511.
+- 2026-12-08 · Atlas 2.0, evening: a second adapter trained on reworded and reordered training-only layouts reaches
+  71.4% of the 63 benchmark tasks (held-out 12 of 21, values right 81.0%, no forbidden action). A request that says
+  "do not send" or "do not pay" now makes Atlas refuse that button outright. An answer can be changed on the OK card.
+  The larger model (Qwen3.5-9B) was benchmarked: 52.4%, stays a candidate. Gates of 80% / 95% still not met.

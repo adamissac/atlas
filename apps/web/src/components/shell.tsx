@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, FolderKanban, Home, Inbox, Library, LogOut, Mail, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Sun, X } from "lucide-react";
+import { Bell, FolderKanban, Home, Inbox, Library, ListChecks, LogOut, Mail, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Sun, X } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
 import { AskAtlas } from "./ask-atlas";
 import { CommandPalette } from "./command-palette";
 
-/** Five places. Approvals live in Inbox; people, files and memory in Library; connections and history in Settings. */
+/** Six places (Tasks joined in Atlas 2). Approvals live in Inbox; people, files and memory in Library; connections and history in Settings. */
 const NAV: { href: string; label: string; icon: ReactNode; also: string[]; countKey?: string }[] = [
   { href: "/", label: "Home", icon: <Home size={16} />, also: [] },
-  { href: "/projects", label: "Projects", icon: <FolderKanban size={16} />, also: [] },
+  { href: "/projects", label: "Outreach", icon: <FolderKanban size={16} />, also: [] },
+  { href: "/tasks", label: "Tasks", icon: <ListChecks size={16} />, also: [] },
   { href: "/inbox", label: "Inbox", icon: <Inbox size={16} />, also: ["/approvals"], countKey: "inbox" },
   { href: "/contacts", label: "Library", icon: <Library size={16} />, also: ["/files", "/profile"] },
   { href: "/settings", label: "Settings", icon: <Settings size={16} />, also: ["/integrations", "/activity"] },

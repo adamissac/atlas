@@ -41,6 +41,18 @@ To try Atlas with fictional data and no accounts, set `ATLAS_ENABLE_SIMULATED_PR
 
 Tests need Postgres at `TEST_DATABASE_URL` (default `postgres://postgres@localhost:5432/atlas_test`).
 
+## Atlas 2.0 (in progress, local demo only)
+
+Branch `feature/atlas-intelligence-tasks` adds Atlas's own models (open weights on your Mac, `pnpm models`) and
+**Tasks**: Atlas fills in a web form in its own browser and stops for your OK before anything is sent. It works on a
+fictional test site today. It is not deployed, not sandboxed for hostile sites, and Outreach still uses ChatGPT.
+
+- [ATLAS_2_PROGRESS.md](ATLAS_2_PROGRESS.md): what is real, what is not, with the evidence
+- [RUNBOOK.md](RUNBOOK.md): start, stop, test, stuck tasks, rollback, what needs your approval
+- [MODEL_CARD.md](MODEL_CARD.md): exact models, licences and limits
+- [SECURITY.md](SECURITY.md#tasks-threat-model-atlas-20): Tasks threat model, including what is not implemented
+- [docs/atlas2/HOSTING_COSTS.md](docs/atlas2/HOSTING_COSTS.md): what hosting would cost (nothing was rented)
+
 ## Docs
 
 - [SETUP.md](SETUP.md): installation, Google OAuth, Codex

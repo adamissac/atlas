@@ -27,6 +27,7 @@ export const MIGRATIONS = [
   "0024_standalone_email.sql",
   "0025_lookup_indexes.sql",
   "0026_reply_to.sql",
+  "0027_atlas_intelligence_tasks.sql",
 ] as const;
 
 /** The newest migration this code needs. */

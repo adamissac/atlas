@@ -2,6 +2,8 @@ import type { Db } from "../db/client";
 import { config } from "../config";
 import { decrypt, encrypt, redact } from "../security/crypto";
 import { emitEvent } from "../domain/events";
+import { AtlasProvider } from "./atlas";
+import { atlasModelFor, resolveGeneral } from "./choice";
 import { CodexLocalProvider } from "./codex";
 import { OpenAIResponsesProvider } from "./openai";
 import { SimulatedProvider } from "./simulated";
@@ -47,6 +49,12 @@ export async function getProvider(sql: Db, workspaceId: string, id: ProviderId):
     if (!config.simulatedProviders) throw new Error("Simulated provider is disabled (set ATLAS_ENABLE_SIMULATED_PROVIDERS=1 for tests/demos).");
     return simulatedProvider();
   }
+  if (id === "atlas") {
+    // A call that names no model runs the one chosen in Settings › Intelligence (Auto: the installed Atlas model), so the choice is what runs.
+    const p = new AtlasProvider(), run = p.execute.bind(p);
+    p.execute = async (req) => run({ ...req, model: req.model || (await atlasModelFor(sql, workspaceId)) });
+    return p;
+  }
   if (id === "codex_local") return new CodexLocalProvider({ sql, workspaceId });
   const [c] = await sql`select encrypted_secret from ai_connections where workspace_id = ${workspaceId} and provider = 'openai_api'`;
   if (!c?.encrypted_secret) throw new Error("OpenAI API is not connected. Add an API key in Integrations.");
@@ -67,9 +75,13 @@ export function chatGPTStatus(conns: { provider: string; status: string; config?
 
 /**
  * The AI for work outside any project (Ask Atlas there, a standalone email). There is no project budget to hold a paid key
- * to, and Atlas never moves to paid AI on its own, so it is the ChatGPT plan only (or the simulated provider in tests).
+ * to, and Atlas never moves to paid AI on its own, so it is the ChatGPT plan only (or the simulated provider in tests),
+ * unless the owner chose otherwise in Settings › Intelligence.
  */
 export async function noProjectProviderId(sql: Db, workspaceId: string, what = "Ask Atlas"): Promise<ProviderId> {
+  // An explicit choice in Settings › Intelligence decides, and throws if it can't run now. Not chosen: as before.
+  const chosen = await resolveGeneral(sql, workspaceId);
+  if (chosen) return chosen.providerId;
   if (chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected") return "codex_local";
   if (config.simulatedProviders) return "simulated";
   throw new AIProviderError(`${what} works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.`, "unavailable");

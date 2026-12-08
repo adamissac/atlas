@@ -207,3 +207,28 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | "Have I contacted him before?" is answered from everything on record: Atlas sends, the synced mailbox, replies and unsent emails, over all their addresses | Yes (Dec 8) | `history.test.ts` |
 | The live site runs the newest code on a current database, with the Mac worker on the same version | Yes (Dec 8) | Read-only: Vercel deployment `e2d330e`, `/api/health` (schema 0025, worker current). The connector's Supabase copy is at 0011; see B21 |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |
+
+## Atlas 2.0, 2026-12-08 (own models and Tasks; fictional sites and data only; details in ATLAS_2_PROGRESS.md)
+
+| What | Works today? | How it was checked |
+|---|---|---|
+| Atlas's own model service on pinned open weights, offline once downloaded | Yes (this Mac) | `pnpm models`; real runs in `ml/eval/` |
+| Settings › Intelligence: choose Auto, Atlas Fast or ChatGPT; what you choose is what runs; never switches by itself | Yes | `intelligence.test.ts`; opened in a browser |
+| Atlas Advanced (9B) | No | Pinned, shown as "Not installed yet" |
+| Ask Atlas, rewrites, memory import on an Atlas model | Part | Provider path tested; quality with the real 4B model not rated |
+| Research on an Atlas model through a separate search service | Part | Off unless `ATLAS_SEARCH_PROVIDER` is set; OpenAlex/Crossref only: finds people and papers, no email addresses; 4 real runs in the search agent's eval |
+| A whole Outreach project on Atlas models, start to draft | No | Needs a web search provider with a key (not created) to find addresses |
+| Tasks: say what to do and give a link; Atlas fills the form in its own browser and prepares | Yes (fictional sites) | `tasks.test.ts`; `pnpm tasks:eval` |
+| Nothing is submitted, paid, deleted or uploaded without your OK for exactly what is shown | Yes | `tasks.test.ts` (approval tests), `tasks-product.test.ts` |
+| Passwords, codes and CAPTCHAs are yours: Atlas stops and waits | Yes (rule); sign-in only on your own computer's visible browser | `tasks.test.ts`; AtlasBench login template |
+| A value that is not one of your facts is refused in short fields; required answers it lacks are asked | Yes | `tasks.test.ts` |
+| Several links at once: one task each, one page to review and OK each separately | Yes | `tasks-product.test.ts`; opened in a browser |
+| Attach a file from Library, only the ones you ticked | Yes | `tasks-product.test.ts` (bytes checked by the site) |
+| Files a site sends are kept unopened and offered as downloads | Yes | `tasks-hardening.test.ts` |
+| Redirects to private or off-task addresses are not followed | Yes, with one named gap (file-upload posts) | `tasks-hardening.test.ts`; SECURITY.md |
+| One account cannot see or act on another's task | Yes (workspace level) | `tasks-isolation.test.ts`. Real multi-tenant sign-up: not built |
+| Home box sends browser work to Tasks | Yes | `next.test.ts`; opened in a browser |
+| Changing a prepared answer before the OK | Yes | "Change an answer first" on the OK card: the request is refused, Atlas enters the new value and asks again |
+| Hosted runner, live view, saved logins, schedules, reusable recipes | No | Container files exist and are untested |
+| Screenshot-driven model (Fara 1.5) through the same rules | Part | Runs; slower and less accurate here than the element-list policy (`ml/eval/visual-vs-hybrid-2026-12-08.json`) |
+| A model Atlas trained itself | See TRAINING.md | Adapter trained on verified fictional runs; compared with the base in EVAL_REPORT.md |

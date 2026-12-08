@@ -20,7 +20,8 @@ export async function changeMark(sql: Db, workspaceId: string): Promise<string> 
       (select concat(max(created_at), '/', count(*) filter (where read_at is null)) from notifications where workspace_id = ${workspaceId}),
       (select max(greatest(s.last_incremental_at, s.last_full_sync_at))::text from email_sync_state s join email_accounts a on a.id = s.account_id where a.workspace_id = ${workspaceId}),
       (select count(*)::text from email_drafts where workspace_id = ${workspaceId}),
-      (select count(*)::text from email_messages where workspace_id = ${workspaceId})
+      (select count(*)::text from email_messages where workspace_id = ${workspaceId}),
+      (select max(updated_at)::text from tasks where workspace_id = ${workspaceId})
     ) as mark`;
   return r.mark;
 }

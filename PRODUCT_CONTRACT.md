@@ -134,6 +134,20 @@ Reuse a small number of primitives: goal, context, source-backed result, relatio
 - Support tables and report briefs as results; add monitoring/diff only after persistent tasks are dependable.
 - Start with one wedge (high-quality relationship/opportunity research + follow-through). Validate real repeat usage and willingness to pay before expanding.
 
+## Atlas 2.0: two products on Atlas's own models (added 2026-12-08)
+
+- **Outreach** is the existing research-and-email product, unchanged in its promises.
+- **Tasks** does work in a browser for the owner: applications, registrations, portal forms, record updates, downloads.
+  The owner says what to do and gives a link (or several). Atlas prepares; it never submits, pays, deletes, uploads or
+  certifies without the owner's OK for exactly what is shown, and never types a password or code.
+- **The result is what the site shows**, never what a model says: a confirmation read from the page, a file that
+  arrived, or values read back from the form. When Atlas cannot tell, it says "not sure" and does not retry.
+- **Atlas's own models** (pinned open weights on Atlas's own service) are a first-class choice in Settings ›
+  Intelligence. ChatGPT stays optional. The choice is never changed for the owner, and a model that cannot do a step
+  says so.
+- **Only confirmed facts go into forms.** A missing required answer is a question to the owner, not a guess.
+- Navigation: Home, Outreach, Tasks, Inbox, Library, Settings.
+
 ## Explicit non-goals and cleanup
 
 - No new integration marketplace, enterprise admin dashboard, CRM cloning, drag-and-drop workflow builder, multi-agent zoo, unnecessary provider selection/model controls on every page, fake live metrics, separate analytics, raw logs in main UI, giant onboarding wizard, required master prompt, compulsory attachments, duplicate people/email/ research tables, rigid templates, infinite agent loops, full mailbox copies, automatic sending at scale, paid API fallback, speculative claims of external approval, or unnecessary UI animation.
