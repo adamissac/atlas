@@ -7,7 +7,7 @@ import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResu
 import { linkProjectContact, upsertContact, warmPaths } from "../domain/contacts";
 import { checkDuplicateOutreach } from "../domain/dedupe";
 import { getRequiredAttachments, verifyAttachments } from "../domain/documents";
-import { createDraft, DuplicateDraftError, validateDraftContent } from "../domain/drafts";
+import { createDraft, DuplicateDraftError, validateDraftContent, type Validation } from "../domain/drafts";
 import { autoSendIfOn } from "./autosend";
 import { emitEvent } from "../domain/events";
 import { finishMonitor } from "./monitor";
@@ -117,22 +117,38 @@ async function countQualified(sql: Sql, projectId: string) {
  */
 async function countDelivered(sql: Sql, projectId: string, drafting: boolean) {
   if (!drafting) return countQualified(sql, projectId);
-  const [r] = await sql`select count(distinct coalesce(contact_id::text, recipient_email_normalized))::int as n from email_drafts
-    where project_id = ${projectId} and kind = 'initial' and status not in ('rejected', 'superseded', 'failed')`;
+  // Waiting for approval counts only when the version waiting passed its checks: an email that still needs fixing is not
+  // one of the emails asked for. Once the owner approved or sent it, it counts, whatever the checks said.
+  const [r] = await sql`select count(distinct coalesce(d.contact_id::text, d.recipient_email_normalized))::int as n
+    from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+    where d.project_id = ${projectId} and d.kind = 'initial'
+      and (d.status in ('approved', 'queued', 'sending', 'sent', 'uncertain') or (d.status = 'pending_approval' and coalesce((v.validation->>'passed')::boolean, false)))`;
   return r.n as number;
+}
+
+/** The failed checks a rewrite can fix. A wrong address, a duplicate or a missing file is not the writer's to fix. */
+export function repairable(validation: Validation): string[] {
+  const fixable = new Set(["Subject", "Placeholders", "Length", "Facts in the email", "Never mention"]);
+  return validation.checks.filter((c) => c.status === "fail" && fixable.has(c.name)).map((c) => `${c.name}: ${c.detail}`);
 }
 
 /** Why the target was not met, in counts: what happened to the people who were found but got no email. */
 async function shortfall(sql: Sql, projectId: string) {
-  const rows = await sql<{ stage: string; last_error: string | null }[]>`select stage, last_error from project_candidates where project_id = ${projectId} and stage in ('skipped', 'needs_review', 'rejected', 'failed')`;
+  const rows = await sql<{ stage: string; last_error: string | null }[]>`select c.stage, c.last_error from project_candidates c
+    where c.project_id = ${projectId} and (c.stage in ('skipped', 'needs_review', 'rejected', 'failed')
+      or (c.stage = 'drafted' and exists (select 1 from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+        where d.id = (c.payload->>'draftId')::uuid and d.status = 'pending_approval' and not coalesce((v.validation->>'passed')::boolean, false))))`;
   const n: Record<string, number> = {};
   for (const r of rows) {
-    const why = r.stage === "needs_review" ? "need you to confirm who they are" : r.stage === "rejected" ? "were not a close enough match"
+    const why = r.stage === "drafted" ? "have an email that needs fixing before it can go" : r.stage === "needs_review" ? "need you to confirm who they are" : r.stage === "rejected" ? "were not a close enough match"
       : r.stage === "failed" ? "hit an error" : /verified email|address/i.test(r.last_error ?? "") ? "have no published email Atlas could check"
       : /already|duplicate|contacted|conversation|draft to this address/i.test(r.last_error ?? "") ? "were already contacted" : "were skipped";
     n[why] = (n[why] ?? 0) + 1;
   }
-  return Object.entries(n).map(([k, v]) => `${v} ${k}`).join(", ");
+  const one: Record<string, string> = { "have an email that needs fixing before it can go": "has an email that needs fixing before it can go",
+    "need you to confirm who they are": "needs you to confirm who they are", "were not a close enough match": "was not a close enough match",
+    "have no published email Atlas could check": "has no published email Atlas could check", "were already contacted": "was already contacted", "were skipped": "was skipped" };
+  return Object.entries(n).map(([k, v]) => `${v} ${v === 1 ? one[k] ?? k : k}`).join(", ");
 }
 
 /** Results that count toward a Research / Opportunities project's goal: Atlas found the quoted evidence itself. */
@@ -450,25 +466,39 @@ async function processCandidate(
   const profile = await getAgentProfileContext(sql, run.workspace_id);
   // The writer gets the part of the user's memory and documents that relates to this one recipient, not all of it.
   const wctx = await assembleContext(sql, run.workspace_id, run.project_id, { focus: research });
-  const email = await execWithEvents(sql, provider, run, scope, {
-    sessionId: null,
-    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${emailGuide({ kind: "initial", purpose: project.email_config.purpose })}`,
-    input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a sign-off or signature (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`,
-    schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
-  }, o.deps);
-  const g = EmailZ.safeParse(email.output);
-  if (!g.success) throw new Error("Generated email failed schema validation");
-  if (await o.deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
   const signature = resolveSignature(project, profile);
-  const body = signOff(g.data.body, signature);
   const attachmentProblems = await verifyAttachments(sql, o.required);
-  const validation = validateDraftContent({
-    to: cand.email, subject: g.data.subject, body, verifiedEmails: [cand.email], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
-    attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
-    knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, signature], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples,
-    otherDrafts: await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
-      where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`,
-  });
+  const otherDrafts = await sql<{ to: string; body: string }[]>`select v.to_email as to, v.body_text as body from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
+      where d.project_id = ${run.project_id} and d.kind = 'initial' and d.status not in ('superseded', 'rejected') order by d.created_at desc limit 12`;
+  const to = cand.email; // checked above: a verified address
+  const write = async (fix: string[]) => {
+    const email = await execWithEvents(sql, provider, run, scope, {
+      sessionId: null,
+      instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${emailGuide({ kind: "initial", purpose: project.email_config.purpose })}`,
+      input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a sign-off or signature (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`
+        + (fix.length ? `\n\n## YOUR LAST VERSION FAILED THESE CHECKS. Write it again and fix them:\n${fix.map((f) => `- ${f}`).join("\n")}` : ""),
+      schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,
+    }, o.deps);
+    const g = EmailZ.safeParse(email.output);
+    if (!g.success) throw new Error("Generated email failed schema validation");
+    if (await o.deps.shouldAbort?.()) throw new AIProviderError("Execution interrupted", "aborted");
+    const body = signOff(g.data.body, signature);
+    const validation = validateDraftContent({
+      to, subject: g.data.subject, body, verifiedEmails: [to], requiredAttachmentCount: o.required.length, attachedCount: o.required.length,
+      attachmentProblems, referenceTitles: verifiedPubs.map((p) => p.title), targetLength: project.email_config.target_length, duplicate: dup, kind: "initial", senderFacts: g.data.profile_facts_used,
+      knownAboutUser: [...wctx.used.facts, ...wctx.used.documents, signature], researchSources: [research], neverMention: wctx.used.never, userExamples: wctx.used.examples, otherDrafts,
+    });
+    return { g, body, validation };
+  };
+  let { g, body, validation } = await write([]);
+  // A failed check the writer can fix (a made-up fact, a placeholder, the length) gets one rewrite with the problems named.
+  // Only one: if it still fails, the email is kept for the owner to fix and is not counted as done.
+  const fixable = repairable(validation);
+  if (!validation.passed && fixable.length) {
+    await log("draft.repair", `The email to ${cand.full_name} failed a check; writing it once more: ${fixable[0].slice(0, 160)}`, {}, "info");
+    ({ g, body, validation } = await write(fixable));
+  }
+  const problems = validation.checks.filter((c) => c.status === "fail").map((c) => c.detail || c.name);
   const claims = await sql`select id from research_claims where project_id = ${run.project_id} and contact_id = ${contactId} and verification_status = 'verified'`;
   try {
     const { draftId } = await createDraft(sql, {
@@ -477,8 +507,10 @@ async function processCandidate(
       validation, rationale: g.data.rationale + (g.data.personalization_points.length ? `\nAbout them: ${g.data.personalization_points.join("; ")}` : "") + (g.data.profile_facts_used.length ? `\nAbout you: ${g.data.profile_facts_used.join("; ")}` : ""),
       supportingClaimIds: claims.map((x) => x.id), promptVersion: ctx.promptVersion, generatedBy: "ai",
     });
-    await sql`update project_contacts set status = 'drafted', next_action = 'Review draft' where project_id = ${run.project_id} and contact_id = ${contactId}`;
-    await setStage("drafted", { draftId });
+    await sql`update project_contacts set status = 'drafted', next_action = ${validation.passed ? "Review draft" : `Fix the draft: ${problems[0]?.slice(0, 200) ?? "a check failed"}`}
+      where project_id = ${run.project_id} and contact_id = ${contactId}`;
+    // A draft that failed its checks is kept (the owner can fix it) but marked: it is not one of the emails asked for yet.
+    await setStage("drafted", { draftId, needs_correction: !validation.passed }, validation.passed ? null : `Needs correction: ${problems.join("; ").slice(0, 400)}`);
     const target = project.email_config.account_id && o.accounts.find((a) => a.id === project.email_config.account_id && a.status === "connected");
     if ((await autoSendIfOn(sql, run.workspace_id, draftId)) === "sent") {
       await sql`update project_contacts set next_action = 'Sending' where project_id = ${run.project_id} and contact_id = ${contactId}`;
