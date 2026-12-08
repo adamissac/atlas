@@ -36,6 +36,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Title, type, plan and targets inferred; question only if needed | Done | AI reading as a job; a rules-based first guess shows at once. The one question has an answer box on the project page |
 | Raw request kept apart from the derived plan | Done | `projects.brief` and `projects.understanding` |
 | Ask Atlas on every signed-in page, ⌘J, phone full screen | Done | Drag to resize (kept), Wider, Escape closes and returns focus; over the page under 1100 px. Sidebar can be narrow; "New email" needs no project |
+| Accessibility (WCAG 2.1 AA basics) | Done | axe-core clean on main pages, light and dark (checked in e2e); skip link; dialogs keep and return focus; 200% zoom without sideways scrolling |
 | General chat before any project, scoped context shown | Done | "Looking at: …" line |
 | Streaming or honest waiting states, retry | Part | No streaming (answers come from the job queue). Shows the real step (e.g. the web search in progress), waiting for Mac, and "Ask again" only when nobody is answering |
 | Chat history list, search, rename, archive, edit, regenerate | Part | "New chat" starts afresh; earlier chats are listed, searchable by content, open read-only, and can be renamed or deleted. No editing or regenerating a message |

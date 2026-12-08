@@ -3,7 +3,7 @@
 //   pnpm e2e            (stop any other `next dev` in apps/web first)
 // It refuses to touch any database that is not local and named atlas_e2e.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -429,6 +429,44 @@ async function main() {
   await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);
   ok((await main.getByRole("checkbox", { name: "Send without asking" }).count()) === 0, "the send-without-asking switch should be gone while it is paused");
 
+  say("accessibility: no axe violations on the main pages in light and dark; skip link; search keeps and returns focus; 200% zoom");
+  const axeSrc = readFileSync("node_modules/axe-core/axe.min.js", "utf8");
+  const pendingDraft = q(`select id from email_drafts where status = 'pending_approval' order by created_at limit 1`);
+  const a11yPages = ["/", "/projects", `/projects/${outreach}`, `/projects/${outreach}?tab=people`, `/projects/${outreach}?tab=instructions`, "/inbox", `/approvals?draft=${pendingDraft}`, "/contacts", "/profile", "/settings", "/integrations", "/activity"];
+  for (const theme of ["dark", "light"]) {
+    await page.context().addCookies([{ name: "atlas_theme", value: theme, url: URL_ }]);
+    for (const path of a11yPages) {
+      await page.goto(URL_ + path);
+      await page.addScriptTag({ content: axeSrc });
+      const v = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } })).violations.map((x) => `${x.id} (${x.nodes[0]?.target.join(" ")})`));
+      ok(v.length === 0, `${theme} ${path}: ${v.join("; ")}`);
+    }
+  }
+  await page.context().addCookies([{ name: "atlas_theme", value: "dark", url: URL_ }]);
+  await page.goto(URL_);
+  await page.keyboard.press("Tab");
+  ok(await page.evaluate(() => document.activeElement?.textContent === "Skip to content"), "the first Tab should reach Skip to content");
+  await page.keyboard.press("Enter");
+  ok(await page.evaluate(() => document.activeElement?.id === "main"), "Skip to content should move focus to the page");
+  const searchBtn = page.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: /Search/ });
+  await searchBtn.focus();
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "Search Atlas" });
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "combobox"); // the box takes focus when it opens
+  await page.keyboard.press("Tab");
+  ok(await page.evaluate(() => document.activeElement?.getAttribute("role") === "combobox"), "Tab should stay inside the search box");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes("Search"));
+  await page.setViewportSize({ width: 720, height: 450 }); // 1440 x 900 at 200% zoom
+  for (const path of ["/", "/inbox", `/approvals?draft=${pendingDraft}`, `/projects/${outreach}`]) {
+    await page.goto(URL_ + path);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    ok(over <= 1, `${path} scrolls sideways by ${over}px at 200% zoom`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
   await page.setViewportSize({ width: 375, height: 812 });
   for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {
@@ -442,6 +480,12 @@ async function main() {
     ok(h >= 44, `touch targets on a phone should be at least 44px tall, one was ${h}`);
   }
   await page.goto(URL_);
+  await page.locator("nav.fixed button", { hasText: "More" }).click();
+  const menuDialog = page.getByRole("dialog", { name: "Menu" });
+  await menuDialog.waitFor();
+  await page.keyboard.press("Escape");
+  await menuDialog.waitFor({ state: "detached" });
+  ok(await page.evaluate(() => document.activeElement?.textContent?.trim() === "More"), "closing the phone menu should put focus back on More");
   await page.locator("nav.fixed button", { hasText: "Ask" }).click();
   await page.getByRole("complementary", { name: "Ask Atlas" }).getByText("Looking at: Everything in Atlas").first().waitFor();
 

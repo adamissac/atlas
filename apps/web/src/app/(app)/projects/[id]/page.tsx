@@ -197,11 +197,9 @@ async function Overview({ ws, p, counts, run }: { ws: string; p: core.ProjectRow
       )}
 
       <Card>
-        <details open={fresh} className="group">
-          <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">
-            {p.brief ? "What Atlas understood" : "Goal"}
-            <Link href={`/projects/${p.id}?tab=instructions`} className="float-right text-xs font-normal text-muted hover:text-fg">Edit</Link>
-          </summary>
+        <details open={fresh} className="group relative">
+          <summary className="cursor-pointer px-4 py-3 pr-16 text-[13px] font-semibold">{p.brief ? "What Atlas understood" : "Goal"}</summary>
+          <Link href={`/projects/${p.id}?tab=instructions`} className="absolute top-3 right-4 text-xs text-muted hover:text-fg">Edit</Link>
           <div className="border-t border-line">
             <div className="space-y-3 p-4 text-[13px]">
                 {p.brief && <p className="border-l-2 border-line pl-3 whitespace-pre-wrap text-muted">You asked: {p.brief.length > 400 ? `${p.brief.slice(0, 400)}…` : p.brief}</p>}
@@ -559,7 +557,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
     <div className="mx-auto max-w-4xl space-y-4">
       {p.brief && (
         <Card className="p-5">
-          <h3 className="mb-2 text-[13px] font-semibold">What you asked</h3>
+          <h2 className="mb-2 text-sm font-semibold">What you asked</h2>
           <p className="whitespace-pre-wrap text-[13px] text-muted">{p.brief}</p>
         </Card>
       )}
@@ -583,7 +581,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
       </Card>
       {p.workflow !== "outreach" && (
         <Card className="p-5">
-          <h3 className="text-[13px] font-semibold">Check again for new results</h3>
+          <h2 className="text-sm font-semibold">Check again for new results</h2>
           <p className="mb-3 text-[12px] text-muted">Atlas looks again on its own and tells you only when it finds something new.{p.monitor_last_at ? ` Last checked ${ago(p.monitor_last_at)}.` : ""}{p.monitor_next_at ? ` Next check ${date(p.monitor_next_at)}.` : ""}</p>
           <ActionForm action={monitorAction} hidden={{ projectId: p.id }} className="flex flex-wrap gap-2">
             <Select name="every" defaultValue={p.monitor_every ?? ""} className="w-40" aria-label="How often to check again">
@@ -594,12 +592,12 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         </Card>
       )}
       <Card className="p-5">
-        <h3 className="mb-3 text-[13px] font-semibold">Basics</h3>
+        <h2 className="mb-3 text-sm font-semibold">Basics</h2>
         <ProjectSettings projectId={p.id} accounts={accounts.map((a) => ({ id: a.id, email: a.email, provider: a.provider }))} providers={providers}
           project={{ workflow: p.workflow, title: p.title, description: p.description, objective: p.objective, success_criteria: p.success_criteria, priority: p.priority, targets: p.targets, email: p.email_config as never, exec: p.execution_config as never }} />
       </Card>
       <Card className="p-5">
-        <h3 className="mb-3 text-[13px] font-semibold">Instructions for the AI</h3>
+        <h2 className="mb-3 text-sm font-semibold">Instructions for the AI</h2>
         <PromptEditor projectId={p.id} content={cur.content} version={cur.version} />
         {versions.length > 1 && (
           <details className="mt-3 text-xs">
@@ -616,7 +614,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         )}
       </Card>
       <Card className="p-5">
-        <h3 className="mb-3 text-[13px] font-semibold">Files</h3>
+        <h2 className="mb-3 text-sm font-semibold">Files</h2>
         <ProjectFiles projectId={p.id} docs={docs.map((d) => ({ id: d.id, title: d.title, filename: d.filename, category: d.category }))} assigned={Object.fromEntries(assigned.map((a) => [a.document_id, a.usage]))} />
       </Card>
       <Technical ws={ws} id={p.id} />

@@ -143,7 +143,7 @@ export default async function Settings() {
               {!worker.workers.length ? <p className="px-4 py-3 text-xs text-muted">No worker has connected yet.</p> : (
                 <ul className="divide-y divide-line text-xs">
                   {worker.workers.map((x) => (
-                    <li key={x.worker_id} className="flex items-center gap-2 px-4 py-2"><Dot tone={x.online ? "ok" : "err"} /><span className="font-medium">{x.worker_id}</span><span className="text-muted">last seen {ago(x.last_seen_at)} · {x.active_jobs} active</span></li>
+                    <li key={x.worker_id} className="flex items-center gap-2 px-4 py-2"><Dot tone={x.online ? "ok" : "err"} label={x.online ? "Online:" : "Offline:"} /><span className="font-medium">{x.worker_id}</span><span className="text-muted">last seen {ago(x.last_seen_at)} · {x.active_jobs} active</span></li>
                   ))}
                 </ul>
               )}

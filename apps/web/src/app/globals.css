@@ -12,10 +12,10 @@
   --accent: #1f4fd1;
   --accent-soft: #e8eefc;
   --accent-text: #ffffff;
-  /* Dark enough to read as text on white and on their own 10% tint (WCAG AA, 4.5:1). */
-  --ok: #137a3a;
-  --warn: #975a00;
-  --err: #c81e1e;
+  /* Dark enough to read as text on white, on the page and on their own 10% tint (WCAG AA, 4.5:1). */
+  --ok: #11702f;
+  --warn: #8a5200;
+  --err: #b41c1c;
 }
 .dark {
   --bg: #111112;

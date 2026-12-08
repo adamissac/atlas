@@ -25,7 +25,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
           <Empty icon={<FolderKanban size={22} />} title="No projects yet" action={<ButtonLink href="/projects/new" variant="primary">New project</ButtonLink>} />
         ) : (
           <Table>
-            <thead><tr>{["Project", "Status", "Found", "Sent", "Replies", "Last activity", ""].map((h, i) => <th key={h} className={cn(th, i >= 2 && i <= 5 && wideOnly)}>{h}</th>)}</tr></thead>
+            <thead><tr>{["Project", "Status", "Found", "Sent", "Replies", "Last activity", ""].map((h, i) => <th key={h} className={cn(th, i >= 2 && i <= 5 && wideOnly)}>{h || <span className="sr-only">Actions</span>}</th>)}</tr></thead>
             <tbody>
               {projects.map((p) => {
                 const running = p.run_status === "running" || p.run_status === "queued";

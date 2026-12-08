@@ -71,7 +71,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
                   Google OAuth client: {googleClient.kind === "installed" ? "Desktop app" : "Web application"}{googleClient.projectId ? ` in ${googleClient.projectId}` : ""}{googleClient.source === "env" ? " (from .env)" : ""}
                 </summary>
                 <div className="mt-2 space-y-2 text-muted">
-                  <p>While your Google app is in <b>Testing</b>, Google ends each Gmail sign-in after 7 days. To stop that, open <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, click <b>Publish app</b>, then reconnect Gmail once.</p>
+                  <p>While your Google app is in <b>Testing</b>, Google ends each Gmail sign-in after 7 days. To stop that, open <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, click <b>Publish app</b>, then reconnect Gmail once.</p>
                   <GoogleClientForm label="Replace client" />
                   {googleClient.source === "imported" && <ActionButton action={googleClientAction} hidden={{ op: "remove" }} variant="ghost" confirm="Remove the Google OAuth client? Connected mailboxes will need to reconnect after you add a new one.">Remove client</ActionButton>}
                 </div>
@@ -81,11 +81,11 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
             <>
               <p className="text-fg">One-time setup (about 5 minutes). You create your own Google app, so your mail never goes through anyone else&apos;s.</p>
               <ol className="list-decimal space-y-1 pl-4 text-muted">
-                <li>Open <a className="text-accent hover:underline" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a> and create a project (any name).</li>
-                <li>Turn on the <a className="text-accent hover:underline" href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">Gmail API</a>.</li>
-                <li>In <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>, click Get started: app name <b>Atlas</b>, your email, audience <b>External</b>.</li>
-                <li>Under <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, add your Gmail address as a <b>test user</b>.</li>
-                <li>Under <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a client of type <b>Desktop app</b> and click <b>Download JSON</b>.</li>
+                <li>Open <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a> and create a project (any name).</li>
+                <li>Turn on the <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">Gmail API</a>.</li>
+                <li>In <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>, click Get started: app name <b>Atlas</b>, your email, audience <b>External</b>.</li>
+                <li>Under <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, add your Gmail address as a <b>test user</b>.</li>
+                <li>Under <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a client of type <b>Desktop app</b> and click <b>Download JSON</b>.</li>
                 <li>Upload that file here, then click Connect Gmail.</li>
               </ol>
               <GoogleClientForm label="Save client" />
@@ -165,7 +165,7 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
 function GoogleClientForm({ label }: { label: string }) {
   return (
     <ActionForm action={googleClientAction} resetOnSuccess className="space-y-2">
-      <input name="file" type="file" accept="application/json,.json" className="block w-full text-xs text-muted file:mr-2 file:rounded-md file:border file:border-line file:bg-panel-2 file:px-2 file:py-1 file:text-fg" />
+      <input name="file" type="file" accept="application/json,.json" aria-label="Google client file (JSON)" className="block w-full text-xs text-muted file:mr-2 file:rounded-md file:border file:border-line file:bg-panel-2 file:px-2 file:py-1 file:text-fg" />
       <details>
         <summary className="cursor-pointer text-muted hover:text-fg">Or paste the JSON</summary>
         <Textarea name="json" rows={3} placeholder='{"installed":{"client_id":"…","client_secret":"…"}}' className="mt-1 font-mono text-[11px]" />
@@ -190,7 +190,7 @@ function Account({ a, coverage }: { a: Awaited<ReturnType<typeof core.listEmailA
         </div>
       </div>
       {(a.last_error || a.sync_error) && <p className="text-err">{a.last_error ?? a.sync_error}</p>}
-      {a.status === "reauth_required" && <p className="text-muted">Google ended this sign-in. Projects using this mailbox are paused until you reconnect. If this happens every 7 days, your Google app is in Testing: open <a className="text-accent hover:underline" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a> and click <b>Publish app</b>.</p>}
+      {a.status === "reauth_required" && <p className="text-muted">Google ended this sign-in. Projects using this mailbox are paused until you reconnect. If this happens every 7 days, your Google app is in Testing: open <a className="text-accent underline underline-offset-2" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a> and click <b>Publish app</b>.</p>}
       {missing.length > 0 && <p className="text-warn">Missing permission: {missing.join(", ")}. Click Reconnect and tick every box.</p>}
       <p className="text-muted">
         Connected {ago(a.created_at)} · last sync {a.last_incremental_at || a.last_full_sync_at ? ago(a.last_incremental_at ?? a.last_full_sync_at) : "not yet"}
