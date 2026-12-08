@@ -5,8 +5,9 @@ Tasks, on Atlas's own models. Every claim here names the command or file that ba
 
 ## Where things stand (2026-12-08, end of day)
 
-**Readiness: local demo.** Not staging, not beta. Nothing was deployed, no production database was migrated, no email
-was sent, nothing was submitted to any real website, no money was spent. Measured results: `EVAL_REPORT.md`.
+**Readiness: merged, Tasks run on the owner's Mac only.** PR 61 was merged into `remediation` on 2026-12-08 at the
+owner's instruction (merge 6ac608e); Vercel deployed it and migration 0027 is applied to the production database
+(additive). No email was sent, nothing was submitted to any real website, no money was spent. Accuracy gates are not met. Measured results: `EVAL_REPORT.md`.
 
 | Piece | State | Evidence |
 |---|---|---|
@@ -210,8 +211,9 @@ from the real model are only in `EVAL_REPORT.md`.
 
 ## Blockers and things the owner should know
 
-- **Production database.** Merging this branch with `ATLAS_AUTO_MIGRATE=1` applies migration 0027 (additive: four
-  task tables, `atlas` as a provider) to Supabase. That is the owner's decision, so the PR stays a draft.
+- **Production database.** Migration 0027 (additive: four task tables, `atlas` as a provider) was applied by the
+  deployment of the merge. On the website, Tasks pages exist but nothing runs a task there: the runner and the models
+  are on the owner's Mac (`pnpm models`, `pnpm tasks:worker`).
 - **Fictional screenshots in the real bucket.** Early in the day, test runs wrote about 30 screenshots of the
   fictional job form to the private bucket `atlas-documents`, because `.env` selects Supabase storage. Tests and
   scripts now force local storage. The files hold no real data. They were **not deleted** (deleting is the owner's call).
@@ -227,7 +229,7 @@ from the real model are only in `EVAL_REPORT.md`.
 ## Resume checklist
 
 ```bash
-git checkout feature/atlas-intelligence-tasks && pnpm install
+git checkout remediation && pnpm install
 export TEST_DATABASE_URL=postgres://$USER@localhost:5432/atlas_test
 pnpm typecheck && pnpm lint && pnpm test
 pnpm models                                   # terminal 1: Atlas's model service on :8484

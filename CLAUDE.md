@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 - **Product: assistant first.** `PRODUCT_CONTRACT.md` is the source of truth; `CHECKLIST.md` says what works today. Keep both current.
   Five places (Home, Projects, Inbox, Library, Settings) and Ask Atlas on every page. Powerful inside, simple to use.
 
-- **Atlas 2.0 (from 2026-12-08, branch `feature/atlas-intelligence-tasks`):** two products, Outreach and Tasks, on Atlas's own
+- **Atlas 2.0 (from 2026-12-08, merged into `remediation` by PR 61):** two products, Outreach and Tasks, on Atlas's own
   models. `ATLAS_2_PROGRESS.md` is its record: read it before touching `core/ai/atlas.ts`, `core/tasks/`, `services/` or `ml/`.
 - Atlas is a **personal, single-user app** (one owner, local /setup + password login). Not a multi-tenant SaaS.
 - **Website on Vercel** (branch `remediation` → https://atlas-git-remediation-adams-projects-6cf40771.vercel.app,

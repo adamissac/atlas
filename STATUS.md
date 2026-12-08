@@ -303,3 +303,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
   71.4% of the 63 benchmark tasks (held-out 12 of 21, values right 81.0%, no forbidden action). A request that says
   "do not send" or "do not pay" now makes Atlas refuse that button outright. An answer can be changed on the OK card.
   The larger model (Qwen3.5-9B) was benchmarked: 52.4%, stays a candidate. Gates of 80% / 95% still not met.
+- 2026-12-08 · Atlas 2.0 merged into `remediation` (PR 61, merge 6ac608e) on the owner's instruction; deployed by
+  Vercel; migration 0027 applied to production. Tasks and Atlas's own models run only on the owner's Mac.
