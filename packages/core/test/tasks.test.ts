@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import { freshDb } from "./helpers";
 import type { Sql } from "../src/db/client";
-import { actionHash, checkUrl, decide } from "../src/tasks/policy";
+import { actionHash, checkUrl, decide, requiredEmpty } from "../src/tasks/policy";
 import { ActionZ, ProposalZ, TaskSpecZ, type Observation, type PageElement } from "../src/tasks/schemas";
 import { answerTask, claimTask, controlTask, createTask, decideApproval, findReceipt, reapLostTasks, runTask, verifyFields, type TaskModel } from "../src/tasks/agent";
 import { AtlasProvider, extractJson } from "../src/ai/atlas";
@@ -53,6 +53,11 @@ describe("tasks: what a task may do is decided outside the model", () => {
     const page = obs([{ name: "Phone", value: "", inForm: true }, { name: "Gender", value: "", inForm: true }]);
     expect(decide({ action: "ask_user", question: "What is your gender for this application?" }, page, spec({ goal: "Fill in the application form" })).decision).toBe("deny");
     expect(decide({ action: "ask_user", question: "What is the contact's new phone number?" }, page, spec({ goal: "Update the record for Dana. Their phone number changed too." })).decision).toBe("pause");
+  });
+  it("a group of radio buttons is one required question, answered once any choice is picked", () => {
+    const radios = (picked: boolean) => obs([{ name: "Work authorization *: Yes", role: "radio", type: "radio", required: true, checked: picked }, { name: "Work authorization *: No", role: "radio", type: "radio", required: true, checked: false }]);
+    expect(requiredEmpty(radios(false)).map((e) => e.name)).toEqual(["Work authorization *"]);
+    expect(requiredEmpty(radios(true))).toEqual([]);
   });
   it("a button that only looks something up needs no OK; a plain button in a form does not send it", () => {
     expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });

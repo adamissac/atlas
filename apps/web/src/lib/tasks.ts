@@ -12,7 +12,7 @@ export const TASK_STATE: Record<TaskStatus, { label: string; tone: Tone; group: 
   waiting_for_approval: { label: "Needs your OK", tone: "warn", group: "needs" },
   paused: { label: "Paused", tone: "warn", group: "needs" },
   prepared: { label: "Prepared, not submitted", tone: "ok", group: "done" },
-  completed: { label: "Submitted, confirmed by the site", tone: "ok", group: "done" },
+  completed: { label: "Done, confirmed by the site", tone: "ok", group: "done" },
   partial: { label: "Partly done", tone: "warn", group: "done" },
   blocked: { label: "Stopped", tone: "warn", group: "done" },
   uncertain: { label: "Not sure it went through", tone: "warn", group: "done" },

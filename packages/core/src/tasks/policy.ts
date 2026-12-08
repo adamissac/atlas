@@ -54,7 +54,16 @@ function elementOf(a: Action, obs: Observation): PageElement | undefined {
 
 /** Required fields that are still empty on the page as seen. */
 export function requiredEmpty(obs: Observation): PageElement[] {
-  return obs.elements.filter((e) => e.required && !e.disabled && (e.checked === false || e.value === "" || (e.tag === "select" && e.options?.[0] === e.value)));
+  // A group of radio buttons is one question: it is empty only while none of its choices is picked, and it is listed once.
+  const group = (e: PageElement) => (e.role === "radio" && e.name.includes(": ") ? e.name.slice(0, e.name.lastIndexOf(": ")) : null);
+  const answered = new Set(obs.elements.filter((e) => e.checked && group(e)).map(group));
+  const seen = new Set<string>();
+  return obs.elements.filter((e) => {
+    if (!e.required || e.disabled) return false;
+    const g = group(e);
+    if (g) return !answered.has(g) && !seen.has(g) && !!seen.add(g);
+    return e.checked === false || e.value === "" || (e.tag === "select" && e.options?.[0] === e.value);
+  }).map((e) => (group(e) ? { ...e, name: group(e)! } : e));
 }
 
 /** Is this value one of the owner's confirmed facts? Returns the fact's key, or "drafted". */
