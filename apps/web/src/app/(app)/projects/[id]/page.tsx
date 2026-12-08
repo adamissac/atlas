@@ -383,6 +383,9 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n =
 /** Everything about one person in this project: why them, the email, the conversation, your notes. Nothing here is a copy. */
 async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.TrackerRow }) {
   const claims = await core.db()`select id, claim, source_url, verification_status from research_claims where project_id = ${id} and contact_id = ${r.contact_id} and workspace_id = ${ws} order by retrieved_at limit 12`;
+  // Every paper Atlas found for them, not only the first (the list and the export keep one column).
+  const work = await core.db()`select id, title, url, verification_status from research_items where project_id = ${id} and contact_id = ${r.contact_id} and workspace_id = ${ws}
+    and kind = 'publication' and verification_status <> 'rejected' order by created_at limit 8`;
   const st = r.where;
   // Someone the owner already knows who is linked to this person: one line, only when there is one, and not again once asked.
   const [intro] = await core.db()`select d.id, c.full_name from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
@@ -418,6 +421,17 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
             </div>
           )}
           {r.alignment && <div><div className="text-xs text-muted">Why this person</div><p className="mt-1">{r.alignment}</p></div>}
+          {work.length > 0 && (
+            <div>
+              <div className="text-xs text-muted">{work.length === 1 ? "Their work Atlas found" : `Their work Atlas found (${work.length}${work.length === 8 ? "+" : ""})`}</div>
+              <ul className="mt-1 space-y-0.5 text-xs">
+                {work.map((w) => (
+                  <li key={w.id}>{w.url ? <a href={w.url} target="_blank" rel="noreferrer" className="hover:text-accent">{w.title} <span className="text-muted">({host(w.url)})</span></a> : w.title}
+                    {w.verification_status !== "verified" && <span className="text-warn"> · not checked</span>}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {claims.length > 0 && (
             <ul className="space-y-1 text-xs">
               {claims.map((c) => (
