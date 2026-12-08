@@ -27,7 +27,7 @@ export function Steps({ steps, live, title, className }: { steps: Step[]; live: 
     <details open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)} className={cn("group text-xs", className)}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
         {live ? <Loader2 size={12} className="shrink-0 animate-spin" /> : null}
-        <span className="min-w-0 truncate">{label}</span>
+        <span className={cn("min-w-0", !title && "truncate")}>{label}</span>
         <ChevronRight size={12} className="shrink-0 transition-transform group-open:rotate-90" />
       </summary>
       <ol className="mt-1.5 ml-1.5 space-y-1 border-l border-line pl-3">

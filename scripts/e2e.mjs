@@ -436,6 +436,11 @@ async function main() {
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(over <= 1, `${path} scrolls sideways by ${over}px at 375px`);
   }
+  await page.goto(`${URL_}/inbox?filter=all`);
+  for (const l of [main.getByRole("link", { name: "All", exact: true }), main.getByRole("link", { name: "Emails to approve" })]) {
+    const h = (await l.boundingBox())?.height ?? 0;
+    ok(h >= 44, `touch targets on a phone should be at least 44px tall, one was ${h}`);
+  }
   await page.goto(URL_);
   await page.locator("nav.fixed button", { hasText: "Ask" }).click();
   await page.getByRole("complementary", { name: "Ask Atlas" }).getByText("Looking at: Everything in Atlas").first().waitFor();

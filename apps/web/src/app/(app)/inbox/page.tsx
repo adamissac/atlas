@@ -91,13 +91,13 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                         <span className="shrink-0 text-xs text-muted">{ago(t.last_message_at)}</span>
                       </div>
                       <div className={cn("truncate text-xs", t.unread ? "text-fg" : "text-muted")}>{t.subject || "(no subject)"}</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {t.classification && <Badge tone={core.POSITIVE.includes(t.classification) ? "ok" : t.classification === "rejection" || t.classification === "delivery_failure" ? "err" : "neutral"}>{core.CLASSIFICATION_LABEL[t.classification as core.Classification] ?? t.classification}</Badge>}
+                      {/* Color only for what to do or how it went; which project it's in is plain text. */}
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
                         {t.waits && <Badge tone="accent">Needs your answer</Badge>}
                         {t.has_draft && <Badge tone="accent">Reply waiting for your OK</Badge>}
                         {t.needs_review && <Badge tone="warn">Needs a look</Badge>}
-                        {(t.projects ?? []).slice(0, 2).map((p: string) => <Badge key={p}>{p}</Badge>)}
-                        {!t.projects?.length && <Badge tone="accent">No project</Badge>}
+                        {t.classification && <Badge tone={core.POSITIVE.includes(t.classification) ? "ok" : t.classification === "rejection" || t.classification === "delivery_failure" ? "err" : "neutral"}>{core.CLASSIFICATION_LABEL[t.classification as core.Classification] ?? t.classification}</Badge>}
+                        <span className="min-w-0 truncate text-xs text-muted">{t.projects?.length ? (t.projects as string[]).slice(0, 2).join(", ") : "No project"}</span>
                       </div>
                     </Link>
                   </li>
@@ -166,8 +166,8 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
                 <span><span className="font-medium text-fg">{m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email}</span> <span className="text-muted">→ {(m.to_emails ?? []).join(", ")}</span></span>
                 <span className="flex items-center gap-2 text-muted">{m.classification && <Badge tone={core.POSITIVE.includes(m.classification) ? "ok" : "neutral"}>{core.CLASSIFICATION_LABEL[m.classification as core.Classification] ?? m.classification}</Badge>}{m.direction === "outbound" ? "Sent" : "Received"} {dateTime(m.sent_at)}</span>
               </div>
-              <pre className="mt-2 font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{m.body_text || m.snippet}</pre>
-              {Array.isArray(m.attachments) && m.attachments.length > 0 && <div className="mt-2 text-[11px] text-muted">Attachments: {m.attachments.map((a: { filename: string }) => a.filename).join(", ")}</div>}
+              <pre className="mt-2 max-w-[46rem] font-sans text-[15px] leading-relaxed whitespace-pre-wrap break-words">{m.body_text || m.snippet}</pre>
+              {Array.isArray(m.attachments) && m.attachments.length > 0 && <div className="mt-2 text-xs text-muted">Attachments: {m.attachments.map((a: { filename: string }) => a.filename).join(", ")}</div>}
             </div>
           ))}
         </div>

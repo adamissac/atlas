@@ -75,7 +75,7 @@ export default async function HomePage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="mb-4 text-xl font-semibold tracking-tight">What do you want to do?</h1>
+      <h1 className="mb-4 text-2xl font-semibold tracking-tight">What do you want to do?</h1>
       <Composer />
 
       {(away.length > 0 || digest.working.length > 0) && (
@@ -89,7 +89,7 @@ export default async function HomePage() {
 
       {due.length > 0 && (
         <>
-          <h2 className="mt-8 mb-2 text-sm font-semibold">Reminders</h2>
+          <h2 className="mt-8 mb-2 text-base font-semibold">Reminders</h2>
           <Card>
             <ul className="divide-y divide-line">
               {due.map((r) => (
@@ -107,7 +107,7 @@ export default async function HomePage() {
         </>
       )}
 
-      <h2 className="mt-8 mb-2 text-sm font-semibold">Needs your attention</h2>
+      <h2 className="mt-8 mb-2 text-base font-semibold">Needs your attention</h2>
       <Card>
         {!todo.length ? (
           <p className="px-4 py-4 text-[13px] text-muted">Nothing needs you right now</p>
@@ -149,7 +149,7 @@ export default async function HomePage() {
       {projects.length > 0 && (
         <>
           <div className="mt-8 mb-2 flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold">Your projects</h2>
+            <h2 className="text-base font-semibold">Your projects</h2>
             <Link href="/projects" className="text-xs text-muted hover:text-fg">See all</Link>
           </div>
           <div className="space-y-2">
@@ -172,7 +172,7 @@ export default async function HomePage() {
 
       {recent.length > 0 && (
         <>
-          <h2 className="mt-8 mb-2 text-sm font-semibold">Recent results</h2>
+          <h2 className="mt-8 mb-2 text-base font-semibold">Recent results</h2>
           <Card>
             <ul className="divide-y divide-line">
               {recent.map((e) => (

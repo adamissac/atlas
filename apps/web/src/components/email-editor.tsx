@@ -97,7 +97,7 @@ export function EmailEditor(p: EditorProps) {
                 ? <textarea id={`${formId}-subject`} name="subject" rows={1} required value={subject}
                     onChange={(e) => setSubject(e.target.value.replace(/\s*\n\s*/g, " "))}
                     onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
-                    className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none rounded-md border border-transparent bg-transparent px-2.5 py-1 text-base font-medium outline-none [field-sizing:content] hover:border-line focus:border-accent md:text-[13px]" />
+                    className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none rounded-md border border-transparent bg-transparent px-2.5 py-1 text-base font-medium outline-none [field-sizing:content] hover:border-line focus:border-accent md:text-[15px]" />
                 : <span className="font-medium">{p.subject}</span>}
             </dd>
           </div>
@@ -110,10 +110,10 @@ export function EmailEditor(p: EditorProps) {
             value={body}
             onChange={(e) => setBody(e.target.value)}
             spellCheck
-            className="-mx-2.5 mt-3 block min-h-72 w-[calc(100%+1.25rem)] resize-y rounded-md border border-transparent bg-transparent px-2.5 py-1 text-base leading-relaxed outline-none [field-sizing:content] hover:border-line focus:border-accent md:text-[13.5px]"
+            className="-mx-2.5 mt-3 block min-h-72 w-[calc(100%+1.25rem)] max-w-[48rem] resize-y rounded-md border border-transparent bg-transparent px-2.5 py-1 text-base leading-relaxed outline-none [field-sizing:content] hover:border-line focus:border-accent md:text-[15px] md:leading-7"
           />
         ) : (
-          <div className="mt-3 py-1 text-[13.5px] leading-relaxed whitespace-pre-wrap">{p.body}</div>
+          <div className="mt-3 max-w-[46rem] py-1 text-base leading-relaxed whitespace-pre-wrap md:text-[15px] md:leading-7">{p.body}</div>
         )}
       </form>
 

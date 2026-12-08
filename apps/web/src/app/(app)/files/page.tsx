@@ -31,7 +31,7 @@ export default async function Files({ searchParams }: { searchParams: Promise<{ 
                   <tr key={d.id} className={cn("hover:bg-panel-2", d.id === sp.doc && "bg-panel-2")}>
                     <td className={td}>
                       <Link href={`/files?doc=${d.id}`} className="font-medium hover:text-accent">{d.title}</Link>{d.private && <span className="ml-1.5 text-xs text-muted">· private</span>}
-                      <div className="flex flex-wrap gap-1 text-[11px] text-muted">{d.is_default_resume && <Badge tone="accent">Main résumé</Badge>}{d.is_default_cv && <Badge tone="accent">Main CV</Badge>}</div>
+                      <div className="flex flex-wrap gap-1 text-xs text-muted">{d.is_default_resume && <Badge tone="accent">Main résumé</Badge>}{d.is_default_cv && <Badge tone="accent">Main CV</Badge>}</div>
                     </td>
                     <td className={`${td} ${wideOnly} text-xs`}>{label(d.category)}</td>
                     <td className={`${td} ${wideOnly} text-xs`}>{bytes(Number(d.size_bytes))}</td>

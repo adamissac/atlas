@@ -194,3 +194,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   dragged wider or narrower (kept), has a Wider button, opens over the page under 1100 px, and Escape anywhere closes it
   with focus going back; the sidebar can be made narrow (cookie, no flash), shows the mailbox in use, and the Inbox
   count is what Needs you holds. Labels on every icon button. No migration. e2e pass, smoke pass.
+- 2026-12-08 · F14 (design system, selective): light-mode green/amber/red now pass AA as text; clearer type scale
+  (titles 24, sections 16, nothing under 12px); the email under review reads at 15px in a ~46rem column; 44px touch
+  targets on phones; focus ring and invalid state on fields; aria-current on tabs; reduced motion respected; Inbox rows
+  use color only for state. Palette, font and layout otherwise unchanged. No migration. e2e pass.

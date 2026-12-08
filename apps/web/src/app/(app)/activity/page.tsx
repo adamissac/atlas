@@ -47,7 +47,7 @@ async function Notifications({ ws }: { ws: string }) {
         <ul className="divide-y divide-line">
           {rows.map((n) => (
             <li key={n.id} className={cn("px-4 py-3", !n.read_at && "bg-accent-soft/40")}>
-              <div className="flex items-center justify-between gap-2 text-[13px]"><span className={cn(!n.read_at && "font-medium")}>{n.link ? <Link href={n.link} className="hover:text-accent">{n.title}</Link> : n.title}</span><span className="text-[11px] text-muted">{ago(n.created_at)}</span></div>
+              <div className="flex items-center justify-between gap-2 text-[13px]"><span className={cn(!n.read_at && "font-medium")}>{n.link ? <Link href={n.link} className="hover:text-accent">{n.title}</Link> : n.title}</span><span className="text-xs text-muted">{ago(n.created_at)}</span></div>
               {n.body && <p className="mt-0.5 text-xs text-muted">{n.body}</p>}
               <Badge className="mt-1">{label(n.kind)}</Badge>
             </li>

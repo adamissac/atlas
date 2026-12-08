@@ -53,7 +53,7 @@ export function CommandPalette({ open, onClose, projects, nav }: { open: boolean
             <li key={it.href + k}>
               <button onMouseEnter={() => setI(k)} onClick={() => go(it)} className={`flex w-full items-center justify-between px-4 py-2 text-left text-[13px] ${k === i ? "bg-accent-soft" : ""}`}>
                 <span className="truncate">{it.label}</span>
-                <span className="ml-3 shrink-0 text-[11px] text-muted">{it.hint}</span>
+                <span className="ml-3 shrink-0 text-xs text-muted">{it.hint}</span>
               </button>
             </li>
           ))}
