@@ -15,6 +15,6 @@ export function routeRequest(text: string): "project" | "ask" {
   const survey = /\bwhat do (\w+\s){0,4}(say|think|use|want|complain)\b|\b(landscape|market for|alternatives to|options for|survey of|literature on)\b/.test(t);
   if (many || ongoing || survey) return "project";
   const oneOff = /\?\s*$/.test(t)
-    || /^(what|who|when|where|why|how|which|is|are|can|could|do|does|did|should|would|will|tell me|explain|summari[sz]e|remember|remind me|don'?t mention|never mention|make (it|this|that)|rewrite|reply|write (a|an|one|him|her|them|back)|draft (a|an|one) (email|reply|note|message)|thank)\b/.test(t);
+    || /^(what|who|when|where|why|how|which|is|are|can|could|do|does|did|should|would|will|tell me|explain|summari[sz]e|remember|remind me|don'?t mention|never mention|make (it|this|that)|rewrite|reply|write (a|an|one|him|her|them|back|my)|(e-?mail|send) (a|an|my|him|her|them|back)\b|draft (a|an|one) (email|reply|note|message)|thank)\b/.test(t);
   return oneOff ? "ask" : "project";
 }

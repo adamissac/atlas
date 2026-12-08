@@ -48,7 +48,7 @@ export async function checkDuplicateOutreach(
   const sent = await sql`select s.to_email_normalized, s.sent_at, s.source, p.title from sent_messages s left join projects p on p.id = s.project_id
     where s.workspace_id = ${workspaceId} and s.to_email_normalized in ${sql(addresses)} order by s.sent_at desc limit 5`;
   for (const s of sent) {
-    r.blockers.push(`Already emailed ${s.to_email_normalized} on ${new Date(s.sent_at).toISOString().slice(0, 10)}${s.title ? ` (project “${s.title}”)` : " (found in mailbox history)"}.`);
+    r.blockers.push(`Already emailed ${s.to_email_normalized} on ${new Date(s.sent_at).toISOString().slice(0, 10)}${s.title ? ` (project “${s.title}”)` : s.source === "atlas" ? " (sent from Atlas)" : " (found in mailbox history)"}.`);
     r.existingRelationship = true;
   }
 

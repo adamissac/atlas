@@ -144,10 +144,10 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
       </Card>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="p-4">
-          <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[13px] font-semibold">Reply</span>{hasInbound && links.length > 0 && <OpenAsk className="text-xs text-accent underline underline-offset-2">Have Atlas draft it</OpenAsk>}</div>
-          {!hasInbound ? <p className="text-xs text-muted">No reply yet.</p> : !links.length ? <p className="text-xs text-muted">Pick a project first.</p> : (
+          <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[13px] font-semibold">Reply</span>{hasInbound && <OpenAsk className="text-xs text-accent underline underline-offset-2">Have Atlas draft it</OpenAsk>}</div>
+          {!hasInbound ? <p className="text-xs text-muted">No reply yet.</p> : (
             <ActionForm action={createReplyDraftAction} hidden={{ threadId: id }} resetOnSuccess className="space-y-2">
-              {links.length > 1 ? <Select name="projectId">{links.map((l) => <option key={l.project_id} value={l.project_id}>{l.title}</option>)}</Select> : <input type="hidden" name="projectId" value={links[0].project_id} />}
+              {links.length > 1 ? <Select name="projectId" aria-label="Project">{links.map((l) => <option key={l.project_id} value={l.project_id}>{l.title}</option>)}</Select> : links.length === 1 ? <input type="hidden" name="projectId" value={links[0].project_id} /> : null}
               <Textarea name="body" rows={6} placeholder="Write your reply… You will approve it before it sends." required />
               <Submit>Save for approval</Submit>
             </ActionForm>

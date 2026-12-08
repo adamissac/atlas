@@ -420,11 +420,12 @@ describe("P1 the Home box sends one-off requests to Ask Atlas, not into a new pr
   it("routes by what is asked", async () => {
     const { routeRequest } = await import("../src/domain/route");
     for (const t of ["find 20 profs like before doing llm training n be hella nice attach my latest resume and start", "summer internships in robotics with deadlines",
-      "compare apartments near campus and check weekly for price changes", "companies that might need our product, and what problems they have", "find investors for seed fintech", "what do small clinics say about appointment software"]) {
+      "compare apartments near campus and check weekly for price changes", "companies that might need our product, and what problems they have", "find investors for seed fintech", "what do small clinics say about appointment software", "email profs at ucsd doing robotics"]) {
       expect([t, routeRequest(t)]).toEqual([t, "project"]);
     }
     for (const t of ["what did Ada say about the call?", "write a thank you note to Professor Lee for the meeting", "remember i like short emails",
-      "remind me next friday to follow up with Dana", "make it shorter", "who replied this week?", "reply to her and say tuesday works"]) {
+      "remind me next friday to follow up with Dana", "make it shorter", "who replied this week?", "reply to her and say tuesday works",
+      "email my ta sam.rivera@example.edu a thank you", "send her a quick note saying i'll be late", "write my prof asking for a 2 day extension"]) {
       expect([t, routeRequest(t)]).toEqual([t, "ask"]);
     }
   });

@@ -400,13 +400,14 @@ export async function createReplyDraftAction(_: ActionState, fd: FormData) {
     const projectId = s(fd, "projectId");
     const [last] = await db()`select m.* from email_messages m where m.thread_id = ${threadId} and m.workspace_id = ${ctx.workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
     if (!last) throw new Error("They haven't written yet, so there is nothing to reply to");
-    if (!projectId) throw new Error("Pick a project for this conversation first");
     const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
     const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
     const validation = core.validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply",
-      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });
+      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: projectId || null })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value) });
     const [c] = await db()`select contact_id from contact_email_addresses where workspace_id = ${ctx.workspaceId} and email_normalized = ${core.normalizeEmail(last.from_email)}`;
-    await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId });
+    // A conversation in no project gets a standalone reply: same mailbox, same approval, no project made up for it.
+    const [t] = await db()`select account_id from email_threads where id = ${threadId} and workspace_id = ${ctx.workspaceId}`;
+    await core.createDraft(db(), { workspaceId: ctx.workspaceId, projectId: projectId || null, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "user", replyToThreadId: threadId, accountId: projectId ? null : t?.account_id ?? null });
     return done("Saved. It waits for your OK in Inbox, Emails to approve");
   });
 }

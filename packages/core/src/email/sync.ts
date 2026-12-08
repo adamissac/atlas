@@ -172,7 +172,7 @@ async function reconcileSentFromMailbox(sql: Db, workspaceId: string, accountId:
   const recipients = m.to.map(normalizeEmail);
   if (!recipients.length) return false;
   const [o] = await sql`select o.id, o.draft_id, o.draft_version_id, d.project_id, d.contact_id, d.kind, d.status as draft_status, p.email_config
-    from outbox_jobs o join email_drafts d on d.id = o.draft_id join projects p on p.id = d.project_id
+    from outbox_jobs o join email_drafts d on d.id = o.draft_id left join projects p on p.id = d.project_id
     where o.workspace_id = ${workspaceId} and o.email_account_id = ${accountId} and o.action = 'provider_draft' and o.status = 'succeeded'
       and d.recipient_email_normalized in ${sql(recipients)}
       and (o.rfc_message_id = ${m.rfcMessageId ?? ""} or o.provider_thread_id = ${m.threadId})
@@ -185,15 +185,15 @@ async function reconcileSentFromMailbox(sql: Db, workspaceId: string, accountId:
   if (o.draft_status !== "sent") {
     await sql`update email_drafts set status = 'sent', updated_at = now() where id = ${o.draft_id}`;
     await sql`update email_approvals set revoked_at = coalesce(revoked_at, now()) where draft_id = ${o.draft_id}`;
-    if (o.contact_id) await sql`update project_contacts set status = 'sent', next_action = 'Await reply', updated_at = now() where project_id = ${o.project_id} and contact_id = ${o.contact_id}`;
+    if (o.contact_id && o.project_id) await sql`update project_contacts set status = 'sent', next_action = 'Await reply', updated_at = now() where project_id = ${o.project_id} and contact_id = ${o.contact_id}`;
     const days = Number(o.email_config?.follow_up_days ?? 0);
-    if (o.kind === "initial" && days > 0) {
+    if (o.kind === "initial" && o.project_id && days > 0) {
       await sql`insert into follow_up_tasks (workspace_id, project_id, contact_id, original_draft_id, due_at)
         values (${workspaceId}, ${o.project_id}, ${o.contact_id}, ${o.draft_id}, ${m.date}::timestamptz + ${days + " days"}::interval) on conflict do nothing`;
     }
     await emitEvent(sql, { workspaceId, projectId: o.project_id, type: "email.sent_from_mailbox", message: `You sent the draft to ${recipients[0]} from Gmail; Atlas recorded it.`, metadata: { draftId: o.draft_id } });
   }
-  await sql`insert into thread_project_links (thread_id, project_id, source) values (${threadId}, ${o.project_id}, 'provider_thread') on conflict do nothing`;
+  if (o.project_id) await sql`insert into thread_project_links (thread_id, project_id, source) values (${threadId}, ${o.project_id}, 'provider_thread') on conflict do nothing`;
   return true;
 }
 

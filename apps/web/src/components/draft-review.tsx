@@ -36,8 +36,12 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
   const configured = (d.draft.email_config as { account_id?: string })?.account_id;
   const [replyThread] = d.draft.reply_to_thread_id ? await sql`select account_id from email_threads where id = ${d.draft.reply_to_thread_id} and workspace_id = ${workspaceId}` : [];
   const requiredAccount = d.draft.reply_to_thread_id ? replyThread?.account_id : configured;
-  const selected = requiredAccount ? accounts.find((a) => a.id === requiredAccount) : undefined;
+  // An email outside any project that has no mailbox yet (written before Gmail was connected) goes from the first connected
+  // one. It is shown here, and Send binds that mailbox to the email.
+  const standalone = !d.draft.project_id;
+  const selected = requiredAccount ? accounts.find((a) => a.id === requiredAccount) : standalone && !d.draft.reply_to_thread_id ? accounts[0] : undefined;
   const fromHint = !accounts.length ? "No Gmail connected yet" : requiredAccount && !selected ? "The chosen mailbox needs reconnecting" : "No mailbox chosen for this project yet";
+  const kindLabel = d.draft.kind === "reply" ? "Reply" : d.draft.kind === "follow_up" ? "Follow-up" : d.draft.kind === "direct" ? "Email" : d.draft.kind === "intro" ? "Intro request" : "First email";
   const live = ["queued", "sending", "sent", "uncertain"].includes(d.draft.status);
   const editable = !live && ["pending_approval", "approved", "failed"].includes(d.draft.status);
   const lastSend = d.outbox.find((o) => o.action === "send");
@@ -53,7 +57,7 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3 md:px-5">
         <div className="min-w-0">
           <div className="truncate text-[13px] font-medium">{d.draft.contact_name ?? d.current.to_email}{d.draft.organization && <span className="font-normal text-muted"> · {d.draft.organization}</span>}</div>
-          <div className="truncate text-xs text-muted">{d.draft.kind === "reply" ? "Reply" : d.draft.kind === "follow_up" ? "Follow-up" : "First email"} · {d.draft.project_title}</div>
+          <div className="truncate text-xs text-muted">{kindLabel} · {d.draft.project_title ?? "No project"}</div>
         </div>
         <div className="flex items-center gap-2">
           <Badge tone={badge[1]}>{badge[0]}</Badge>

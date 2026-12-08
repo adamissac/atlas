@@ -1,16 +1,16 @@
 import type { Sql } from "../db/client";
-import { getProvider, listAIConnections, chatGPTStatus } from "../ai/registry";
+import { getProvider, noProjectProviderId } from "../ai/registry";
 import { projectScope, runAI, type AIScope } from "../ai/gate";
 import { AssistantSchemaJson, AssistantZ, type AssistantAction } from "../ai/schemas";
 import { AIProviderError } from "../ai/types";
-import { config } from "../config";
 import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
 import { createProjectFromBrief, readUnderstanding, requestStart } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
-import { isCalendarDate, normalizeEmail } from "../domain/normalize";
+import { isCalendarDate, isValidEmail, normalizeEmail } from "../domain/normalize";
 import { getCurrentPrompt, getProject, listProjects, updateProject, type ProjectRow } from "../domain/projects";
 import { emitEvent } from "../domain/events";
-import { resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
+import { resolveSignature, SECURITY_POLICY, signOff, standaloneContext } from "../domain/prompt";
+import { listEmailAccounts } from "../email/accounts";
 import { getAgentProfileContext } from "../domain/profile";
 import { exclusionsIn, keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
@@ -237,7 +237,8 @@ Doing things
   mark_result: mark one finding or opportunity. target_id = result id. text = one of: interested, applied, dismissed, new.
   pause_project / resume_project: target_id = project id (null = current project).
   create_project: start a new project from a request ("find robotics profs at ucsd and email them", "look for summer internships"). text = the full request in their words, plus anything "like this one" implies from the current project (who, where, tone). It starts research right away; each email it writes waits for the user to press Send on it.
-  draft_reply: write a reply in a conversation. target_id = thread id (null = selected conversation). text = the reply body only, in the user's voice, using what they told you and the thread. It is saved for their approval.
+  draft_reply: write a reply in a conversation. target_id = thread id (null = selected conversation). text = the reply body only, in the user's voice, using what they told you and the thread. It is saved for their approval. No project is needed.
+  write_email: write one new email the user asked for that is not a reply ("write a thank-you to my TA sam@school.edu", "email prof cho asking for a 2 day extension"). to = the address, exactly as they typed it or as it appears in the records (never guess one; if you don't have it, ask for it and take no action). subject = a short subject. text = the body only, in the user's voice, using only what they told you and the records; no sign-off or name (Atlas adds their signature). It is saved for their approval. No project is needed.
 - Do only what they asked. No extra actions.
 
 Style: short and plain, like a capable friend. No preamble, no "Great question", no restating their message, no bullet lists unless you are listing people or results.`;
@@ -476,21 +477,66 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       const [last] = await sql`select m.* from email_messages m where m.thread_id = ${tid} and m.workspace_id = ${workspaceId} and m.direction = 'inbound' order by sent_at desc limit 1`;
       if (!last) throw new Error("There is no message from them to reply to in that conversation.");
       const links = await sql`select project_id from thread_project_links where thread_id = ${tid}`;
-      const pid = links.find((l) => l.project_id === projectId)?.project_id ?? (links.length === 1 ? links[0].project_id : null);
-      if (!pid) throw new Error("File that conversation under a project first (Inbox), so the reply goes from the right mailbox.");
+      // A conversation in one project replies as part of it. One in no project (or several) gets a standalone reply: it still
+      // goes from the conversation's own mailbox and waits for the user's OK. No project is made up for it.
+      const pid: string | null = links.find((l) => l.project_id === projectId)?.project_id ?? (links.length === 1 ? links[0].project_id : null);
       return {
         summary: `Reply to ${last.from_name ?? last.from_email}`,
         pin: `${tid}:${last.id}`,
         run: async () => {
-          const p = await getProject(sql, workspaceId, pid);
+          const p = pid ? await getProject(sql, workspaceId, pid) : null;
           const body = signOff(text, resolveSignature(p, await getAgentProfileContext(sql, workspaceId)), { kind: "reply" });
           const subject = last.subject?.toLowerCase().startsWith("re:") ? last.subject : `Re: ${last.subject ?? ""}`;
-          const never = (await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value);
+          const never = [...(await retrieveMemory(sql, workspaceId, { projectId: pid })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value), ...exclusionsIn(turn.said)];
           const validation = validateDraftContent({ to: last.from_email, subject, body, verifiedEmails: [last.from_email], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "reply", neverMention: never });
           const [c] = await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${normalizeEmail(last.from_email)}`;
-          const { draftId } = await createDraft(sql, { workspaceId, projectId: pid, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: tid });
+          const [t] = await sql`select account_id from email_threads where id = ${tid} and workspace_id = ${workspaceId}`;
+          const { draftId } = await createDraft(sql, { workspaceId, projectId: pid, contactId: c?.contact_id ?? null, kind: "reply", to: last.from_email, subject, body, attachments: [], validation, generatedBy: "ai", replyToThreadId: tid, accountId: pid ? null : t?.account_id ?? null });
           return {
             result: validation.passed ? "Saved for your approval. Nothing is sent until you approve it." : "Saved, but it has a problem you need to fix before it can be approved. Open it to see what.",
+            link: `/approvals?draft=${draftId}`,
+          };
+        },
+      };
+    }
+    case "write_email": {
+      needText(6000); // the whole email; saved as a draft the user reads before approving
+      const to = (a.to ?? "").trim().replace(/^mailto:/i, "");
+      if (!isValidEmail(to)) throw new Error("Atlas needs the person's email address. Say it in your message, like “email a thank-you to sam@school.edu”.");
+      const e = normalizeEmail(to);
+      // The address must be one the user typed, or one already in their records. Never one the model made up or read in a page.
+      const typed = turn.said.toLowerCase().includes(to.toLowerCase());
+      const [known] = typed ? [true] : await sql`select 1 from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${e}
+        union all select 1 from email_messages where workspace_id = ${workspaceId} and lower(from_email) = ${to.toLowerCase()} limit 1`;
+      if (!known) throw new Error(`Atlas couldn't find ${to} in what you wrote or in your records. Type the address in your message.`);
+      const subject = (a.subject ?? "").trim();
+      return {
+        summary: `Email to ${to}${subject ? `: “${subject}”` : ""}`,
+        pin: `${e}:${subject}`,
+        // Written at once when the user typed the address themselves: mail in view can't have chosen who it goes to, and it
+        // is only a draft that waits for their Send. An address taken from the records is asked about first when mail is in view.
+        safe: typed,
+        run: async () => {
+          // Inside a project and to one of its people, it belongs to that project; otherwise it stands on its own.
+          const [inHere] = projectId ? await sql`select 1 from project_contacts pc join contact_email_addresses ce on ce.contact_id = pc.contact_id
+            where pc.project_id = ${projectId} and ce.workspace_id = ${workspaceId} and ce.email_normalized = ${e} limit 1` : [];
+          const p = inHere ? await getProject(sql, workspaceId, projectId!) : null;
+          const profile = await getAgentProfileContext(sql, workspaceId);
+          const sig = resolveSignature(p, profile);
+          const body = signOff(text, sig, { kind: "direct" });
+          const sc = await standaloneContext(sql, workspaceId, `${subject} ${text}`);
+          const never = [...sc.used.never, ...exclusionsIn(turn.said)];
+          const validation = validateDraftContent({ to, subject, body, verifiedEmails: [to], requiredAttachmentCount: 0, attachedCount: 0, attachmentProblems: [], referenceTitles: [], targetLength: "20-400 words", kind: "direct",
+            neverMention: never, knownAboutUser: [...sc.used.facts, sig, turn.said] });
+          const [c] = await sql`select contact_id from contact_email_addresses where workspace_id = ${workspaceId} and email_normalized = ${e} limit 1`;
+          // Its mailbox: the one this person already writes to, else the first connected one. None connected: it is still saved, to send later.
+          const [usual] = await sql`select t.account_id from email_messages m join email_threads t on t.id = m.thread_id join email_accounts a on a.id = t.account_id and a.status = 'connected'
+            where m.workspace_id = ${workspaceId} and (lower(m.from_email) = ${to.toLowerCase()} or ${to.toLowerCase()} = any(m.to_emails)) order by m.sent_at desc limit 1`;
+          const accountId = usual?.account_id ?? (await listEmailAccounts(sql, workspaceId)).find((x) => x.status === "connected")?.id ?? null;
+          const { draftId } = await createDraft(sql, { workspaceId, projectId: p?.id ?? null, contactId: c?.contact_id ?? null, kind: "direct", to, subject, body, attachments: [], validation, generatedBy: "ai",
+            accountId: p ? null : accountId, rationale: `You asked: “${turn.said.slice(0, 600)}”` });
+          return {
+            result: validation.passed ? "Saved for your approval. Nothing is sent until you press Send on it." : "Saved, but it has a problem you need to fix before it can be sent. Open it to see what.",
             link: `/approvals?draft=${draftId}`,
           };
         },
@@ -550,8 +596,7 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
       let providerId = project?.execution_config.provider as string | undefined;
       if (!providerId) {
         // Outside a project there is no budget to hold a paid key to, and Atlas never moves to paid AI on its own: ChatGPT plan only.
-        providerId = chatGPTStatus(await listAIConnections(sql, workspaceId)).status === "connected" ? "codex_local" : config.simulatedProviders ? "simulated" : undefined;
-        if (!providerId) throw new AIProviderError("Ask Atlas works on your ChatGPT plan when you are not inside a project, and ChatGPT isn't connected. Connect it in Settings › Connections, or open a project and ask there.", "unavailable");
+        providerId = await noProjectProviderId(sql, workspaceId);
       }
       const provider = deps.provider ?? (await getProvider(sql, workspaceId, providerId as never));
       await step(`Thinking with ${PROVIDER_NAME[providerId] ?? providerId}`);
