@@ -167,4 +167,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 (cloud session 01F3dz8P): B15 done with the owner's OK. Migration 0024 lets an email stand without a project:
   replies in any conversation, and one-off emails from Ask Atlas (`write_email`). Approval, outbox, mailbox, do-not-contact
   and pause rules unchanged; the ChatGPT plan only outside projects. Fixed: Home-box requests now show in an open Ask Atlas
-  panel. Tests 293, e2e and smoke pass. Supabase gets 0024 before the code merges.
+  panel. Tests 293, e2e and smoke pass. Supabase was checked
+  and left alone: it is empty and still at 0011 (the owner hasn't run `./atlas cloud`), so it gets 0012–0024 together then.
+  The Mac's database gets 0024 from `./atlas update` (backup first).

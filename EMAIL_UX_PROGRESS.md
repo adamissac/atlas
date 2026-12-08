@@ -80,5 +80,5 @@ Not done in this pass:
 ## For the owner
 
 - To use the new writing on the Mac, the worker must update. It does this by itself when GitHub is newer; or run `./atlas restart`.
-- Migration 0024 (standalone email) is additive. The live database gets it before the code deploys: code from before it works against it unchanged.
+- Migration 0024 (standalone email) is additive; code from before it works against it unchanged. The Mac's database gets it from `./atlas update` (which backs up first) or `./atlas restart`. The Supabase database is still empty at 0011 (checked Dec 8): `./atlas cloud` brings it to 0024 when the data moves.
 - To judge the writing, run `EVAL_PROVIDER=codex_local pnpm eval:email` on the Mac, then fill in the ratings in `docs/eval/email-quality.md`.
