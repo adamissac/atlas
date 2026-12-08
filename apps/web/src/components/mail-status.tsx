@@ -38,7 +38,7 @@ export async function MailStatus({ workspaceId }: { workspaceId: string }) {
         if (running) steps.push({ text: "Checking your mailbox now", at: new Date().toISOString() });
         if (outbox.sending) steps.push({ text: `${plural(outbox.sending, "email")} going out now`, at: new Date().toISOString() });
         const title = (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="flex flex-wrap items-center gap-x-1.5">
             <Dot tone={tone} />
             <span className={cn("text-fg", tone === "err" && "text-err")}>{name} {signIn ? "needs you to sign in again" : failed ? "couldn't be checked" : "connected"}</span>
             <span className="text-muted">
@@ -52,7 +52,7 @@ export async function MailStatus({ workspaceId }: { workspaceId: string }) {
           <div key={a.id} className="flex items-start gap-2">
             <Steps live={running} steps={steps} title={title} className="min-w-0 flex-1" />
             {signIn ? <Link href="/integrations" className="shrink-0 text-xs text-accent underline">Sign in</Link>
-              : !running && <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="ghost" className="h-6 shrink-0 px-2 text-xs">Check now</ActionButton>}
+              : !running && <ActionButton action={emailAccountAction} hidden={{ accountId: a.id, op: "sync" }} variant="ghost" className="-my-2 shrink-0 md:-my-1.5">Check now</ActionButton>}
           </div>
         );
       })}

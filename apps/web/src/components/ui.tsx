@@ -12,7 +12,7 @@ const variants: Record<Variant, string> = {
   ghost: "text-muted hover:text-fg hover:bg-panel-2",
   danger: "bg-err/10 text-err border border-err/30 hover:bg-err/20",
 };
-const btn = "inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium h-9 md:h-8 px-3 transition-colors disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
+const btn = "inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium h-11 md:h-8 px-3 transition-colors disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
 
 export function Button({ variant = "secondary", className, ...p }: ComponentProps<"button"> & { variant?: Variant }) {
   return <button className={cn(btn, variants[variant], className)} {...p} />;
@@ -28,7 +28,7 @@ export function CardHeader({ title, action, sub }: { title: ReactNode; action?: 
   return (
     <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
       <div>
-        <h3 className="text-[13px] font-semibold">{title}</h3>
+        <h3 className="text-sm font-semibold">{title}</h3>
         {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
       </div>
       {action}
@@ -41,7 +41,7 @@ export function PageHeader({ title, sub, actions, crumb }: { title: string; sub?
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
         {crumb && <div className="mb-1 text-xs text-muted">{crumb}</div>}
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {sub && <p className="mt-1 text-[13px] text-muted">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -58,7 +58,7 @@ const tones = {
 };
 export type Tone = keyof typeof tones;
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-px text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 export function Dot({ tone = "neutral" }: { tone?: Tone }) {
   const c = { neutral: "bg-muted", ok: "bg-ok", warn: "bg-warn", err: "bg-err", accent: "bg-accent" }[tone];
@@ -66,24 +66,24 @@ export function Dot({ tone = "neutral" }: { tone?: Tone }) {
 }
 
 // text-base on phones: iOS zooms the page when a focused field has text under 16px
-export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-base md:text-[13px] outline-none placeholder:text-muted/70 focus:border-accent";
+export const inputCls = "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-base md:text-[13px] outline-none placeholder:text-muted/70 focus:border-accent focus:ring-1 focus:ring-accent aria-[invalid=true]:border-err";
 /** A field is full width unless the caller gives it a width. */
 const ctl = (c?: string) => (c && /(^|\s|:)w-/.test(c) ? inputCls.replace("w-full ", "") : inputCls);
 export function Input(p: ComponentProps<"input">) {
-  return <input {...p} className={cn(ctl(p.className), "h-10 md:h-8", p.className)} />;
+  return <input {...p} className={cn(ctl(p.className), "h-11 md:h-8", p.className)} />;
 }
 export function Textarea(p: ComponentProps<"textarea">) {
   return <textarea {...p} className={cn(ctl(p.className), "leading-relaxed", p.className)} />;
 }
 export function Select(p: ComponentProps<"select">) {
-  return <select {...p} className={cn(ctl(p.className), "h-10 md:h-8 pr-6", p.className)} />;
+  return <select {...p} className={cn(ctl(p.className), "h-11 md:h-8 pr-6", p.className)} />;
 }
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cn("block", className)}>
       <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[11px] text-muted">{hint}</span>}
+      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
     </label>
   );
 }
@@ -124,7 +124,7 @@ export function Split({ list, detail, picked, back, cols = "lg:grid-cols-[320px_
     <div className={cn("grid items-start gap-4", byWidth ? "@4xl:grid-cols-[300px_minmax(0,1fr)]" : cols)}>
       <div className={cn("min-w-0", picked && (byWidth ? "hidden @4xl:block" : "hidden lg:block"))}>{list}</div>
       <div className={cn("min-w-0", !picked && (byWidth ? "hidden @4xl:block" : "hidden lg:block"))}>
-        <Link href={back} className={cn("mb-3 inline-flex h-9 items-center text-[13px] text-muted hover:text-fg", byWidth ? "@4xl:hidden" : "lg:hidden")}>← Back to list</Link>
+        <Link href={back} className={cn("mb-3 inline-flex h-11 items-center text-[13px] text-muted hover:text-fg", byWidth ? "@4xl:hidden" : "lg:hidden")}>← Back to list</Link>
         {detail}
       </div>
     </div>
@@ -136,7 +136,7 @@ export function Segments({ items }: { items: { href: string; label: string; acti
   return (
     <div className="mb-4 flex gap-1 overflow-x-auto [scrollbar-width:none] text-[13px]">
       {items.map((it) => (
-        <Link key={it.href} href={it.href} className={cn("flex h-9 shrink-0 items-center rounded-md px-3 md:h-8", it.active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:text-fg")}>{it.label}</Link>
+        <Link key={it.href} href={it.href} aria-current={it.active ? "page" : undefined} className={cn("flex h-11 shrink-0 items-center rounded-md px-3 md:h-8", it.active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:text-fg")}>{it.label}</Link>
       ))}
     </div>
   );
@@ -167,9 +167,9 @@ export function Tabs({ tabs, active, base }: { tabs: { key: string; label: strin
   return (
     <div className="mb-5 flex gap-1 overflow-x-auto [scrollbar-width:none] border-b border-line">
       {tabs.map((t) => (
-        <Link key={t.key} href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", t.key === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
+        <Link key={t.key} href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`} aria-current={t.key === active ? "page" : undefined} className={cn("-mb-px flex h-11 items-center whitespace-nowrap border-b-2 px-3 text-[13px] md:h-9", t.key === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
           {t.label}
-          {t.count !== undefined && <span className="ml-1.5 text-[11px] text-muted tabular-nums">{t.count}</span>}
+          {t.count !== undefined && <span className="ml-1.5 text-xs text-muted tabular-nums">{t.count}</span>}
         </Link>
       ))}
     </div>
@@ -186,7 +186,7 @@ export function SectionTabs({ section, active, counts = {} }: { section: keyof t
   return (
     <div className="mb-5 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
       {SECTIONS[section].map(([href, name]) => (
-        <Link key={href} href={href} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[13px]", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
+        <Link key={href} href={href} aria-current={href === active ? "page" : undefined} className={cn("-mb-px flex h-11 items-center whitespace-nowrap border-b-2 px-3 text-[13px] md:h-9", href === active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
           {name}{counts[href] ? <span className="ml-1.5 tabular-nums text-accent">{counts[href]}</span> : null}
         </Link>
       ))}

@@ -12,9 +12,10 @@
   --accent: #1f4fd1;
   --accent-soft: #e8eefc;
   --accent-text: #ffffff;
-  --ok: #16a34a;
-  --warn: #c58a00;
-  --err: #dc2626;
+  /* Dark enough to read as text on white and on their own 10% tint (WCAG AA, 4.5:1). */
+  --ok: #137a3a;
+  --warn: #975a00;
+  --err: #c81e1e;
 }
 .dark {
   --bg: #111112;
@@ -57,3 +58,6 @@ input, textarea, select { color-scheme: light dark; }
 
 @keyframes fade-in { from { opacity: 0; transform: translateY(2px) } to { opacity: 1; transform: none } }
 .fade-in { animation: fade-in .18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

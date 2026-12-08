@@ -27,7 +27,7 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
   const shown = events.filter((e) => showDebug || e.severity !== "debug");
   return (
     <div>
-      <div className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-[11px] text-muted">
+      <div className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-xs text-muted">
         <Dot tone={connected ? "ok" : "neutral"} /> {connected ? "Live" : "Connecting…"}
       </div>
       {!shown.length ? (
@@ -39,7 +39,7 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
               <span className="mt-1.5"><Dot tone={e.severity === "error" ? "err" : e.severity === "warning" ? "warn" : e.type.startsWith("email.sent") || e.type.endsWith("verified") ? "ok" : "accent"} /></span>
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] leading-snug">{e.message}</div>
-                <div className="mt-0.5 flex gap-2 text-[11px] text-muted">
+                <div className="mt-0.5 flex gap-2 text-xs text-muted">
                   <span className="whitespace-nowrap">{new Date(e.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
                   {showDebug && <span className="font-mono">{e.type}</span>}
                   {!projectId && e.project_id && <Link className="truncate hover:text-fg" href={`/projects/${e.project_id}`}>{e.project_title}</Link>}

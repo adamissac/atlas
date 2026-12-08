@@ -53,7 +53,7 @@ const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["ope
 function Section({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
     <section className="border-t border-line px-4 py-5 first:border-t-0 sm:px-5">
-      <h2 className="text-sm font-semibold">{title}</h2>
+      <h2 className="text-base font-semibold">{title}</h2>
       {sub ? <p className="mt-1 mb-3 text-xs text-muted">{sub}</p> : <div className="mb-3" />}
       <div className="space-y-3">{children}</div>
     </section>
