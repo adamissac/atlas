@@ -242,3 +242,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · F11: Home has Needs you (each email and reply by name, opening that exact one), Atlas is working, and
   Waiting on others; the Gmail note no longer says drafts need it and shows only when something waits to go. A link to
   an already-sent email now opens it (it opened another one).
+- 2026-12-08 · F10: the sidebar's Inbox shows unread ("N new") apart from what needs you. e2e checks it.

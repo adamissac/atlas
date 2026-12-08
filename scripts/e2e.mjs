@@ -270,9 +270,13 @@ async function main() {
   ok(await conv.getByRole("link", { name: "Re: research" }).first().getAttribute("href").then((h) => /\/inbox\?thread=/.test(h ?? "")), "a received email should open its conversation in Inbox");
 
   say("Inbox: opens on what needs you; Later takes a conversation out until a set day");
+  q(`update email_messages set is_unread = true where provider_message_id = 'e2e-yes-1'`); // unread, and separately waiting for an answer
   await page.goto(`${URL_}/inbox`);
   const yes = main.locator("ul li a", { hasText: "Re: research" }).first();
   await yes.getByText("Needs your answer").waitFor(); // opened on Needs you, which holds it
+  const unreadN = Number(q(`select count(distinct thread_id) from email_messages where direction = 'inbound' and is_unread and not is_draft`));
+  const inboxNav = page.locator("aside nav a[href='/inbox']").first();
+  ok(unreadN > 0 && (await inboxNav.innerText()).includes(`${unreadN} new`), `the sidebar should say ${unreadN} new (unread), apart from what needs you; it says "${await inboxNav.innerText()}"`);
   const yesThread = q(`select thread_id from email_messages where provider_message_id = 'e2e-yes-1'`);
   await page.goto(`${URL_}/inbox?filter=waiting&thread=${yesThread}`);
   await main.getByText("1 message · in the simulated mailbox").first().waitFor();

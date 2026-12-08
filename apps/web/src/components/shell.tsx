@@ -117,7 +117,10 @@ export function Shell({ children, productName, workspace, status, slimNav = fals
               {count > 0 && (slim
                 ? <span className="absolute top-0 right-0 hidden min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-medium tabular-nums text-accent-fg md:block">{count}</span>
                 : null)}
-              {count > 0 && <span className={cn("ml-auto font-medium tabular-nums text-accent", slim && "md:hidden")}>{count}</span>}
+              {it.href === "/inbox" && status.counts.inbox_unread > 0 && (
+                <span className={cn("ml-auto text-xs tabular-nums text-muted", slim && "md:hidden")} title={`${status.counts.inbox_unread} unread`}>{status.counts.inbox_unread} new</span>
+              )}
+              {count > 0 && <span className={cn("font-medium tabular-nums text-accent", !(it.href === "/inbox" && status.counts.inbox_unread > 0) && "ml-auto", slim && "md:hidden")} title={`${count} need you`}>{count}</span>}
               {count > 0 && <span className="sr-only"> need you</span>}
             </Link>
           );
