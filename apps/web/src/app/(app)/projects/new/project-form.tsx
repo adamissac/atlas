@@ -193,7 +193,7 @@ export function ProjectForm(props: Props) {
                     <span className="truncate">{d.title}</span>
                   </label>
                   {on && outreach && (
-                    <Select className="w-full shrink-0 sm:w-52" value={f.docUsage[d.id]} onChange={(e) => set({ docUsage: { ...f.docUsage, [d.id]: e.target.value } })}>
+                    <Select aria-label={`How this project uses ${d.title}`} className="w-full shrink-0 sm:w-52" value={f.docUsage[d.id]} onChange={(e) => set({ docUsage: { ...f.docUsage, [d.id]: e.target.value } })}>
                       {USAGE.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </Select>
                   )}

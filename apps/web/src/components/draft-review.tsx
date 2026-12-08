@@ -55,6 +55,11 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
       : latestCopy && ["failed", "uncertain"].includes(latestCopy.status) && /confirm|Not in Gmail drafts/.test(latestCopy.last_error ?? "")
         ? "Gmail didn't confirm the copy was saved. Look in Gmail Drafts; saving again won't make a second copy."
         : null;
+  // The files that can go with it: Library's newest version of each, and which file each current attachment is.
+  const library = editable ? await sql`select doc.id, doc.title, v.filename from documents doc join document_versions v on v.document_id = doc.id and v.version = doc.current_version
+    where doc.workspace_id = ${workspaceId} order by doc.updated_at desc limit 40` : [];
+  const attachedDocs = d.attachments.length ? await sql`select v.id, v.document_id from document_versions v join documents doc on doc.id = v.document_id
+    where doc.workspace_id = ${workspaceId} and v.id = any(${d.attachments.map((a) => a.document_version_id)}::uuid[])` : [];
   const [rewriting] = editable ? await sql`select 1 from workflow_jobs where workspace_id = ${workspaceId} and type = 'draft.regenerate'
     and payload->>'draftId' = ${draftId} and status in ('queued','running') limit 1` : [];
   const [conflict] = editable ? await sql`select metadata from agent_events where workspace_id = ${workspaceId} and type = 'draft.rewrite_conflict'
@@ -93,7 +98,8 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
         to={d.current.to_email}
         subject={d.current.subject}
         body={d.current.body_text}
-        attachments={d.attachments.map((a) => ({ id: a.document_version_id, filename: a.filename }))}
+        attachments={d.attachments.map((a) => ({ id: a.document_version_id, filename: a.filename, documentId: attachedDocs.find((x) => x.id === a.document_version_id)?.document_id ?? null }))}
+        library={library.map((f) => ({ id: f.id, title: f.title, filename: f.filename }))}
         editable={editable}
         approved={approved}
         sendable={["pending_approval", "approved"].includes(d.draft.status)}
