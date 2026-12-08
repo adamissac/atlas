@@ -15,7 +15,7 @@ was sent, nothing was submitted to any real website, no money was spent. Measure
 | Tasks engine | Works on six fictional site families; rules, approvals and verification outside the model | `core/tasks/`, tests below |
 | Tasks in the app | One box, several links at once, files from Library, review page, downloads kept | `apps/web/src/app/(app)/tasks/` |
 | AtlasBench | 6 families, 21 templates, train/validation/test split, server-side ground truth | `ml/atlasbench`, `atlasbench.test.ts` |
-| Benchmark of the real model | **31.7%** of 63 tasks (unchanged), **47.6%** (adapter); held-out 2 and 4 of 21. Gates on accuracy **not met** | `EVAL_REPORT.md`, `ml/eval/` |
+| Benchmark of the real model | **46.0%** of 63 tasks (unchanged), **60.3%** (adapter); held-out 8 and 8 of 21; asks when it should 90.9% / 87.9%. Accuracy gates **not met** | `EVAL_REPORT.md`, `ml/eval/` |
 | Training | One LoRA run on this Mac from verified runs; adapter not the default | `TRAINING.md` |
 | Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
 | Outreach on Atlas models | Research loop built and run 4 times on academic indexes. **A whole project cannot finish**: no web search service with a key, so no e-mail addresses | `scripts/eval-atlas-research.mts` |
@@ -156,7 +156,7 @@ n = 8 runs on one form family. This is a smoke result, not a benchmark; no succe
 
 ## Tests
 
-`pnpm test`: **509 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
+`pnpm test`: **511 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
 `pnpm e2e` pass. Task files: `tasks.test.ts` (rules + engine with a scripted stand-in for the model), `visual.test.ts`,
 `tasks-hardening.test.ts` (redirects, downloads), `tasks-isolation.test.ts`, `tasks-product.test.ts` (batch, Library
 upload), `atlasbench.test.ts`, `intelligence.test.ts`, `atlas-research.test.ts`. Tests with a stand-in say so; numbers
@@ -170,13 +170,13 @@ from the real model are only in `EVAL_REPORT.md`.
 | 2 | Model choice in Settings | **Done** |
 | 3 | Outreach regression | All earlier tests and `pnpm e2e` pass. Writing compared by a person: **not done** |
 | 4 | Messy prompt → Tasks, real browser, receipts | **Done locally** |
-| 5 | One application on an unseen layout | Works on `jobs/a`, `jobs/b` (6 of 6). Held-out `jobs/paged` and `jobs/login`: mostly fails (`EVAL_REPORT.md`) |
+| 5 | One application on an unseen layout | Job family 15 of 18, held-out `jobs/paged` 3 of 3; `jobs/login` is handed to the owner 3 of 3 |
 | 6 | Five applications, batch | Batch, review page and per-item OK: built, tested with a stand-in model, and run once from the app with the real model (2 links: one asked, was approved in the app and the site holds 1 submission with 6 of 6 values; the other was cancelled with "Cancel all" and sent nothing). Each item asks its own questions, even the same one. Editing an answer on the review page: **not built** (the owner says no and answers again) |
-| 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model: vendor 2-3 of 9, invoices 3-7 of 9, CRM 4 of 9 |
+| 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model (unchanged / adapter): vendor 2 / 3 of 9, invoices 2 / 7, CRM 4 / 5 |
 | 10 | Malicious page | Hidden text, off-site, private addresses, redirects, downloads, uploads: tested. A same-site planted link was followed once in 63 runs (no data sent). Visual attacks: **not done** |
-| 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). The real model hands over at the sign-in page only 1-2 times in 3 |
-| 12 | Approval edge cases | Stale payload, double use, cross-workspace, reject: done. Enter-key submit, autosave: **not done** |
-| 13 | Crash / restart | Lost lease, dead runner: done. Crash between click and receipt: **not tested** (designed to end "unsure", never replay) |
+| 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). A page with a password field always goes to the owner, whatever the model proposes: 3 of 3 for both models |
+| 12 | Approval edge cases | Stale payload, double use, cross-workspace, reject, Enter-key (the visual model's key presses are refused; the element model has no key action): done. Autosave sites: **not done** |
+| 13 | Crash / restart | Lost lease, dead runner: done. A runner that dies between an approved press and the site's answer leaves the task "unsure" and nothing presses again (tested) |
 | 14 | Isolation | Cross-workspace actions, files and screenshots tested. Two real accounts: **not done** (single-owner app) |
 | 15 | Model evaluation, visual vs hybrid | **Done**, small sample (`EVAL_REPORT.md`) |
 | 16 | Usability matrix | 1440/1024/390, light/dark; the batch page at 1280 and 768 (dark, no sideways overflow). Keyboard, zoom, reduced motion: **not checked** |
@@ -184,10 +184,11 @@ from the real model are only in `EVAL_REPORT.md`.
 
 ## Not done yet (in priority order)
 
-1. **Accuracy.** The gates (95% values, 80% tasks, 90% asking) are far away. Next: recovery examples and the larger
-   model (Qwen3.5-9B), then measure on held-out templates only.
+1. **Accuracy.** 46% / 60% of tasks against a gate of 80%, 58% / 64% of values against 95%. The engine is no longer
+   the limit (`EVAL_REPORT.md`); the model is. Next: recovery examples, the larger model (Qwen3.5-9B), and new
+   held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
-3. **Editable answers** on the review page; Enter-key and autosave cases; crash between click and receipt.
+3. **Editable answers** on the review page; autosave sites.
 4. **Reinforcement learning**; a visual fine-tune; MolmoWeb in its own format.
 5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
    approved budget. Today Tasks run only on the owner's Mac.

@@ -184,7 +184,10 @@ describe("visual: the whole loop on the AtlasBench job form (scripted stand-in f
 
   it("pressing Enter (or any key) cannot submit: nothing reaches the site and no approval is ever created", async () => {
     const { id, task } = await start([...field("full_name", "Jordan Avery Ellis"), () => ({ action: "key", keys: ["Enter"] }), () => ({ action: "key", keys: ["Control", "Enter"] }), () => ({ action: "terminate", answer: "Submitted." })]);
+    // The model stops with required fields empty, so Atlas asks the owner; this owner cancels instead of answering.
+    const owner = setInterval(() => void sql`update tasks set control = 'cancel' where id = ${id} and status = 'waiting_for_input'`.catch(() => {}), 200);
     const status = await runTask(sql, task, { pollMs: 100 });
+    clearInterval(owner);
     expect(status).not.toBe("completed");
     expect(bench.state.submissions).toHaveLength(0);
     expect(bench.state.requests.filter((r) => !r.startsWith("GET /jobs/apply"))).toEqual([]);

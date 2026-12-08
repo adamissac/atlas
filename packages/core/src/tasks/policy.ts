@@ -106,7 +106,11 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
       if (obs.elements.length > 0 && missing.length === 0 && ![...about(a.question)].some((w) => goal.has(w))) return { decision: "deny", risk: "read", reason: "No required field is empty, so there is nothing to ask. Optional fields with no fact stay empty." };
       return { decision: "pause", risk: "read", reason: a.question, status: "waiting_for_input" };
     }
-    case "request_login": return { decision: "pause", risk: "credential", reason: a.reason || "This site needs you to sign in.", status: "waiting_for_login" };
+    case "request_login":
+      // Signing in is only the owner's job when the page asks for it. A model that gives up on an ordinary form must not park the task on the owner.
+      if (!obs.elements.some((e) => e.type === "password") && !/\b(captcha|verification code|verify (it'?s you|you are human|your identity))\b/i.test(`${obs.title} ${obs.text}`))
+        return { decision: "deny", risk: "read", reason: "This page does not ask for a sign-in. Carry on with the form, or ask the owner a question about a required field." };
+      return { decision: "pause", risk: "credential", reason: a.reason || "This site needs you to sign in.", status: "waiting_for_login" };
     case "open_url": {
       const u = checkUrl(a.url, spec, o);
       return u.ok ? { decision: "allow", risk: "read", reason: "A page on a site this task may use." } : { decision: "deny", risk: "read", reason: u.reason };
@@ -144,7 +148,7 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
         return CONSEQUENTIAL.test(el.name) ? { decision: "needs_approval", risk: "consequential", reason: `"${el.name}" may finish something that can't be undone.` } : { decision: "allow", risk: "read", reason: "A link to a page this task may use." };
       }
       // Consequential actions always wait for the owner, whatever the task allows.
-      if (!CONSEQUENTIAL.test(el.name) && !WRITES.test(el.name) && LOOKS_UP.test(el.name)) return { decision: "allow", risk: "read", reason: "Looks something up. Nothing is saved." };
+      if (/^\s*apply filters?\s*$/i.test(el.name) || (!CONSEQUENTIAL.test(el.name) && !WRITES.test(el.name) && LOOKS_UP.test(el.name))) return { decision: "allow", risk: "read", reason: "Looks something up. Nothing is saved." };
       if (CONSEQUENTIAL.test(el.name) || (el.type === "submit" && !WRITES.test(el.name)))
         return { decision: "needs_approval", risk: "consequential", reason: `"${el.name || "This button"}" sends this to ${new URL(obs.url).hostname} and may not be undoable.` };
       // A plain button or a choice in a list does not send the form by itself.

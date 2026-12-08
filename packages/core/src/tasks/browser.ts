@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { chromium, type Browser, type BrowserContext, type Download, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Download, type Page, type Request } from "playwright-core";
 import { config } from "../config";
 import { isPrivateAddress } from "../research/verify";
 import { checkUrl, factSource } from "./policy";
@@ -134,13 +134,20 @@ export class BrowserSession {
     context.on("page", (p) => { if (p !== s.page) { s.events.push({ kind: "popup_closed", detail: p.url() }); void p.close().catch(() => {}); } });
     s.page.on("dialog", (d) => { s.events.push({ kind: "dialog_dismissed", detail: d.message().slice(0, 200) }); void d.dismiss().catch(() => {}); });
     s.page.on("download", (d) => { s.pending.push(s.keep(d)); });
+    // A slow site answers a submit seconds later: the page is not read while its own answer is still on the way.
+    const top = (r: Request) => r.isNavigationRequest() && r.frame() === s.page.mainFrame();
+    s.page.on("request", (r) => { if (top(r)) s.loading.add(r); });
+    s.page.on("requestfinished", (r) => { s.loading.delete(r); });
+    s.page.on("requestfailed", (r) => { s.loading.delete(r); });
     return s;
   }
 
   /** True while the main page is between a checked redirect and the page it leads to. */
   private hopping = false;
+  private loading = new Set<Request>();
   private async settle() {
-    for (let i = 0; this.hopping && i < 100; i++) await this.page.waitForTimeout(100);
+    for (let i = 0; (this.hopping || this.loading.size) && i < 200; i++) await this.page.waitForTimeout(100);
+    this.loading.clear();
     await this.page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {});
   }
   private pending: Promise<void>[] = [];
@@ -241,6 +248,16 @@ export class BrowserSession {
           return { ok: valueAfter === a.text, observed: valueAfter === a.text ? "The field now holds the value." : "The field shows something different from what was typed.", valueAfter, source: factSource(a.text, this.spec) };
         }
         case "select": {
+          if ((await el(a.ref).evaluate((s) => s.tagName)) !== "SELECT") {
+            // A drop-down a site built itself: open it, then press the choice with exactly that name.
+            const list = await el(a.ref).getAttribute("aria-controls");
+            await el(a.ref).click(T);
+            const opt = (list ? this.page.locator(`[id="${list.replace(/["\\]/g, "")}"]`) : this.page).getByRole("option", { name: a.option, exact: true });
+            if ((await opt.count()) !== 1) return { ok: false, observed: `"${a.option}" is not one of the choices shown.` };
+            await opt.click(T);
+            const valueAfter = ((await el(a.ref).textContent()) ?? "").trim();
+            return { ok: valueAfter === a.option, observed: `Selected "${valueAfter}".`, valueAfter, source: factSource(a.option, this.spec) };
+          }
           await el(a.ref).selectOption({ label: a.option }, T);
           await el(a.ref).evaluate((s) => { if (s.dataset.atlasList) { s.removeAttribute("size"); delete s.dataset.atlasList; } });
           const valueAfter = await el(a.ref).evaluate((s) => (s as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? "");

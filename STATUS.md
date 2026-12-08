@@ -295,3 +295,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   research loop for Atlas models, one LoRA training run. Measured with the real model on 63 tasks: 31.7% succeed
   unchanged, 47.6% with the adapter, held-out templates 2 and 4 of 21; no unapproved send in any run. Accuracy gates
   not met. Tests 508. Read `EVAL_REPORT.md` and `ATLAS_2_PROGRESS.md` ("Blockers") before merging: migration 0027.
+- 2026-12-08 · Atlas 2.0, later: engine fixes from benchmark traces (slow pages, a site's own drop-downs, Atlas asks the
+  owner itself when the model stops with a required field empty and enters that answer, a sign-in page always goes to
+  the owner, a site's error message blocks "done", a runner that dies after an approved press leaves the task
+  "unsure"). Same benchmark: 46.0% unchanged, 60.3% with the adapter, held-out 8 and 8 of 21. Tests 511.

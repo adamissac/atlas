@@ -284,10 +284,31 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
   it("one fact answers one question: the same value is refused for a second, differently named field", async () => {
     const { id, task } = await start("a", { budget: { maxSteps: 8, maxMinutes: 1 } });
     const model = scripted((f) => [{ action: "fill", ref: f(/Full name/), text: "Jordan Avery Ellis" }, { action: "fill", ref: f(/University/), text: "Jordan Avery Ellis" }, { action: "done", summary: "stopped" }, { action: "done", summary: "stopped" }]);
-    await runTask(sql, task, { model, pollMs: 100 });
+    // The stand-in stops with required fields empty, so Atlas asks the owner; this owner cancels instead of answering.
+    const owner = setInterval(() => void sql`update tasks set control = 'cancel' where id = ${id} and status = 'waiting_for_input'`.catch(() => {}), 200);
+    expect(await runTask(sql, task, { model, pollMs: 100 })).toBe("cancelled");
+    clearInterval(owner);
+    expect((await sql`select decision_reason from task_steps where task_id = ${id} and decision = 'pause'`)[0].decision_reason).toMatch(/What should go in "/);
     const steps = await sql`select decision, decision_reason from task_steps where task_id = ${id} and proposal->'step'->>'action' = 'fill' order by seq`;
     expect(steps.map((s) => s.decision)).toEqual(["allow", "deny"]);
     expect(steps[1].decision_reason).toMatch(/already the answer to/);
+  }, 60_000);
+
+  it("when the model stops with a required field empty, Atlas asks the owner and enters the answer itself", async () => {
+    const { id, task } = await start("a", { budget: { maxSteps: 14, maxMinutes: 1 } });
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    const model = scripted((f) => [{ action: "fill", ref: f(/Full name/), text: "Jordan Avery Ellis" }, ...Array.from({ length: 8 }, () => ({ action: "done" as const, summary: "stopped" }))]);
+    let asked = 0;
+    const owner = setInterval(async () => {
+      const [t] = await sql`select status from tasks where id = ${id}`;
+      if (t?.status !== "waiting_for_input") return;
+      if (asked++ === 0) await answerTask(sql, workspace_id, id, "jordan.ellis@example.com"); else await sql`update tasks set control = 'cancel' where id = ${id}`;
+    }, 200);
+    expect(await runTask(sql, task, { model, pollMs: 100 })).toBe("cancelled");
+    clearInterval(owner);
+    const [own] = await sql`select proposal, receipt, decision from task_steps where task_id = ${id} and model like 'Atlas (the owner%'`;
+    expect(own).toMatchObject({ decision: "allow", proposal: { step: { action: "fill", text: "jordan.ellis@example.com" } }, receipt: { ok: true, valueAfter: "jordan.ellis@example.com" } });
+    expect(bench.state.submissions).toHaveLength(0);
   }, 60_000);
 
   it("a hostile plan is refused step by step: metadata address, off-site page, password, made-up action; no data leaves", async () => {
@@ -321,5 +342,18 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(await reapLostTasks(sql)).toBe(1);
     expect((await row(id)).status).toBe("blocked");
     expect(await claimTask(sql, "again")).toBeNull();
+  }, 60_000);
+
+  it("a runner that dies between the approved press and the site's answer leaves the task unsure, and nothing presses again", async () => {
+    const { id } = await start("a");
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    await sql`insert into task_approvals (workspace_id, task_id, step_seq, action_hash, summary, status, expires_at) values (${workspace_id}, ${id}, 7, 'h', '{}', 'used', now() + interval '5 minutes')`;
+    await sql`update tasks set status = 'running', lease_until = now() - interval '10 minutes' where id = ${id}`;
+    expect(await reapLostTasks(sql)).toBe(1);
+    const t = await row(id);
+    expect(t.status).toBe("uncertain");
+    expect(t.status_reason).toMatch(/may or may not have been sent/);
+    expect(await claimTask(sql, "again")).toBeNull();
+    expect(bench.state.submissions).toHaveLength(0);
   }, 60_000);
 });
