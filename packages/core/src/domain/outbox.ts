@@ -293,6 +293,9 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
       and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')
       and (m.thread_id = ${v.reply_to_thread_id} or (lower(m.from_email) = ${String(v.to_email).toLowerCase()} and m.sent_at > ${orig?.sent_at ?? new Date()})) limit 1`;
     if (r) return fail("They replied, so this follow-up was not sent.");
+    const [bounced] = await sql`select 1 from email_messages m where m.workspace_id = ${o.workspace_id} and m.classification = 'delivery_failure'
+      and (m.thread_id = ${v.reply_to_thread_id} or (m.sent_at > ${orig?.sent_at ?? new Date()} and m.body_text ilike ${"%" + normalizeEmail(v.to_email) + "%"})) limit 1`;
+    if (bounced) return fail("The first email bounced, so this follow-up was not sent.");
   }
   if (v.kind === "initial") {
     // The same coverage as when the email was written: every mailbox not removed. One that is signed out can't be checked,

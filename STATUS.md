@@ -178,3 +178,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   (one change mark, `/api/changes`, checked from the layout), never while you are typing, not while the tab is hidden,
   and slower when quiet. The activity feed and the counts can't disagree. A "Not updated since …" note appears if the
   server can't be reached. No migration. Tests 303, e2e (new two-tab stage) and smoke pass.
+- 2026-12-08 · B16 done (follow-ups). A follow-up now uses what's new since the first email (the user's own confirmed,
+  non-private facts) or stays a short nudge; waits until two days after an out-of-office return date; is never written
+  or sent after a bounce. The rule is one plain line in project settings. No migration. Tests 317, e2e pass.
