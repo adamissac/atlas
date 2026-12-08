@@ -3,7 +3,7 @@ import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
 import { codexCatalogState } from "../ai/codex";
 import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
-import { CandidateZ, EmailSchemaJson, EmailZ, FindingSourceZ, FindingsSchemaJson, FindingsZ, FindingZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
+import { CandidateZ, EmailSchemaJson, EmailZ, FindingSourceZ, FindingsSchemaJson, FindingsZ, FindingZ, PersonResearchSchemaJson, PersonResearchZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { linkProjectContact, upsertContact, warmPaths } from "../domain/contacts";
 import { checkDuplicateOutreach } from "../domain/dedupe";
@@ -295,7 +295,8 @@ Already contacted in other projects (do not return):
 ${contacted.map((r) => `- ${r.full_name}`).join("\n") || "(none)"}
 Organizations already explored or queued:
 ${explored.map((r) => `- ${r.label} [${r.status}]`).join("\n") || "(none)"}
-For every person include source URLs for each claim, and only an email address that is published on an official page.
+Keep this pass light: for each person, who they are (role, official page, an email address published on an official page) and why they fit, with a source URL for each claim.
+Leave "publications" empty and keep claims to their role and affiliation. Atlas looks up their papers afterwards, only for people it hasn't emailed before.
 In sources_to_explore, list other organizations worth exploring later (kind "institution" for a university, company or fund; "lab" for a lab or team inside one). Set "exhausted": true only if no further qualified people exist anywhere.`;
 
     let research: ExecuteResult;
@@ -395,13 +396,48 @@ In sources_to_explore, list other organizations worth exploring later (kind "ins
   await enqueue(sql, { workspaceId: run.workspace_id, projectId: run.project_id, type: "project.step", payload: { runId: run.id, generation: run.generation }, idempotencyKey: `step:${run.id}:g${run.generation}:${stepNo + 1}` });
 }
 
+type Accounts = { id: string; provider: string; email: string; status: string }[];
+const mailboxLabel = (a: { provider: string; email: string }) => (a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`);
+
+/** Why a candidate's papers aren't worth looking up, or null. A mailbox that can't be checked is no reason: the check before writing will catch it. */
+async function skipCloserLook(sql: Sql, run: Run, cand: Candidate, o: { minRelevance: number; accounts: Accounts }): Promise<string | null> {
+  if (cand.relevance_score < o.minRelevance) return "below the relevance threshold";
+  if (!cand.email) return null;
+  const ready = o.accounts.filter((a) => a.status === "connected");
+  const providers = await Promise.all(ready.map(async (a) => ({ label: mailboxLabel(a), provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
+  const dup = await checkDuplicateOutreach(sql, run.workspace_id, cand.email, { providers });
+  return dup.allowed ? null : `already in touch (${dup.blockers[0]})`;
+}
+
+async function lookCloser(sql: Sql, run: Run, ctx: Awaited<ReturnType<typeof assembleContext>>, provider: AIProvider, scope: AIScope, cand: Candidate, deps: StepDeps): Promise<Candidate> {
+  const cfg = ctx.project.execution_config;
+  const input = `${ctx.text}
+
+## TASK
+Look closer at one person for this project. Find up to 3 of their OWN recent papers, posts, products or talks (they are an author or the maker; work by others in their lab doesn't count), with a one-sentence summary of each from its page, and what they work on.
+Every claim needs a source URL. Say how their work fits the project in alignment_rationale. If you find nothing of theirs, return empty lists; never guess.
+PERSON: ${cand.full_name}
+Organization: ${[cand.role, cand.department, cand.organization].filter(Boolean).join(", ")}
+Official page: ${cand.profile_url}`;
+  const out = await execWithEvents(sql, provider, run, scope, { sessionId: null, instructions: `${SECURITY_POLICY}\n\nYou are the research agent for this project.`, input, schema: PersonResearchSchemaJson, schemaName: "research_person", model: cfg.model || undefined, reasoningEffort: cfg.reasoning_effort, webSearch: true }, deps);
+  const p = PersonResearchZ.safeParse(out.output);
+  if (!p.success) throw new Error("The closer look at this person returned output that failed validation");
+  return {
+    ...cand,
+    research_interests: p.data.research_interests.length ? p.data.research_interests : cand.research_interests,
+    publications: p.data.publications.slice(0, 3),
+    claims: [...cand.claims, ...p.data.claims],
+    alignment_rationale: p.data.alignment_rationale.trim() || cand.alignment_rationale,
+  };
+}
+
 async function processCandidate(
   sql: Sql, run: Run, project: Awaited<ReturnType<typeof assembleContext>>["project"], ctx: Awaited<ReturnType<typeof assembleContext>>,
   provider: AIProvider, scope: AIScope, row: Run,
   o: { minRelevance: number; required: Awaited<ReturnType<typeof getRequiredAttachments>>; verifier: Verifier; accounts: { id: string; provider: string; email: string; status: string }[]; log: Log; deps: StepDeps },
 ) {
   const { log } = o;
-  const cand = row.payload.candidate as Candidate;
+  let cand = row.payload.candidate as Candidate;
   const setStage = (stage: string, extra: Record<string, unknown> = {}, err: string | null = null) =>
     sql`update project_candidates set stage = ${stage}, payload = payload || ${sql.json(extra as never)}, last_error = ${err}, updated_at = now() where id = ${row.id}`;
 
@@ -409,6 +445,21 @@ async function processCandidate(
   let organizationId: string | null = null;
   type Verification = { person: VerificationResult; email: VerificationResult; publications: (VerificationResult & { title: string; url: string; summary: string })[] };
   let v = row.payload.verification as Verification | undefined;
+
+  // ── LOOK CLOSER (B04) ── discovery is kept light. Their own recent work is looked up only now, once, and only for someone
+  // relevant whom the owner isn't already in touch with. Stored on the candidate, so a retry never pays for it twice.
+  if (!v && !row.payload.deep && !cand.publications.length) {
+    const why = await skipCloserLook(sql, run, cand, o);
+    if (why) {
+      await sql`update project_candidates set payload = payload || ${sql.json({ deep: "skipped" } as never)} where id = ${row.id}`;
+      await log("research.deep_skipped", `${cand.full_name}: ${why}; their papers were not looked up`, { candidateId: row.id });
+    } else {
+      await log("research.deep_started", `Reading ${cand.full_name}'s own recent work`, { candidateId: row.id });
+      cand = await lookCloser(sql, run, ctx, provider, scope, cand, o.deps);
+      await sql`update project_candidates set payload = payload || ${sql.json({ candidate: cand, deep: "done" } as never)}, updated_at = now() where id = ${row.id}`;
+      await log("research.deep", `${cand.full_name}: found ${cand.publications.length} piece${cand.publications.length === 1 ? "" : "s"} of their own work`, { candidateId: row.id });
+    }
+  }
 
   // ── VERIFY (once; stored, so a retry skips straight to drafting) ──
   if (!v || !contactId) {
@@ -457,7 +508,7 @@ async function processCandidate(
       idempotencyKey: `intro:${contactId}:${known.contactId}`, priority: 40, maxAttempts: 2 });
   }
   if (!cand.email || v.email.status !== "verified") return setStage("skipped", {}, `No verified email (${v.email.detail})`);
-  const label = (a: { provider: string; email: string }) => (a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`);
+  const label = mailboxLabel;
   const ready = o.accounts.filter((a) => a.status === "connected");
   const mailboxProviders = await Promise.all(ready.map(async (a) => ({ label: label(a), provider: providerFor(sql, await getEmailAccount(sql, run.workspace_id, a.id)) })));
   const unavailable = o.accounts.filter((a) => a.status !== "connected").map(label);
