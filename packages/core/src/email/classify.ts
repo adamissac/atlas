@@ -2,7 +2,7 @@
 
 export const CLASSIFICATIONS = [
   "interested", "positive_response", "interview_invitation", "meeting_invitation", "request_for_resume", "request_for_information",
-  "referral", "application_instructions", "future_opportunity", "rejection", "no_positions", "delivery_failure",
+  "referral", "application_instructions", "future_opportunity", "rejection", "no_positions", "meeting_cancelled", "delivery_failure",
   "automatic_response", "unsubscribe", "unclassified",
 ] as const;
 export type Classification = (typeof CLASSIFICATIONS)[number];
@@ -11,7 +11,7 @@ export const CLASSIFICATION_LABEL: Record<Classification, string> = {
   interested: "Interested", positive_response: "Positive response", interview_invitation: "Interview invitation",
   meeting_invitation: "Meeting invitation", request_for_resume: "Requested résumé", request_for_information: "Requested information",
   referral: "Referral", application_instructions: "Application instructions", future_opportunity: "Future opportunity",
-  rejection: "Rejection", no_positions: "No positions", delivery_failure: "Delivery failure", automatic_response: "Auto-reply",
+  rejection: "Rejection", no_positions: "No positions", meeting_cancelled: "Called off the meeting", delivery_failure: "Delivery failure", automatic_response: "Auto-reply",
   unsubscribe: "Do not contact", unclassified: "Unclassified",
 };
 
@@ -37,6 +37,12 @@ export function classifyMessage(m: { from: string; subject: string; body: string
   if (/mailer-daemon|postmaster/.test(from) || /undeliverable|delivery status notification|mail delivery (failed|subsystem)|returned mail|address not found/.test(subject)) return "delivery_failure";
   if (/automatic reply|auto(matic)?[- ]?reply|out of (the )?office|on leave|away from (my )?email/.test(subject) || /^\s*i am (currently )?(out of the office|away)/.test(body)) return "automatic_response";
   if (/\bunsubscribe\b|remove me from|do not (contact|email) me|stop (emailing|contacting)|please don'?t (contact|email)/.test(all)) return "unsubscribe";
+  // A meeting called off. One that offers another time is still a yes ("can we do Thursday instead?").
+  if (/\b(need|have|had|going) to (cancel|postpone|call off)|\b(cancel|cancell?ing|postpone|postponing|calling off)( our| the| this| my| tomorrow'?s| today'?s| friday'?s| monday'?s)? (call|meeting|chat|interview|zoom|appointment)|\b(won'?t|will not|can'?t|cannot) (be able to )?make (it|our|the|this) ?(call|meeting|chat|interview)?\b/.test(all)) {
+    if (/\b(reschedule|another (time|day)|different (time|day)|instead\b|move (it|our|the)|push (it|our|the) (back|to)|later (this|next) week|next week)/.test(all)) return "meeting_invitation";
+    return "meeting_cancelled";
+  }
+  if (/\breschedul(e|ing)\b/.test(all) && !/\b(can'?t|cannot|won'?t|not) reschedul/.test(all)) return "meeting_invitation";
   if (/\binterview\b/.test(all) && !/no interview/.test(all)) return "interview_invitation";
   if (/(schedule|set up|arrange|hop on|have) (a )?(quick )?(call|meeting|zoom|chat)|calendly\.com|when are you (free|available)|available (to|for) (meet|chat|a call)|let'?s (meet|chat|talk)/.test(all)) return "meeting_invitation";
   if (/(send|share|attach|forward)( me)?( over)?( your)? .{0,20}(cv|resume|résumé|transcript)/.test(all)) return "request_for_resume";

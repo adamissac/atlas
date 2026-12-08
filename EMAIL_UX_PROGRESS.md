@@ -127,3 +127,4 @@ Notes:
 - Sending is three clicks from Home: open the email, Send…, confirm. The confirmation is deliberate (exact-version approval).
 - In the Home box Enter adds a line and Continue sends it, so a long request can be typed comfortably. One click.
 - Ask Atlas works with no clicks: ⌘J, type, Enter.
+| Scenario 09: a meeting called off | Done (Dec 8) | A reply that cancels a call, meeting or interview ("so sorry, I need to cancel our call", "won't be able to make our meeting") was read as a rejection or not at all. It is now "Called off the meeting": the latest relevant reply wins, so the "said yes" leaves Home, follow-ups stay off, and the person shows "Replied: called off the meeting". A cancel that offers another time, or a later "can we reschedule", is still a yes. Tests: `unit.test.ts` "a meeting called off…", `connections.test.ts` "a call that's called off later…". |

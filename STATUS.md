@@ -275,3 +275,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B05 whose work: a paper is verified as theirs only when their name is with its title on the page; a title
   on a page that names them elsewhere (a lab list) is "their lab's work", passed to the writer as such, and an email that
   calls it "your paper" gets a "Whose work" warning.
+- 2026-12-08 · Scenario 09: "Called off the meeting" is a reply kind (`meeting_cancelled`, in SAID_NO): the yes leaves
+  Home and the person's stage says so; a cancel offering another time, or a later reschedule, is still a yes.
