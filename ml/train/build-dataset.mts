@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerTask, claimTask, createSql, createTask, decideApproval, migrate, setDb } from "../../packages/core/src/index";
 import { runTask } from "../../packages/core/src/tasks/agent";
-import { expert, type Example } from "./expert.mts";
+import { expert, type Example } from "./expert";
 import { createBench } from "../atlasbench/server.mjs";
 import { FAMILIES, makeTask, SPLITS, TEMPLATES, validate } from "../atlasbench/tasks.mjs";
 
@@ -45,7 +45,7 @@ for (const family of FAMILIES) for (const template of TEMPLATES[family]) {
   const split = SPLITS[`${family}/${template}`].split;
   if (split === "test") continue;
   for (const seed of seedsFor[split]) {
-    const task = makeTask({ family, template, seed, baseUrl, run: `ds-${Date.now()}` });
+    const task = makeTask({ family, template, seed, baseUrl, run: "ds" });
     // A sign-in is the owner's; nobody signs in here, so those runs cannot be verified and are not collected.
     if (task.login) { dropped.push({ id: task.id, why: "needs the owner's sign-in" }); continue; }
     const taskId = await createTask(sql, { workspaceId: ws.id, spec: { ...task.spec, budget: { maxSteps: 60, maxMinutes: 5 } } });

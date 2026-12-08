@@ -239,7 +239,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       let a: Action = parsed.data.step;
       // Models often say "fill" for a drop-down. It means "choose that option", so it is treated as one.
       if (a.action === "fill" && obs.elements.find((e) => e.ref === (a as { ref: string }).ref)?.tag === "select") a = { action: "select", ref: a.ref, option: a.text };
-      let label = "ref" in a ? obs.elements.find((e) => e.ref === a.ref)?.name ?? a.ref : "";
+      const aRef = "ref" in a ? a.ref : "";
+      let label = aRef ? obs.elements.find((e) => e.ref === aRef)?.name ?? aRef : "";
 
       if (a.action === "done" && !doubted && !submitted && obs.elements.some((e) => e.inForm && e.role === "button" && !e.disabled)) {
         // A model's "done" is a claim, not a fact. If the form is still there and nothing was sent, say so once and let it decide again.
@@ -266,7 +267,15 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       seen.set(k, (seen.get(k) ?? 0) + 1);
       if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas kept trying the same thing ("${a.action} ${label}") without the page changing.`);
 
-      const d = decide(a, obs, spec, { hosted: config.isHosted });
+      let d = decide(a, obs, spec, { hosted: config.isHosted });
+      // One fact answers one question. The same value going into a second, differently named field is usually a model
+      // filling a gap with whatever it has (a graduation date as a start date), so it is refused and the model must ask.
+      if (d.decision === "allow" && a.action === "fill" && a.text.trim()) {
+        const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+        const other = [...entered].find(([field, e]) => field !== label && e.value.trim().toLowerCase() === a.text.trim().toLowerCase() && e.source !== "drafted"
+          && !/\b(confirm|again|repeat|re-?enter|verify)\b/i.test(`${label} ${field}`) && ![...words(label)].some((w) => words(field).has(w)));
+        if (other) d = { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is already the answer to "${other[0]}". If "${label}" needs something else, ask the owner; if it is optional, leave it empty.` };
+      }
       if (d.decision === "deny") {
         await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "deny", reason: d.reason, ai });
         history.push(`Refused: ${a.action} ${label} — ${d.reason}`);

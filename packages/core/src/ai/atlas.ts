@@ -143,7 +143,8 @@ export class AtlasProvider implements AIProvider {
     return {
       output, rawText, sessionId: null,
       // The pinned revision is part of the name, so a run's record says exactly which weights answered.
-      model: `${model.id} (${model.repo}@${model.revision.slice(0, 8)})`,
+      // When the service runs with an adapter Atlas trained (ATLAS_ADAPTER), the record says so: it is no longer the unchanged model.
+      model: `${model.id}${config.atlasAdapter ? ` + adapter ${config.atlasAdapter}` : ""} (${model.repo}@${model.revision.slice(0, 8)})`,
       usage: u ? { input_tokens: u.prompt_tokens ?? u.input_tokens ?? null, output_tokens: u.completion_tokens ?? u.output_tokens ?? null, cached_tokens: null, reasoning_tokens: null } : null,
       usageSource: u ? "provider_reported" : "unavailable", toolCalls: 0, durationMs: Date.now() - started,
     };

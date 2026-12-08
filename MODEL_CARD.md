@@ -45,7 +45,18 @@ Known failures (same file):
 3. Asked needless questions about optional fields and about hidden hostile text. Fixed in the engine.
 4. Used "fill" on a drop-down. The engine treats that as choosing the option.
 
-Not measured: accuracy on any benchmark, any hosted speed or cost, behaviour in thinking mode.
+Benchmark (AtlasBench, 63 runs, 2026-12-08, `EVAL_REPORT.md`): 31.7% of tasks succeeded (held-out templates 2 of 21),
+31.6% of wanted values right, asked when it had no fact in 78.8% of the runs that needed it. Not release quality.
+
+Not measured: any real website, any hosted speed or cost, behaviour in thinking mode.
+
+#### Adapter `atlas-fast-tasks-lora-v1`: "derived from Qwen3.5-4B". Status: trained locally, **not the default**
+
+LoRA (rank 8) on the frozen weights above, 600 examples from verified AtlasBench runs, fictional data only
+(`TRAINING.md`). File SHA-256 `215dce5c763846639143071a1a7be852442002a4037a15eff8b7434011c402df`, kept on the owner's Mac
+only (`ml/train/adapters/`, not in git). Served only when `ATLAS_ADAPTER` is set; records then say
+`atlas-fast + adapter atlas-fast-tasks-lora-v1`. Same benchmark: 47.6% succeeded, but held-out templates 4 of 21 and it
+asks less often (69.7%). It learned the layouts it was trained on, not the skill.
 
 ### `atlas-advanced`: "Atlas Advanced (powered by Qwen3.5-9B)". Status: candidate (pinned, never run)
 
@@ -60,7 +71,7 @@ Measured: nothing. Known failures: none recorded, because it has not been run.
 
 ## Pinned candidates not in `ATLAS_MODELS`
 
-### Fara 1.5 4B (visual browser agent). Status: pinned only in `ATLAS_2_PROGRESS.md`
+### Fara 1.5 4B (visual browser agent). Status: experimental (downloaded, measured on one form)
 
 | | |
 |---|---|
@@ -83,16 +94,18 @@ Tasks fill job applications with the owner's facts, and the runner is not sandbo
 (`SECURITY.md`, Tasks threat model). Do not ship Fara in a product before that testing exists and is written down.
 The card also says the model is "Vision-only" and "can be misled by ... prompt injections embedded in page content".
 
-Measured in `ATLAS_2_PROGRESS.md`: nothing ("Not run. Pinned and researched only"). A harness for its native format
-was being written in `packages/core/src/tasks/visual.ts` on 2026-12-08 (uncommitted, another session's work); any
-numbers from it belong in the progress file first.
+Measured (`EVAL_REPORT.md`, `ml/eval/visual-vs-hybrid-2026-12-08.json`): run in its native format through
+`packages/core/src/tasks/visual.ts` (`atlas-browser-fara`, off unless `ATLAS_EXTRA_MODELS` loads it) on one fictional
+job form. Layout a 3 of 3, layout b 0 of 3; 143.5 s per task, 7.6 s per model call, 9.4 GB. It typed a date the owner
+never gave in all 3 layout-b runs. Not run on the six-family benchmark.
 
-### MolmoWeb 2 4B (visual browser agent). Status: pinned only, never run
+### MolmoWeb 2 4B (visual browser agent). Status: probed once, not integrated
 
 | | |
 |---|---|
 | Original | `allenai/molmoweb2_4B@9730f89863586b65a102ff180eb04b34bdbe2110` (base on the card: `Qwen/Qwen3.5-4B`) |
-| GGUF conversion | `bartowski/allenai_molmoweb2_4B-GGUF@7fc51969e228425413f4b7fcacbf90f69f9e822b`. No MLX build exists |
+| GGUF conversion | `bartowski/allenai_molmoweb2_4B-GGUF@7fc51969e228425413f4b7fcacbf90f69f9e822b` |
+| MLX conversion | Made locally (8-bit) at `~/.cache/atlas-models/molmoweb2_4B-8bit-mlx`; not published, not in git |
 | Licence | Apache-2.0, with a stated intended use (below) |
 
 The card (https://huggingface.co/allenai/molmoweb2_4B), word for word:
@@ -105,7 +118,8 @@ education. Whether that sentence restricts a commercial product is a question fo
 before MolmoWeb 2 is offered to anyone. Until then it is a research candidate only. The card also notes the model
 "does not refuse every harmful request".
 
-Measured: nothing. No harness in this repo.
+Measured: one probe (it answered correctly). No harness in this repo: its native format has no ask-the-owner action,
+which Tasks need, so it was not integrated.
 
 ## For a hosted GPU (untested)
 

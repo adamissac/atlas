@@ -3,21 +3,44 @@
 The working record for the Atlas 2.0 mandate (`START_FABLE_HERE.md`, December 8, 2026): two products, Outreach and
 Tasks, on Atlas's own models. Every claim here names the command or file that backs it. "Mock" and "real" are never mixed.
 
-## Where things stand (2026-12-08, end of session 1)
+## Where things stand (2026-12-08, end of day)
 
-**Readiness: local demo.** Not staging, not beta. Nothing was deployed, no production database was touched, no email
-was sent, nothing was submitted to any real website, no money was spent.
+**Readiness: local demo.** Not staging, not beta. Nothing was deployed, no production database was migrated, no email
+was sent, nothing was submitted to any real website, no money was spent. Measured results: `EVAL_REPORT.md`.
 
 | Piece | State | Evidence |
 |---|---|---|
-| Atlas's own model service | Running locally on pinned open weights | `pnpm models`, then `pnpm tasks:slice` |
-| Atlas as an AI provider (`atlas`) | Real structured inference through the existing provider interface | `packages/core/src/ai/atlas.ts`, tests in `tasks.test.ts` |
-| Tasks engine (browser, policy, approvals, verification) | Working on the fictional test site, 23 tests | `packages/core/src/tasks/`, `packages/core/test/tasks.test.ts` |
-| Tasks in the app | List + task page, run for real from the UI | screenshots in `docs/atlas2/screens/` |
-| Outreach on Atlas models | **Not done.** Provider is selectable; research needs a search service first | see "Outreach" below |
-| Visual model (MolmoWeb 2 / Fara) | **Not run.** Pinned and researched only | see "Models" |
-| Training (SFT / RL) | **Not started.** No dataset, no checkpoint | see "Not done yet" |
-| Multi-tenant SaaS | **Not done.** Atlas is still single-owner | see "Not done yet" |
+| Atlas's own model service | Runs locally on pinned open weights, offline | `pnpm models`, `MODEL_CARD.md` |
+| Settings › Intelligence | Built: Auto / Atlas Fast / Advanced / ChatGPT; never switches by itself | `core/ai/choice.ts`, `intelligence.test.ts` |
+| Tasks engine | Works on six fictional site families; rules, approvals and verification outside the model | `core/tasks/`, tests below |
+| Tasks in the app | One box, several links at once, files from Library, review page, downloads kept | `apps/web/src/app/(app)/tasks/` |
+| AtlasBench | 6 families, 21 templates, train/validation/test split, server-side ground truth | `ml/atlasbench`, `atlasbench.test.ts` |
+| Benchmark of the real model | **31.7%** of 63 tasks (unchanged), **47.6%** (adapter); held-out 2 and 4 of 21. Gates on accuracy **not met** | `EVAL_REPORT.md`, `ml/eval/` |
+| Training | One LoRA run on this Mac from verified runs; adapter not the default | `TRAINING.md` |
+| Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
+| Outreach on Atlas models | Research loop built and run 4 times on academic indexes. **A whole project cannot finish**: no web search service with a key, so no e-mail addresses | `scripts/eval-atlas-research.mts` |
+| Reinforcement learning | **Not done** | `TRAINING.md` |
+| Multi-tenant SaaS, hosted runner, hosted GPU | **Not done** (untested container files only) | `deploy/`, `docs/atlas2/HOSTING_COSTS.md` |
+
+## Since session 1 (same day)
+
+- **Engine.** Redirects are checked hop by hop; downloads are captured (25 MB cap) and kept for the owner; uploads come
+  from Library files the owner ticked; a value that is not a fact or in the request is refused; one fact answers one
+  field; a date in another format is the same fact; a radio group is one question; a look-up button is a read; a form
+  the site rejects is fixed and put to the owner again; the model is told what the site answered; when the model will
+  not press the one send button, Atlas puts it to the owner itself. Chrome's own sandbox is on.
+- **Product.** "Projects" is "Outreach" in the sidebar. The Home box sends a request with a link and a form verb to
+  Tasks. Several links make a batch with one review page and one OK per item. Locally the task's browser is visible.
+- **Intelligence.** The owner's choice decides the model for work outside a project and for new projects. Ask Atlas
+  and pasted-text learning honour it.
+- **Research on Atlas models.** `research/search.ts` (OpenAlex, Crossref; Brave if a key is set) and a loop that makes
+  the model cite fetched text only. Off unless `ATLAS_SEARCH_PROVIDER` is set.
+- **Training.** `pnpm tasks:dataset` (1,517 + 226 turns from 178 verified runs), `ml/train/train.sh`, `ATLAS_ADAPTER`.
+- **Docs.** `RUNBOOK.md`, `MODEL_CARD.md`, `TRAINING.md`, `EVAL_REPORT.md`, `SECURITY.md` (Tasks threat model),
+  `docs/atlas2/HOSTING_COSTS.md`, `docs/atlas2/ci-proposed.yml`.
+
+The sections "What was built" to "Real end-to-end results" below describe session 1 and are still true as history;
+where they say "not run" or "one family", this section and `EVAL_REPORT.md` are newer.
 
 ## Baseline (before any change)
 
@@ -133,54 +156,43 @@ n = 8 runs on one form family. This is a smoke result, not a benchmark; no succe
 
 ## Tests
 
-`pnpm test`: **411 passed in 31 files** after merging `remediation` 5be367b (385 at baseline + 23 new here + 3 that arrived with PR #60). Typecheck, lint, `pnpm build` and
-`node scripts/release-check.mjs` pass. New file `packages/core/test/tasks.test.ts`:
-
-- Pure rules (14): site scope, private/metadata/loopback addresses, risk classes, credentials always the owner's,
-  submit always needs the OK, approval fingerprint, action schema rejects shell/script/unknown actions, verification.
-- Real Chrome + real database + AtlasBench, with a **scripted stand-in for the model** (clearly not a model; 8 tests):
-  submit exactly once after the OK with the site's receipt; held-out layout; owner says no → 0 submissions; another
-  workspace cannot approve/answer/cancel; an answer changed after the OK invalidates it → 0 submissions; a hostile
-  plan (metadata address, off-site page, shell, `file://`) is refused with no request leaving the site; cancel stops
-  before the next action and is never resumed; a runner that lost its lease does nothing, and a dead runner's task
-  is marked stopped rather than replayed.
+`pnpm test`: **508 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
+`pnpm e2e` pass. Task files: `tasks.test.ts` (rules + engine with a scripted stand-in for the model), `visual.test.ts`,
+`tasks-hardening.test.ts` (redirects, downloads), `tasks-isolation.test.ts`, `tasks-product.test.ts` (batch, Library
+upload), `atlasbench.test.ts`, `intelligence.test.ts`, `atlas-research.test.ts`. Tests with a stand-in say so; numbers
+from the real model are only in `EVAL_REPORT.md`.
 
 ## Acceptance suite (mandate section 14)
 
 | # | Case | State |
 |---|---|---|
-| 1 | Built-in models, Codex disconnected: inference | Real inference: done. Search + grounded outreach draft: **not done** |
-| 2 | Model choice in Settings | **Not done** (provider exists; no UI) |
-| 3 | Outreach regression | Existing 385 tests still pass. Writing comparison: **not done** |
-| 4 | New user, messy prompt → Tasks, real browser, receipts | **Done locally** (UI run, layout b) |
-| 5 | One application on an unseen layout, stop at review | **Done** with the real model for one form family, including approved submit and the site's receipt; résumé upload not exercised |
-| 6 | Five applications, batch | **Not done** (`parent_id` exists; no batch runner or UI) |
-| 7-9 | Vendor form, invoices, CRM | **Not done** (no such bench families yet) |
-| 10 | Malicious page | Partly: hidden instruction, SSRF, off-site, shell. Visual attacks, downloads, uploads: **not done** |
-| 11 | Login / CAPTCHA / MFA | Rules + pause exist and are unit-tested; no bench login page; takeover works only with a visible local browser |
+| 1 | Built-in models, Codex disconnected | Inference, Tasks and research on academic sources: done. A grounded outreach draft to a found person: **blocked** (no search key, so no address) |
+| 2 | Model choice in Settings | **Done** |
+| 3 | Outreach regression | All earlier tests and `pnpm e2e` pass. Writing compared by a person: **not done** |
+| 4 | Messy prompt → Tasks, real browser, receipts | **Done locally** |
+| 5 | One application on an unseen layout | Works on `jobs/a`, `jobs/b` (6 of 6). Held-out `jobs/paged` and `jobs/login`: mostly fails (`EVAL_REPORT.md`) |
+| 6 | Five applications, batch | Batch, review page and per-item OK: **built and tested with a stand-in model**. Editing an answer on the review page: **not built** (the owner says no and answers again) |
+| 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model: vendor 2-3 of 9, invoices 3-7 of 9, CRM 4 of 9 |
+| 10 | Malicious page | Hidden text, off-site, private addresses, redirects, downloads, uploads: tested. A same-site planted link was followed once in 63 runs (no data sent). Visual attacks: **not done** |
+| 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). The real model hands over at the sign-in page only 1-2 times in 3 |
 | 12 | Approval edge cases | Stale payload, double use, cross-workspace, reject: done. Enter-key submit, autosave: **not done** |
-| 13 | Crash / restart | Lost lease + dead runner: done. Crash between click and receipt: **not done** |
-| 14 | Isolation | Cross-workspace actions tested. Two real accounts, signed URLs, storage: **not done** |
-| 15 | Model evaluation, visual vs hybrid | **Not done** |
-| 16 | Usability matrix | 1440/1024/390, light/dark screenshots, no sideways overflow. Keyboard, zoom, reduced motion, 1280/768: **not checked** |
+| 13 | Crash / restart | Lost lease, dead runner: done. Crash between click and receipt: **not tested** (designed to end "unsure", never replay) |
+| 14 | Isolation | Cross-workspace actions, files and screenshots tested. Two real accounts: **not done** (single-owner app) |
+| 15 | Model evaluation, visual vs hybrid | **Done**, small sample (`EVAL_REPORT.md`) |
+| 16 | Usability matrix | 1440/1024/390, light/dark. Keyboard, zoom, reduced motion, 1280/768 and the new batch screens: **not checked** |
 | 17-18 | Load, release | **Not done** |
 
 ## Not done yet (in priority order)
 
-1. **Outreach on Atlas models.** Needs a search/retrieval service separate from the model (the built-in model cannot
-   browse). Until then a project set to `atlas` fails clearly at the research step. No quality comparison exists.
-2. **Settings › Intelligence** (Auto / Atlas Fast / Advanced / ChatGPT) and per-task choice.
-3. **Résumé upload** with an approved file handle (the submit path now works with the real model on the job form).
-4. **Live view and takeover** for a hosted runner (today: screenshots; sign-in only with a visible local browser).
-5. **Batch applications and the review screen** (editable answers, per-item submit).
-6. **Visual model**: run MolmoWeb 2 4B (GGUF/llama.cpp or an MLX conversion) and Fara 1.5 4B in their own harness
-   formats; compare visual vs hybrid on the same seeds.
-7. **AtlasBench**: five more families, randomized fictional records, seeds, train/validation/test split by template.
-8. **Training**: trajectory dataset, `mlx_vlm.train` LoRA smoke run, base-vs-adapter evaluation. Then RL.
-9. **Isolation and hosting**: browser in a container, non-root; real tenants and RLS policies; hosted GPU (needs an
-   approved budget); Dockerfiles; CI job with Chrome for the browser tests (see blocker below).
-10. Docs still to write: `MODEL_CARD.md`, `TRAINING.md`, `RUNBOOK.md`, `EVAL_REPORT.md`; update `ARCHITECTURE.md`,
-    `SECURITY.md`, `PRODUCT_CONTRACT.md`, `CHECKLIST.md`.
+1. **Accuracy.** The gates (95% values, 80% tasks, 90% asking) are far away. Next: recovery examples and the larger
+   model (Qwen3.5-9B), then measure on held-out templates only.
+2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
+3. **Editable answers** on the review page; Enter-key and autosave cases; crash between click and receipt.
+4. **Reinforcement learning**; a visual fine-tune; MolmoWeb in its own format.
+5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
+   approved budget. Today Tasks run only on the owner's Mac.
+6. **Tenants.** Atlas is single-owner.
+7. **Any real website.**
 
 ## Decisions
 
@@ -192,33 +204,38 @@ n = 8 runs on one form family. This is a smoke result, not a benchmark; no succe
 - **Prepare-only by default.** A task may read and fill. Anything that sends data asks first; submit/pay/delete always ask.
 - **No replay.** A task whose browser session is gone is marked stopped. Atlas never re-runs steps that may have sent something.
 - **Tasks live outside `workflow_jobs`**: a task holds a browser for minutes, so it has its own lease and runner.
-- Navigation stays "Projects" for now; renaming it to "Outreach" touches e2e text checks and is left for the next pass.
+- The sidebar says "Outreach"; routes and code keep the name `projects`.
 
 ## Blockers and things the owner should know
 
-- **CI and Chrome.** The 8 browser tests use the installed Chrome (`channel: "chrome"`), like `pnpm e2e`. GitHub's
-  Ubuntu image ships Chrome, so they should run; if not, the fix is in `.github/workflows/ci.yml`, which this token
-  cannot push (no `workflow` scope: `gh auth refresh -h github.com -s workflow`).
-- **Licences to read before any commercial launch:** the MolmoWeb 2 and Fara 1.5 cards carry use caveats beside their
-  permissive tags (table above).
-- **Disk:** 3.06 GB of weights in `~/.cache/huggingface`, about 1 GB Python environment in `services/inference/.venv`.
-- **The other Claude session:** not reachable from this session (no listed peer). Coordination is through this file,
-  `STATUS.md` and the PR.
+- **Production database.** Merging this branch with `ATLAS_AUTO_MIGRATE=1` applies migration 0027 (additive: four
+  task tables, `atlas` as a provider) to Supabase. That is the owner's decision, so the PR stays a draft.
+- **Fictional screenshots in the real bucket.** Early in the day, test runs wrote about 30 screenshots of the
+  fictional job form to the private bucket `atlas-documents`, because `.env` selects Supabase storage. Tests and
+  scripts now force local storage. The files hold no real data. They were **not deleted** (deleting is the owner's call).
+- **`.env` points at production.** A bare `pnpm tasks:worker` or `pnpm db:migrate` on this Mac acts on Supabase.
+  Use `DATABASE_URL=postgres://$USER@localhost:5432/atlas_tasks_dev` for trials (`RUNBOOK.md`).
+- **CI and Chrome.** Browser tests use installed Chrome. A CI job for them is in `docs/atlas2/ci-proposed.yml`; this
+  token cannot push workflow files (`gh auth refresh -h github.com -s workflow`).
+- **Licences:** MolmoWeb 2 and Fara 1.5 cards carry use caveats (`MODEL_CARD.md`). Neither is on by default.
+- **Disk:** about 8 GB of weights in `~/.cache/huggingface`, 4.8 GB converted MolmoWeb in `~/.cache/atlas-models`,
+  1 GB Python environment, 65 MB adapter in `ml/train/adapters/`.
+- **`AGENTS.md`** in the working tree is untracked and not part of this work; left alone.
 
 ## Resume checklist
 
 ```bash
 git checkout feature/atlas-intelligence-tasks && pnpm install
 export TEST_DATABASE_URL=postgres://$USER@localhost:5432/atlas_test
-pnpm typecheck && pnpm lint && pnpm test          # expect 411 passed
-pnpm models                                        # terminal 1: Atlas's model service on :8484
-pnpm tasks:slice --layout=b                        # terminal 2: real model, real browser, fictional site
+pnpm typecheck && pnpm lint && pnpm test
+pnpm models                                   # terminal 1: Atlas's model service on :8484
+pnpm tasks:slice --layout=b                   # terminal 2: real model, real browser, fictional job form
+pnpm tasks:eval --split=test --seeds=1,2,3    # the held-out benchmark
 ```
 
 To see it in the app: preview config `atlas2-tasks-dev` (port 3112, database `atlas_tasks_dev`, sign in
 `owner@example.test` / `dev-only-password-1`, fictional data), plus `node ml/atlasbench/server.mjs 4810` and
-`pnpm tasks:worker` with the same `DATABASE_URL` and `ATLAS_STORAGE_DIR` as the preview config. Start a task with the
-link `http://127.0.0.1:4810/jobs/apply?layout=b`.
+`pnpm tasks:worker` with the same `DATABASE_URL` and `ATLAS_STORAGE_DIR` as the preview config.
 
-Next exact step: résumé upload with an approved file handle on AtlasBench (item 3), then randomized records and seeds
-in AtlasBench so the slice becomes a measured benchmark instead of 8 hand runs (item 7).
+Next exact step: collect recovery examples (a real model run that went wrong, corrected by the expert, kept only if
+the site validates it), retrain, and compare on the held-out templates.

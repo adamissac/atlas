@@ -290,3 +290,8 @@ Newest first. One line per change of direction or finished piece of work; say wh
   outside the model, exact approvals, results read back from the page), a fictional test site, and Tasks pages in the app.
   Migration 0027 (additive; local test databases only). Tests 411. What works, what doesn't and how to resume:
   `ATLAS_2_PROGRESS.md`. Outreach still runs on ChatGPT; nothing was deployed.
+- 2026-12-08 · Atlas 2.0, end of day (`feature/atlas-intelligence-tasks`, PR 61 still a draft): Settings › Intelligence,
+  six fictional site families with a held-out split, batches with one review page, Library uploads, kept downloads, a
+  research loop for Atlas models, one LoRA training run. Measured with the real model on 63 tasks: 31.7% succeed
+  unchanged, 47.6% with the adapter, held-out templates 2 and 4 of 21; no unapproved send in any run. Accuracy gates
+  not met. Tests 508. Read `EVAL_REPORT.md` and `ATLAS_2_PROGRESS.md` ("Blockers") before merging: migration 0027.

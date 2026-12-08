@@ -7,7 +7,7 @@ import { uploadDocument } from "../src/domain/documents";
 import { claimTask, controlTask, createTask, createTaskBatch, decideApproval, runTask } from "../src/tasks/agent";
 import { createBench } from "../../../ml/atlasbench/server.mjs";
 import { makeTask, validate } from "../../../ml/atlasbench/tasks.mjs";
-import { expert } from "../../../ml/train/expert.mts";
+import { expert } from "../../../ml/train/expert";
 
 let sql: Sql, ws: string, base: string;
 const bench = createBench({ slowMs: 20 });

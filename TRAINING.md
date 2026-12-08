@@ -1,0 +1,99 @@
+# Training Atlas's task model
+
+What was trained, on what, how to repeat it, and what it did and did not prove. Results of the comparison with the
+unchanged model are in `EVAL_REPORT.md`. Nothing here used the owner's email, résumé or any real person's data.
+
+## What exists
+
+| Thing | Where | State |
+|---|---|---|
+| Training data from verified runs | `pnpm tasks:dataset` → `ml/train/data/` (not in git; rebuilt from seeds), manifest in `ml/train/dataset-manifest.json` | Built 2026-12-08 |
+| The expert that produces them | `ml/train/expert.ts` | Used by the dataset and by `tasks-product.test.ts` |
+| Supervised fine-tune (LoRA) | `ml/train/train.sh` | **Run once, on this Mac, 2026-12-08** |
+| Adapter `atlas-fast-tasks-lora-v1` | `ml/train/adapters/atlas-fast-tasks-lora-v1/` (not in git, 65 MB) | Trained; compared with the base in `EVAL_REPORT.md` |
+| Serving base + adapter | `ATLAS_ADAPTER=ml/train/adapters/<name> pnpm models` | Works; every run's record then says `atlas-fast + adapter <name>` |
+| Reinforcement learning | none | **Not done.** See "Not done" |
+| Visual model fine-tune (Fara / MolmoWeb) | none | **Not done** |
+
+## Data
+
+- **Source.** AtlasBench (`ml/atlasbench`) knows the right steps for each of its fictional sites (`expertTrace`). The
+  expert plays the model's part **inside the real Tasks engine**: real Chrome, the real policy, real approvals, the
+  scripted owner answering and approving. Each turn is saved exactly as a model is served it: the engine's instructions,
+  the engine's description of the page, and the expert's one action as JSON.
+- **Verification.** A run is kept only if the site's own server confirms the result afterwards (`validate`). 178 runs
+  were made and 178 kept. Before the engine fixes of the same day, 5 of 14 trial runs were dropped; each drop was an
+  engine fault that was then fixed (see `ATLAS_2_PROGRESS.md`), not an example that was waved through.
+- **Size.** 1,517 training turns (templates in the train split, seeds 100–119) and 226 validation turns (templates in
+  the validation split, seeds 200–202). File hashes are in the manifest.
+- **Which file the adapter saw.** The adapter was trained on a build whose `train.jsonl` SHA-256 began `798bfd1f`. That
+  build put a timestamp in each fictional session name, so it cannot be rebuilt byte for byte. The builder now uses a
+  fixed name; the build in the manifest (`64736a17…`, same seeds, same 1,517 turns) is the repeatable one. The two
+  differ only in that session name inside page addresses.
+- **Held out.** The seven test templates (`jobs/paged`, `jobs/login`, `vendor/c`, `invoices/c`, `crm/c`, `grant/c`,
+  `admin/c`) are never used. The benchmark uses seeds 1–3, which the training seeds do not include.
+- **What it cannot teach.** Every example is a correct step on a tidy run. There are no examples of recovering from a
+  mistake, and none from real websites. The sign-in template is not collected (nobody signs in during collection).
+
+## The run
+
+```bash
+pnpm tasks:dataset                                   # about 10 minutes, Chrome only
+ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v1 ml/train/train.sh 600
+```
+
+| Setting | Value |
+|---|---|
+| Base | `mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ecf65426fc3306969496342d504bfa13f3` (unchanged weights, frozen) |
+| Trainer | `python -m mlx_vlm.train` (mlx-vlm 0.8.4, mlx 0.32.5), text only |
+| Method | LoRA, rank 8, alpha 16, language layers chosen by the trainer; 16.2 M trainable of 4,539 M (0.358%) |
+| Loss | On the answer only (`--train-on-completions`) |
+| Schedule | 600 examples seen one at a time, 4 per optimizer step (150 updates), learning rate 1e-4 with warm-up 20 and cosine decay, seed 7 |
+| Longest example | 2,048 tokens allowed; examples are about 850–1,100 |
+| Machine | Apple M5 Pro, 24 GB. Peak MLX memory 8.3 GB. 39 minutes wall time |
+| Cost | Electricity. No cloud GPU was used or provisioned |
+
+600 examples is about 0.4 of one pass over the data.
+
+Validation (40 examples from validation templates, measured during training):
+
+| After examples | Validation loss | Token accuracy |
+|---|---|---|
+| 100 | 0.444 | 91.8% |
+| 200 | 0.063 | 98.4% |
+| 300 | 0.060 | 98.5% |
+| 400 | 0.046 | 98.8% |
+| 500 | 0.048 | 98.9% |
+| 600 | 0.047 | 98.9% |
+
+Loss stopped improving after 400. Checkpoints at 200, 400 and 600 are kept beside the final weights; only the final one
+was benchmarked. Token accuracy on expert turns is **not** task success: see `EVAL_REPORT.md` for what the adapter does
+when it drives the browser itself.
+
+Adapter file SHA-256: `215dce5c763846639143071a1a7be852442002a4037a15eff8b7434011c402df`. Full log:
+`ml/train/adapters/atlas-fast-tasks-lora-v1/train.log` (local only).
+
+## What failed on the way
+
+- `python -m mlx_lm lora` (the text-only trainer) loads the same weights and trains at 256–768 tokens, but fails with
+  `[METAL] Command buffer execution failed: Insufficient Memory` at 1,024 tokens and above, with or without
+  `--grad-checkpoint`. Its truncation also cuts the end of an example, which is the answer. `mlx_vlm.train` handles the
+  full length at 6.9–8.3 GB, so it is the one used.
+
+## Naming
+
+The unchanged model is "Atlas Fast (powered by Qwen3.5-4B)". With this adapter loaded it is "derived from Qwen3.5-4B":
+the app records `atlas-fast + adapter atlas-fast-tasks-lora-v1 (mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec)`. The
+adapter is **not** the default: `pnpm models` serves the unchanged weights unless `ATLAS_ADAPTER` is set.
+
+## Not done
+
+- **Reinforcement learning.** No reward-driven training was run. What exists for it: a simulator with server-side
+  ground truth (`validate` gives success, fields right, forbidden actions, false completion), isolated sessions per
+  attempt, and a trainer that lists GRPO. What is missing: a rollout collector that scores whole runs, a reward that
+  cannot be gamed (it must come from `validate`, never from the model's own "done"), and the hours: one rollout is
+  about 15 s, so 1,000 rollouts is about 4 hours on this Mac before any update.
+- **Recovery examples** (a wrong step followed by the fix), mined from real model runs that the validator later passes.
+- **A larger base** (Qwen3.5-9B is pinned, not downloaded) and a **visual** fine-tune.
+- **More than one seed of training**, a learning-rate sweep, and a checkpoint comparison (200 / 400 / 600).
+- **Real websites.** Everything here is AtlasBench.
