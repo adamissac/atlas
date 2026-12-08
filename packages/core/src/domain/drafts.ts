@@ -263,7 +263,9 @@ export async function rejectDraft(sql: Sql, workspaceId: string, userId: string,
  */
 export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: string, v: { subject: string; body: string; generatedBy: "ai" | "user"; validation: Validation; rationale?: string; promptVersion?: number;
   /** The version this one was made from. If the email has moved on since (another edit or rewrite), nothing is saved. */
-  baseVersion?: number }) {
+  baseVersion?: number;
+  /** The files this version carries, as document versions in this workspace. Left out, the current version's files stay. */
+  attachmentVersionIds?: string[] }) {
   return sql.begin(async (tx) => {
     const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
     if (!d) throw new Error("Draft not found");
@@ -271,7 +273,13 @@ export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: st
     if (!["pending_approval", "approved", "rejected", "failed"].includes(d.status)) throw new Error(`Cannot edit a draft that is ${d.status}.`);
     const [cur] = await tx`select * from draft_versions where draft_id = ${draftId} and version = ${d.current_version}`;
     await assertOutreachAllowed(tx, { workspaceId, projectId: d.project_id, email: cur.to_email, contactId: d.contact_id });
-    const atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
+    let atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
+    if (v.attachmentVersionIds) {
+      const ids = [...new Set(v.attachmentVersionIds)];
+      atts = await tx`select dv.id as document_version_id, dv.filename, dv.mime_type, dv.sha256 from document_versions dv join documents doc on doc.id = dv.document_id
+        where dv.id = any(${ids}::uuid[]) and doc.workspace_id = ${workspaceId}`;
+      if (atts.length !== ids.length) throw new Error("One of those files isn't in your Library any more.");
+    }
     const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256), attachmentNames: atts.map((a) => a.filename) });
     const next = d.current_version + 1;
     // The new text's evidence, worked out again: a claim the rewrite or edit dropped is no longer listed, one it added is.

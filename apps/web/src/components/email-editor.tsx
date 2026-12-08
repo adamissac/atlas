@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 import { Check, Paperclip, Sparkles, X } from "lucide-react";
 import type { ActionState } from "@/app/actions";
-import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, saveProviderDraftAction, sendDraftAction } from "@/app/actions";
+import { approveDraftAction, editDraftAction, regenerateDraftAction, rejectDraftAction, saveProviderDraftAction, sendDraftAction, setAttachmentsAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "./action-form";
 import { Button, cn, Input, Notice } from "./ui";
 
@@ -19,7 +19,9 @@ export type EditorProps = {
   to: string;
   subject: string;
   body: string;
-  attachments: { id: string; filename: string }[];
+  attachments: { id: string; filename: string; documentId?: string | null }[];
+  /** Library files that can be attached instead (the newest version of each). */
+  library?: { id: string; title: string; filename: string }[];
   /** The email can still change (not sent, sending, rejected or replaced). */
   editable: boolean;
   approved: boolean;
@@ -119,13 +121,31 @@ export function EmailEditor(p: EditorProps) {
       </form>
 
       <div className="space-y-3 px-4 pt-2 pb-4 md:px-5">
-        {p.attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2">
+        {(p.attachments.length > 0 || (p.editable && !dirty && !!p.library?.length)) && (
+          <div className="flex flex-wrap items-center gap-2">
             {p.attachments.map((a) => (
               <a key={a.id} href={`/api/files/${a.id}?inline=1`} target="_blank" className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs hover:border-accent">
                 <Paperclip size={12} /> {a.filename}
               </a>
             ))}
+            {p.editable && !dirty && !!p.library?.length && (
+              <details className="w-full text-xs">
+                <summary className="cursor-pointer text-muted hover:text-fg">{p.attachments.length ? "Change attachments" : "Attach a file"}</summary>
+                <ActionForm action={setAttachmentsAction} hidden={{ draftId: p.draftId, version: base.version }} className="mt-2 space-y-2">
+                  <fieldset className="space-y-1">
+                    <legend className="sr-only">Files to attach</legend>
+                    {p.library.map((f) => (
+                      <label key={f.id} className="flex items-center gap-2">
+                        <input type="checkbox" name="doc" value={f.id} defaultChecked={p.attachments.some((a) => a.documentId === f.id)} className="size-4 accent-[var(--accent)]" />
+                        <span>{f.title}{f.filename !== f.title && <span className="text-muted"> · {f.filename}</span>}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <p className="text-muted">The newest version of each file is attached. It counts as a change: checked again and needs your OK.</p>
+                  <Submit variant="secondary">Use these files</Submit>
+                </ActionForm>
+              </details>
+            )}
           </div>
         )}
 

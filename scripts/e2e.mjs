@@ -139,10 +139,20 @@ async function main() {
   await main.getByText(/Version history · 3 versions/).first().waitFor();
   ok(!(await main.getByLabel("Email body").inputValue()).includes("I built a small robot arm"), "going back should bring the first version's text");
   ok(await main.getByRole("button", { name: /^Approve( for later)?$/ }).isVisible(), "a restored version must need approval again");
+  // Attach a Library file from the editor: a new version that carries it and needs approval again.
+  const up = await page.request.post(`${URL_}/api/upload`, { multipart: { file: { name: "e2e-portfolio.txt", mimeType: "text/plain", buffer: Buffer.from("A fictional portfolio for the e2e run.") } } });
+  ok(up.ok(), `uploading a Library file should work (${up.status()})`);
+  await page.reload();
+  await main.locator("summary", { hasText: /^(Attach a file|Change attachments)$/ }).first().click();
+  await main.getByRole("checkbox", { name: /e2e-portfolio/ }).check();
+  await main.getByRole("button", { name: "Use these files" }).click();
+  await main.getByText(/Version history · 4 versions/).first().waitFor();
+  await main.getByRole("link", { name: /e2e-portfolio\.txt/ }).first().waitFor();
+  ok(await main.getByRole("button", { name: /^Approve( for later)?$/ }).isVisible(), "changing the attachments must need approval again");
 
   say("reject a third email with a reason: Atlas asks before making it a rule");
   await main.locator("table tbody tr a").nth(2).click();
-  await main.getByText(/Version history · 3 versions/).first().waitFor({ state: "detached" });
+  await main.getByText(/Version history · 4 versions/).first().waitFor({ state: "detached" });
   await main.locator("summary", { hasText: /^Skip…$/ }).click();
   await main.locator('input[name="reason"]').fill("too formal and far too long");
   await main.getByRole("button", { name: "Skip this email", exact: true }).click();

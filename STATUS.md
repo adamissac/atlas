@@ -257,3 +257,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
   the real rule: spending never passes the budget.
 - 2026-12-08 · Emails: "Go back to this version" in Version history (a new version, checked, needs your OK). Fixed the
   editor treating a version it didn't make (a rewrite, going back) as your unsaved edit.
+- 2026-12-08 · Emails: change attachments from the editor (Library files, a new version, needs your OK). File-usage
+  dropdowns got accessible names. Tests 367.

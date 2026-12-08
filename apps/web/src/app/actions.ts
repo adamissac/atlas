@@ -362,13 +362,13 @@ export async function rejectDraftAction(_: ActionState, fd: FormData) {
   });
 }
 /** The checks an email gets when the owner changes it, so an edit and a restored version are judged the same way. */
-async function checkOwnerEdit(workspaceId: string, d: Awaited<ReturnType<typeof core.getDraft>>, subject: string, body: string) {
-  const problems = await core.verifyAttachments(db(), d.attachments);
+async function checkOwnerEdit(workspaceId: string, d: Awaited<ReturnType<typeof core.getDraft>>, subject: string, body: string, attachments: { document_version_id: string }[] = d.attachments as never) {
+  const problems = await core.verifyAttachments(db(), attachments);
   const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
   const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
   return core.validateDraftContent({
     to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
-    requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
+    requiredAttachmentCount: attachments.length, attachedCount: attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
     targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
     neverMention: (await core.retrieveMemory(db(), workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
     duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
@@ -397,6 +397,26 @@ export async function restoreVersionAction(_: ActionState, fd: FormData) {
     const version = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject: from.subject, body: from.body_text, generatedBy: "user", validation, baseVersion: Number(s(fd, "version")) || undefined });
     await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "draft.version_restored", entity: "email_draft", entityId: d.draft.id, metadata: { from: from.version, to: version } });
     return done(`Back to version ${from.version}'s text, saved as version ${version}. ${validation.passed ? "It needs your OK again" : "Something in it needs fixing before it can be approved (see the checks)"}`);
+  });
+}
+/**
+ * Change which files an email carries, from Library. The newest version of each chosen file is attached. Like any
+ * change, it makes a new version that is checked again and needs the owner's OK; refused if the email moved on.
+ */
+export async function setAttachmentsAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
+    const docs = fd.getAll("doc").map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+    const files = docs.length ? await db()`select v.id as document_version_id, v.filename from documents doc join document_versions v on v.document_id = doc.id and v.version = doc.current_version
+      where doc.workspace_id = ${ctx.workspaceId} and doc.id = any(${docs}::uuid[])` : [];
+    if (files.length !== docs.length) throw new Error("One of those files isn't in your Library any more.");
+    const before = new Set(d.attachments.map((a) => a.document_version_id));
+    if (files.length === before.size && files.every((f) => before.has(f.document_version_id))) return done("No change to the attachments");
+    const validation = await checkOwnerEdit(ctx.workspaceId, d, d.current.subject, d.current.body_text, files as never);
+    const version = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject: d.current.subject, body: d.current.body_text, generatedBy: "user", validation,
+      baseVersion: Number(s(fd, "version")) || undefined, attachmentVersionIds: files.map((f) => f.document_version_id) });
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "draft.attachments_changed", entity: "email_draft", entityId: d.draft.id, metadata: { version, files: files.map((f) => f.filename) } });
+    return done(`${files.length ? `Attached: ${files.map((f) => f.filename).join(", ")}` : "No attachments now"}. Saved as version ${version}; it needs your OK again`);
   });
 }
 export async function regenerateDraftAction(_: ActionState, fd: FormData) {

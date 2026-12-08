@@ -616,3 +616,29 @@ describe("F13 Ask Atlas: Stop, and what 'Looking at' names", () => {
     expect(await describeContext(sql, ws, { draftId: "00000000-0000-0000-0000-000000000000" })).toBeNull();
   });
 });
+
+describe("changing an email's attachments", () => {
+  it("makes a new version carrying exactly the chosen files, with a new hash, needing approval again; another workspace's file is refused", async () => {
+    const p = await createProjectFromBrief(sql, ws, user, "email robotics profs about attachments");
+    await clearJobs();
+    const { contactId } = await upsertContact(sql, ws, { fullName: "Ari Fictional", organization: "Fictional University", email: "ari@fictional.test", emailVerified: true } as never);
+    await linkProjectContact(sql, p, contactId, { status: "qualified" });
+    const ok: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to: "ari@fictional.test", subject: "Hello", body: "A fictional body.", attachments: [], validation: ok, generatedBy: "ai" });
+    const doc = await uploadDocument(sql, { workspaceId: ws, filename: "portfolio.txt", data: Buffer.from("a fictional portfolio") });
+    const [dv] = await sql`select id from document_versions where document_id = ${doc.documentId}`;
+    const before = (await sql`select content_hash from draft_versions where draft_id = ${draftId} and version = 1`)[0].content_hash;
+    const v = await addDraftVersion(sql, ws, draftId, { subject: "Hello", body: "A fictional body.", generatedBy: "user", validation: ok, baseVersion: 1, attachmentVersionIds: [dv.id] });
+    expect(v).toBe(2);
+    const [nv] = await sql`select id, content_hash from draft_versions where draft_id = ${draftId} and version = 2`;
+    expect(nv.content_hash).not.toBe(before);
+    expect((await sql`select filename from draft_attachments where draft_version_id = ${nv.id}`).map((a) => a.filename)).toEqual(["portfolio.txt"]);
+    expect((await sql`select status from email_drafts where id = ${draftId}`)[0].status).toBe("pending_approval");
+    // A file from someone else's workspace can't be attached, and nothing is saved.
+    const [otherWs] = await sql`insert into workspaces (name) values ('Someone else') returning id`;
+    const theirs = await uploadDocument(sql, { workspaceId: otherWs.id, filename: "theirs.txt", data: Buffer.from("not yours") });
+    const [tv] = await sql`select id from document_versions where document_id = ${theirs.documentId}`;
+    await expect(addDraftVersion(sql, ws, draftId, { subject: "Hello", body: "A fictional body.", generatedBy: "user", validation: ok, baseVersion: 2, attachmentVersionIds: [tv.id] })).rejects.toThrow(/isn't in your Library/);
+    expect((await sql`select current_version from email_drafts where id = ${draftId}`)[0].current_version).toBe(2);
+  });
+});
