@@ -17,6 +17,7 @@ export * from "./domain/profile";
 export * from "./domain/memory";
 export * from "./domain/reminders";
 export * from "./domain/quality";
+export * from "./domain/keep";
 export * from "./domain/email-rubric";
 export * from "./domain/interpret";
 export * from "./domain/contacts";

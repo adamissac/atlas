@@ -4,13 +4,14 @@ import { startDueMonitors } from "./monitor";
 import { getProvider, noProjectProviderId } from "../ai/registry";
 import { projectScope, runAI } from "../ai/gate";
 import { EmailSchemaJson, EmailZ } from "../ai/schemas";
-import { addDraftVersion, createDraft, type DraftKind, getDraft, StaleVersionError, validateDraftContent } from "../domain/drafts";
+import { addDraftVersion, createDraft, type DraftKind, getDraft, StaleVersionError, validateDraftContent, type Validation } from "../domain/drafts";
 import { autoSendIfOn } from "./autosend";
 import { rescueBounce } from "./bounce";
 import { verifyAttachments } from "../domain/documents";
 import { emitEvent, notify } from "../domain/events";
 import { processOutbox, retireMailboxDrafts } from "../domain/outbox";
-import { assembleContext, emailGuide, resolveSignature, SECURITY_POLICY, signOff, standaloneContext } from "../domain/prompt";
+import { assembleContext, emailGuide, resolveSignature, SECURITY_POLICY, signOff, standaloneContext, stripSignOff } from "../domain/prompt";
+import { keptParagraphs, restoreKept } from "../domain/keep";
 import { exclusionsIn } from "../domain/quality";
 import { getAgentProfileContext } from "../domain/profile";
 import { getProject } from "../domain/projects";
@@ -149,27 +150,35 @@ Supporting sources:
 ${claims.map((c) => `- ${c.claim} (${c.source_url})`).join("\n")}`;
   const sig = sigNow;
   const own = current.generated_by === "user" ? [current.body_text] : [];
+  // What they said to leave alone stays word for word, whatever the model did (see domain/keep.ts).
+  const kept = keptParagraphs(instructions ?? "");
+  const keep = (written: string) => restoreKept(stripSignOff(current.body_text, sig), stripSignOff(written, sig), kept);
+  const withKept = (v: Validation, k: ReturnType<typeof keep>): Validation => (k.check ? { ...v, checks: [...v.checks, k.check] } : v);
   let email, validation, promptVersion: number | undefined;
   if (draft.project_id) {
     const g = await generateEmail(sql, workspaceId, draft.project_id, task, deps, draft.kind);
     email = g.email; promptVersion = g.ctx.promptVersion;
-    const body = signOff(email.body, sig, { kind: draft.kind });
+    const k = keep(email.body);
+    const body = signOff(k.body, sig, { kind: draft.kind });
     validation = validateDraftContent({
       to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
       attachmentProblems: await verifyAttachments(sql, attachments), referenceTitles: [], targetLength: g.ctx.project.email_config.target_length, kind: draft.kind, neverMention: [...g.ctx.used.never, ...exclusionsIn(instructions)],
       lengthIsUsersCall: !!instructions, senderFacts: draft.kind === "initial" ? email.profile_facts_used : undefined, knownAboutUser: [...g.ctx.used.facts, ...g.ctx.used.documents, sig, ...own], researchSources: claims.map((c) => c.claim),
     });
+    validation = withKept(validation, k);
     email = { ...email, body };
   } else {
     const g = await generateStandaloneEmail(sql, workspaceId, task, deps, draft.kind, draft.reply_to_thread_id);
     email = g.email;
-    const body = signOff(email.body, sig, { kind: draft.kind });
+    const k = keep(email.body);
+    const body = signOff(k.body, sig, { kind: draft.kind });
     validation = validateDraftContent({
       to: current.to_email, subject: email.subject, body, verifiedEmails: [current.to_email], requiredAttachmentCount: attachments.length, attachedCount: attachments.length,
       attachmentProblems: await verifyAttachments(sql, attachments), referenceTitles: [], targetLength: "20-400 words", kind: draft.kind, neverMention: [...g.ctx.used.never, ...exclusionsIn(instructions)],
       // The user's own words (this request, and what they asked for when the email was first written) count as their record.
       lengthIsUsersCall: true, knownAboutUser: draft.kind === "reply" ? undefined : [...g.ctx.used.facts, sig, ...own, instructions, ...versions.map((x) => x.rationale ?? "")],
     });
+    validation = withKept(validation, k);
     email = { ...email, body };
   }
   const body = email.body;
