@@ -16,7 +16,10 @@ export type FollowDraft = {
 };
 export type ProjectFollow = {
   id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean;
-  searches: number; results: number; steps: FollowStep[]; drafts: FollowDraft[]; sent: number; waiting: number;
+  /** Counted for the latest run only (searches made, new things found), so they are never mixed with project totals. */
+  searches: number; foundThisRun: number;
+  /** Project totals: everything found, emails waiting for you (and how many of those need fixing first), emails sent. */
+  results: number; steps: FollowStep[]; drafts: FollowDraft[]; sent: number; waiting: number; needsFixing: number;
 };
 
 const NOISY = new Set(["ai.usage", "agent.retry", "agent.message", "agent.reasoning"]);
@@ -25,7 +28,7 @@ const NOISY = new Set(["ai.usage", "agent.retry", "agent.message", "agent.reason
 export async function followProject(sql: Sql, workspaceId: string, projectId: string): Promise<ProjectFollow | null> {
   const [p] = await sql`select id, title, status, understanding from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
   if (!p) return null;
-  const [run] = await sql`select id, status from ai_runs where project_id = ${projectId} and workspace_id = ${workspaceId} order by created_at desc limit 1`;
+  const [run] = await sql`select id, status, created_at from ai_runs where project_id = ${projectId} and workspace_id = ${workspaceId} order by created_at desc limit 1`;
   const reading = !run && (await sql`select 1 from workflow_jobs where project_id = ${projectId} and type = 'project.interpret' and status in ('queued', 'running') limit 1`).length > 0;
   const events = await sql`select type, severity, message, created_at from agent_events
     where workspace_id = ${workspaceId} and project_id = ${projectId} ${run ? sql`and (run_id = ${run.id} or run_id is null)` : sql``}
@@ -37,7 +40,9 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
   const [c] = await sql`select
       (select count(*)::int from agent_events where workspace_id = ${workspaceId} and project_id = ${projectId} and type = 'tool.web_search' ${run ? sql`and run_id = ${run.id}` : sql``}) as searches,
       (select count(*)::int from research_items where project_id = ${projectId} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity')) +
-      (select count(*)::int from project_contacts where project_id = ${projectId}) as results`;
+      (select count(*)::int from project_contacts where project_id = ${projectId}) as results,
+      ${run ? sql`(select count(*)::int from research_items where project_id = ${projectId} and workspace_id = ${workspaceId} and kind in ('finding', 'opportunity') and created_at >= ${run.created_at}) +
+      (select count(*)::int from project_contacts where project_id = ${projectId} and created_at >= ${run.created_at})` : sql`0`} as found_this_run`;
   const drafts = await sql`select d.id, d.current_version as version, d.status, v.to_email, c.full_name, v.subject, v.body_text, v.validation,
       (select a.email from email_accounts a where a.workspace_id = d.workspace_id and a.status = 'connected'
         and a.id = coalesce((select t.account_id from email_threads t where t.id = d.reply_to_thread_id), nullif(p.email_config->>'account_id', '')::uuid)) as from_email,
@@ -45,12 +50,13 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
     from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version join projects p on p.id = d.project_id left join contacts c on c.id = d.contact_id
     where d.project_id = ${projectId} and d.workspace_id = ${workspaceId} and d.status in ('pending_approval', 'approved', 'queued', 'sending')
     order by d.created_at limit 10`;
-  const [o] = await sql`select count(*) filter (where d.status = 'sent')::int as sent, count(*) filter (where d.status in ('pending_approval', 'approved'))::int as waiting
-    from email_drafts d where d.project_id = ${projectId} and d.workspace_id = ${workspaceId}`;
+  const [o] = await sql`select count(*) filter (where d.status = 'sent')::int as sent, count(*) filter (where d.status in ('pending_approval', 'approved'))::int as waiting,
+      count(*) filter (where d.status = 'pending_approval' and not coalesce((v.validation->>'passed')::boolean, false))::int as needs_fixing
+    from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.project_id = ${projectId} and d.workspace_id = ${workspaceId}`;
   const u = (p.understanding ?? {}) as { question?: string | null };
   return {
     id: p.id, title: p.title, status: p.status, running: run?.status === "running" || run?.status === "queued" || reading, question: u.question ?? null, reading,
-    searches: Number(c.searches), results: Number(c.results), steps,
+    searches: Number(c.searches), foundThisRun: Number(c.found_this_run), results: Number(c.results), steps,
     drafts: drafts.map((d) => {
       const v = checkState(d.validation);
       return {
@@ -58,7 +64,7 @@ export async function followProject(sql: Sql, workspaceId: string, projectId: st
         passed: v.passed, checked: v.checked, problems: v.problems, from: d.from_email ?? null, attachments: d.files ?? [],
       };
     }),
-    sent: o.sent, waiting: o.waiting,
+    sent: o.sent, waiting: o.waiting, needsFixing: o.needs_fixing,
   };
 }
 

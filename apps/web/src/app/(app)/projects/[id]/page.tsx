@@ -118,7 +118,9 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
   const next: { tone: Tone; text: string; href?: string; go?: string; detail?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
-    : counts.pending ? { tone: "accent", text: `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} ready for you to read and send`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
+    : counts.pending ? { tone: "accent", text: follow?.needsFixing
+        ? `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} waiting for you; ${follow.needsFixing === counts.pending ? (counts.pending === 1 ? "it needs" : "they need") : `${follow.needsFixing} ${follow.needsFixing === 1 ? "needs" : "need"}`} fixing before ${follow.needsFixing === 1 ? "it can" : "they can"} go`
+        : `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} ready for you to read and send`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : u?.start_when_ready && !run ? { tone: "ok", text: u.question ? "Answer the question below and Atlas starts" : "Starts by itself as soon as Atlas has read your request" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
@@ -145,10 +147,10 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
           {next.href && <ButtonLink href={next.tone === "accent" && ready[0] ? `/approvals?draft=${ready[0].id}` : next.href} variant={next.tone === "accent" ? "primary" : "secondary"}>{next.tone === "accent" ? "Review emails" : next.go}</ButtonLink>}
         </div>
         {next.detail && <p className="pl-5 text-xs text-muted">{next.detail}</p>}
-        {/* What it is doing, in real numbers: searches made, things found, emails written and sent. Opens to the real steps. */}
+        {/* What it is doing, in real numbers: this run's searches and new finds, then the project's emails waiting and sent. Opens to the real steps. */}
         {follow && (run || follow.steps.length > 0) && (
           <Steps live={!!running} steps={follow.steps}
-            title={<span>{running ? "Working… " : "Last run: "}<span className="text-muted">{follow.searches} web {follow.searches === 1 ? "search" : "searches"} · {follow.results} found{outreach ? ` · ${follow.waiting} ${follow.waiting === 1 ? "email" : "emails"} waiting for you · ${follow.sent} sent` : ""}</span></span>} />
+            title={<span>{running ? "Working… " : "Last run: "}<span className="text-muted">{follow.searches} web {follow.searches === 1 ? "search" : "searches"}, {follow.foundThisRun} new{outreach ? ` · ${follow.waiting} ${follow.waiting === 1 ? "email" : "emails"} waiting for you${follow.needsFixing ? ` (${follow.needsFixing} ${follow.needsFixing === 1 ? "needs" : "need"} fixing)` : ""} · ${follow.sent} sent in all` : ` · ${follow.results} in all`}</span></span>} />
         )}
       </Card>
 

@@ -207,3 +207,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · F17 (empty/loading/error states): a stopped run reads as what it was (goal reached, nothing left, a limit,
   usage limit, reconnect, paused, a real error) with one fitting action and no raw error text; badges say "Nothing more
   found" etc. instead of "Paused"; empty People/Findings lists say why they're empty. No migration. Tests 330, e2e pass.
+- 2026-12-08 · B17 (progress counts): the goal counts a waiting email only if it passed its checks (approved or sent
+  always count); a writer's fixable mistake gets one bounded rewrite, then the email is kept as "needs fixing", not done,
+  and named in what fell short; the run line no longer mixes this run's searches with all-time finds. No migration.
+  Tests 335, e2e and smoke pass.

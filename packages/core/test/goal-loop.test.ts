@@ -7,7 +7,8 @@ import { connectSimulatedAccount } from "../src/email/accounts";
 import { startProject, pauseProject } from "../src/workflow/runs";
 import { handleJob } from "../src/workflow/handlers";
 import { RetryLater, type Job } from "../src/workflow/queue";
-import { MAX_CANDIDATE_ATTEMPTS, type Verifier } from "../src/workflow/goal-loop";
+import { MAX_CANDIDATE_ATTEMPTS, repairable, type Verifier } from "../src/workflow/goal-loop";
+import { followProject } from "../src/workflow/follow";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../src/ai/types";
 import { BudgetExceededError } from "../src/ai/gate";
 import { createDraft, type Validation } from "../src/domain/drafts";
@@ -33,6 +34,8 @@ class Scripted implements AIProvider {
   readonly id = "simulated" as const;
   research: unknown[] = [];
   emailFailures = 0;
+  /** Bodies the writer returns, in order, before falling back to the default one. */
+  bodies: string[] = [];
   searches = 1; // web searches each research turn reports; 0 = the model had no web search
   calls: { schema: string; input: string }[] = [];
   getCapabilities() { return { persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true, usageReporting: "none" as const, costReporting: "none" as const, subscriptionBased: false, unsupported: [] }; }
@@ -43,7 +46,7 @@ class Scripted implements AIProvider {
     if (req.schemaName === "research_candidates") output = this.research.shift() ?? { search_summary: "nothing", exhausted: true, sources_to_explore: [], candidates: [] };
     else if (req.schemaName === "personalized_email") {
       if (this.emailFailures-- > 0) throw new AIProviderError("model returned garbage", "other");
-      output = { subject: "Undergraduate research question", body: "Dear Professor, I have a question about your research area. ".repeat(6), personalization_points: [], profile_facts_used: [], rationale: "r" };
+      output = { subject: "Undergraduate research question", body: this.bodies.shift() ?? "Dear Professor, I have a question about your research area. ".repeat(6), personalization_points: [], profile_facts_used: [], rationale: "r" };
     } else output = { reply: "ok", suggested_permanent_change: null };
     return { output, rawText: "", sessionId: null, model: "scripted", usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 0, reasoning_tokens: 0 }, usageSource: "provider_reported", toolCalls: req.schemaName === "research_candidates" ? this.searches : 0, durationMs: 1 };
   }
@@ -231,6 +234,87 @@ describe("P0-2 the goal is the emails asked for, not people found", () => {
     await runStep(p, ai);
     const r = await run(p);
     expect([r.status, r.stop_reason]).toEqual(["completed", "Goal reached: 1 email written."]);
+  });
+});
+
+describe("B17 an email that fails its checks is not counted as done", () => {
+  const placeholder = "Dear Professor, I am [Your Name] and I have a question about your research area. ".repeat(5);
+
+  it("a fixable failure gets exactly one rewrite with the problem named; the fixed email counts", async () => {
+    const p = await newProject({ max_qualified_total: 1 });
+    const ai = new Scripted();
+    ai.bodies.push(placeholder);
+    ai.research.push(research([cand("Repair Ok", "Georgia Institute of Technology", "repairok@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    expect(ai.count("personalized_email")).toBe(2);
+    expect(ai.calls.filter((c) => c.schema === "personalized_email")[1].input).toMatch(/FAILED THESE CHECKS[\s\S]*Placeholders/);
+    const [d] = await sql`select v.validation from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.project_id = ${p}`;
+    expect(d.validation.passed).toBe(true);
+    const [c] = await sql`select stage, payload->>'needs_correction' as nc, last_error from project_candidates where project_id = ${p}`;
+    expect([c.stage, c.nc, c.last_error]).toEqual(["drafted", "false", null]);
+    expect((await run(p)).stop_reason).toBe("Goal reached: 1 email written.");
+  });
+
+  it("still failing after the one rewrite: kept for the owner, marked, not counted, and named in the shortfall", async () => {
+    const p = await newProject({ max_qualified_total: 1, max_steps_per_run: 2 });
+    const ai = new Scripted();
+    ai.bodies.push(placeholder, placeholder);
+    ai.research.push(research([cand("Repair Fail", "Georgia Institute of Technology", "repairfail@gatech.edu")]));
+    await startProject(sql, ws, p);
+    for (let i = 0; i < 4; i++) await runStep(p, ai);
+    expect(ai.count("personalized_email")).toBe(2); // bounded: one rewrite, never a loop
+    const [d] = await sql`select d.status, v.validation from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.project_id = ${p}`;
+    expect([d.status, d.validation.passed]).toEqual(["pending_approval", false]); // kept for the owner to fix; nothing sent
+    const [c] = await sql`select stage, payload->>'needs_correction' as nc, last_error from project_candidates where project_id = ${p}`;
+    expect([c.stage, c.nc]).toEqual(["drafted", "true"]);
+    expect(c.last_error).toMatch(/^Needs correction: .*placeholder/i);
+    const [pc] = await sql`select next_action from project_contacts where project_id = ${p}`;
+    expect(pc.next_action).toMatch(/^Fix the draft: /);
+    const r = await run(p);
+    expect(r.stop_reason).not.toMatch(/Goal reached/); // never "done" on an email that can't go
+    expect(r.stop_reason).toMatch(/0 of 1 emails written\. Of the others found: 1 has an email that needs fixing before it can go/);
+    expect((await sql`select status from projects where id = ${p}`)[0].status).toBe("paused");
+    const f = (await followProject(sql, ws, p))!;
+    expect([f.waiting, f.needsFixing, f.sent]).toEqual([1, 1, 0]);
+  });
+
+  it("an approved email counts even if its checks had warned or failed: the owner decided", async () => {
+    const p = await newProject({ max_qualified_total: 1, max_steps_per_run: 2 });
+    const ai = new Scripted();
+    ai.bodies.push(placeholder, placeholder);
+    ai.research.push(research([cand("Owner Ok", "Georgia Institute of Technology", "ownerok@gatech.edu")], { sources: [{ kind: "institution", name: "MIT", url: null }] }));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await sql`update email_drafts set status = 'approved' where project_id = ${p}`;
+    await runStep(p, ai);
+    expect((await run(p)).stop_reason).toBe("Goal reached: 1 email written.");
+  });
+
+  it("only the writer's own mistakes are sent back for a rewrite", () => {
+    const v: Validation = { passed: false, validated_at: "", checks: [
+      { name: "Recipient", status: "fail", detail: "not verified" }, { name: "Duplicate check", status: "fail", detail: "already emailed" },
+      { name: "Attachments", status: "fail", detail: "missing" }, { name: "Placeholders", status: "fail", detail: "has [X]" },
+      { name: "Facts in the email", status: "fail", detail: "invented award" }, { name: "Tone", status: "warn", detail: "flattery" },
+    ] } as never;
+    expect(repairable(v)).toEqual(["Placeholders: has [X]", "Facts in the email: invented award"]);
+  });
+
+  it("the run line counts this run's finds, separate from the project's totals", async () => {
+    const p = await newProject({ max_qualified_total: 5, max_steps_per_run: 1 });
+    const ai = new Scripted();
+    ai.research.push(research([cand("Count One", "Georgia Institute of Technology", "countone@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    const before = (await followProject(sql, ws, p))!;
+    expect([before.foundThisRun, before.results]).toEqual([1, 1]);
+    // An earlier run's finds stay in the totals but are not this run's.
+    await sql`update project_contacts set created_at = now() - interval '1 day' where project_id = ${p}`;
+    await sql`update ai_runs set created_at = now() - interval '1 hour' where project_id = ${p}`;
+    const later = (await followProject(sql, ws, p))!;
+    expect([later.foundThisRun, later.results]).toEqual([0, 1]);
   });
 });
 
