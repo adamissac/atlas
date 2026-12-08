@@ -219,3 +219,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   "never mention" list (a search-safe context); an email's evidence is the claims it actually uses, worked out again on
   every rewrite or edit. B07 privacy traced through every model input: already central since P0-7. Tests 343, e2e pass
   (one e2e step now waits for the Home box to be ready).
+- 2026-12-08 · B04 (part): people already emailed are caught when found (address, or name at the same organization) and
+  skip page checks, paper checks and drafting; the research prompt lists first the people already emailed at the
+  organization being searched. Two-stage research (cheap "who" pass, papers only for qualified people) waits for a
+  real-model run. Tests 344, e2e pass.
