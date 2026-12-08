@@ -180,7 +180,18 @@ async function main() {
   const panel = page.getByRole("complementary", { name: "Ask Atlas" });
   await page.waitForTimeout(1500); // the panel reopens by itself if it was open before the page load; give it that moment
   if (!(await panel.isVisible())) await page.keyboard.press("Meta+j");
-  await panel.getByText("this email").first().waitFor();
+  // F13: it names the exact email and version, not just "this email".
+  await panel.getByText(/Looking at: .*(Email|Follow-up|Reply) to .+, version \d+/).first().waitFor();
+  const lookingAt = await panel.getByText(/Looking at:/).first().textContent();
+  const [, shownName, shownVersion] = lookingAt.match(/to (.+), version (\d+)/);
+  ok((await main.innerText()).includes(shownName), `Ask Atlas names ${shownName}, who should be the email on screen`);
+  ok(q(`select count(*) from email_drafts d left join contacts k on k.id = d.contact_id where coalesce(k.full_name, d.recipient_email_normalized) = '${shownName.replace(/'/g, "''")}' and d.current_version = ${Number(shownVersion)}`) !== "0", `the version Ask Atlas names (${shownVersion}) should be that email's current one`);
+  // F13: what was typed and not sent is still there after closing and reopening.
+  await panel.getByLabel("Message Atlas").fill("half a thought about this email");
+  await panel.getByLabel("Close Ask Atlas").click();
+  await page.keyboard.press("Meta+j");
+  ok((await panel.getByLabel("Message Atlas").inputValue()) === "half a thought about this email", "unsent text should survive closing Ask Atlas");
+  await panel.getByLabel("Message Atlas").fill("");
   await panel.getByLabel("Close Ask Atlas").click(); // leave the page clear for the next stage
 
   say("review keys: j moves to the next email, a approves only the version on screen, nothing is sent");

@@ -177,7 +177,7 @@ ${waiting.map((w) => `- ${w.from_name ?? w.from_email} on ${day(w.sent_at)} (${w
   // always whole (it can be 20,000 characters); earlier turns are shortened. Earlier messages that match what is asked
   // now, from this conversation or a past one, are found by search and shown with their date.
   const history = await sql`select g.id, g.role, g.content, g.created_at, g.context->>'outside' as outside, (select string_agg(a.summary || ' → ' || a.status || coalesce(': ' || a.result, ''), '; ') from assistant_actions a where a.message_id = g.id) as actions
-    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and (g.archived_at is null or g.id = ${m.id}) and g.created_at <= (select created_at from agent_messages where id = ${m.id})
+    from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${m.project_id} and g.kind = 'chat' and (g.archived_at is null or g.id = ${m.id}) and not (g.context ? 'stopped') and g.created_at <= (select created_at from agent_messages where id = ${m.id})
     order by g.created_at desc limit 60`;
   const BUDGET = 14_000;
   let used = 0;
@@ -619,10 +619,18 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
         return;
       }
       const outside = outsideText || r.toolCalls > 0;
-      // A second attempt that got here at the same time doesn't write a second reply: it takes the first one's.
-      [reply] = await sql`insert into agent_messages (workspace_id, project_id, role, content, context)
-        values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${sql.json({ outside, reply_to: messageId, planned: turn.actions } as never)})
-        on conflict ((context->>'reply_to')) where role = 'agent' and context ? 'reply_to' and created_at >= '2026-12-07' do nothing returning id, context`;
+      // The question is locked while the reply is written, so Stop and the reply can't both win: either the user stopped it
+      // first (no reply, nothing done) or the reply is in and Stop no longer applies.
+      const stopped = await sql.begin(async (tx) => {
+        const [q] = await tx`select context ? 'stopped' as stopped from agent_messages where id = ${messageId} for update`;
+        if (q?.stopped) return true;
+        // A second attempt that got here at the same time doesn't write a second reply: it takes the first one's.
+        [reply] = await tx`insert into agent_messages (workspace_id, project_id, role, content, context)
+          values (${workspaceId}, ${m.project_id}, 'agent', ${turn.reply.trim() || "…"}, ${tx.json({ outside, reply_to: messageId, planned: turn.actions } as never)})
+          on conflict ((context->>'reply_to')) where role = 'agent' and context ? 'reply_to' and created_at >= '2026-12-07' do nothing returning id, context`;
+        return false;
+      });
+      if (stopped) return;
       if (!reply) [reply] = await sql`select id, context from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId} order by created_at limit 1`;
     }
     const planned = ((reply.context as { planned?: AssistantAction[] }).planned ?? []) as AssistantAction[];
@@ -663,6 +671,50 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
 }
 
 /**
+ * F13: Stop an answer that is still on its way. Only before Atlas has replied: once a reply is written its actions may
+ * already be running, and those are not undone by a click. A queued job is cancelled; a model call already under way
+ * finishes, but its reply is thrown away and nothing it planned runs. The question stays, marked stopped, and "Ask again"
+ * works on it.
+ */
+export async function stopAssistantMessage(sql: Sql, workspaceId: string, messageId: string): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [m] = await tx`select id from agent_messages g where g.id = ${messageId} and g.workspace_id = ${workspaceId} and g.role = 'user'
+      and g.status in ('new', 'pending_answer') for update`;
+    if (!m) return false;
+    if ((await tx`select 1 from agent_messages where workspace_id = ${workspaceId} and role = 'agent' and context->>'reply_to' = ${messageId}`).length) return false;
+    await tx`update agent_messages set status = 'failed', context = context || ${tx.json({ stopped: new Date().toISOString(), progress: null })} where id = ${messageId}`;
+    await tx`update workflow_jobs set status = 'cancelled', updated_at = now() where workspace_id = ${workspaceId} and type = 'agent.chat'
+      and payload->>'messageId' = ${messageId} and status = 'queued'`;
+    return true;
+  });
+}
+
+/** F13: what "Looking at" names, so the user sees which email (and which version), conversation, person or file Atlas will use. */
+export async function describeContext(sql: Sql, workspaceId: string, c: AssistantContext): Promise<string | null> {
+  if (c.draftId) {
+    const [d] = await sql`select d.kind, d.recipient_email_normalized as to_email, d.current_version, k.full_name from email_drafts d left join contacts k on k.id = d.contact_id
+      where d.id = ${c.draftId} and d.workspace_id = ${workspaceId}`;
+    if (d) return `${d.kind === "follow_up" ? "Follow-up" : d.kind === "reply" ? "Reply" : "Email"} to ${d.full_name ?? d.to_email}, version ${d.current_version}`;
+  }
+  if (c.threadId) {
+    const [t] = await sql`select t.subject, (select coalesce(k.full_name, m.from_email) from email_messages m
+        left join contact_email_addresses a on a.workspace_id = t.workspace_id and a.email_normalized = lower(m.from_email) left join contacts k on k.id = a.contact_id
+        where m.thread_id = t.id and m.direction = 'inbound' order by m.sent_at desc nulls last limit 1) as who
+      from email_threads t where t.id = ${c.threadId} and t.workspace_id = ${workspaceId}`;
+    if (t) return [t.who ? `Conversation with ${t.who}` : "Conversation", t.subject ? `“${String(t.subject).slice(0, 80)}”` : ""].filter(Boolean).join(": ");
+  }
+  if (c.contactId) {
+    const [k] = await sql`select full_name from contacts where id = ${c.contactId} and workspace_id = ${workspaceId}`;
+    if (k) return k.full_name;
+  }
+  if (c.documentId) {
+    const [f] = await sql`select title from documents where id = ${c.documentId} and workspace_id = ${workspaceId}`;
+    if (f) return f.title;
+  }
+  return null;
+}
+
+/**
  * The user's answer to something Atlas proposed. Safe to click twice: only the first click finds it still proposed.
  * It runs against the exact message it came from and the exact version it showed: if the email was edited or the
  * conversation got a newer message since, nothing runs and the card says why.
@@ -693,7 +745,7 @@ export async function resolveAssistantAction(sql: Sql, workspaceId: string, user
 
 /** One conversation (a project's, or the general one), oldest first, with what Atlas did under each reply. */
 export async function assistantThread(sql: Sql, workspaceId: string, projectId: string | null, limit = 60, past?: string) {
-  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress, coalesce(g.context->'steps', '[]'::jsonb) as steps,
+  const rows = await sql`select g.id, g.role, g.content, g.status, g.created_at, (g.role = 'user' and g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat' and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running'))) as stale, g.context->>'progress' as progress, coalesce(g.context->'steps', '[]'::jsonb) as steps, (g.context ? 'stopped') as stopped,
       (select coalesce(json_agg(json_build_object('id', a.id, 'summary', a.summary, 'status', a.status, 'result', a.result, 'link', a.link) order by a.created_at), '[]'::json)
         from assistant_actions a where a.message_id = g.id) as actions
     from agent_messages g where g.workspace_id = ${workspaceId} and g.project_id is not distinct from ${projectId} and g.kind = 'chat'

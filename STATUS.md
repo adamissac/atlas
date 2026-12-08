@@ -246,3 +246,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · B01: a project's emails carry who they're for, how the owner knows them, what they hope for and a softer
   ask, read from the request ("if there's no opening, ask for advice") and editable in Email details; the writer gets them
   for first emails only, and the request wins over them. e2e's accessibility pass now runs with animations off. Tests 359.
+- 2026-12-08 · F13: Ask Atlas says exactly what it is looking at ("Email to …, version 2"), has Stop for an answer
+  still on its way (nothing it planned runs; Ask again works), and keeps unsent text when closed. Tests 363.
