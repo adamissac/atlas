@@ -126,7 +126,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const entered = new Map<string, { value: string; source: string }>();
   const seen = new Map<string, number>();
   const engineAsked = new Set<string>(), answers = new Map<string, string>();
-  let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = false, forcedAsk = false;
+  let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = false, forcedAsk = false, corrections = 0;
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
   let next: ((obs: Observation) => { why: string; step: Action } | null) | null = null, queued: { why: string; step: Action } | null = null, askedField = "";
   const got: { name: string; size: number; sha256: string }[] = [];
@@ -416,6 +416,26 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           return r ? (r.status === "pending" ? "expired" : r.status) : null;
         });
         if (w === "cancel") return await finish(sql, task, "cancelled", "You cancelled this task.", { verification: check }, seq);
+        if (w === "rejected") {
+          // "No" with a changed answer: Atlas enters the owner's value in that field and the button is asked for again, showing the new values.
+          const [c] = await sql<{ owner_input: { correct?: { field: string; value: string } } | null }[]>`with old as (select id, owner_input from tasks where id = ${task.id} and owner_input is not null for update)
+            update tasks set owner_input = null from old where tasks.id = old.id returning old.owner_input`;
+          const fix = c?.owner_input?.correct;
+          if (fix && corrections++ < 10) {
+            spec.facts.push({ key: `answer_${spec.facts.length + 1}`, label: fix.field, value: fix.value, source: "owner (changed before the OK)" });
+            history.push(`The owner did not approve yet: they changed "${fix.field}" to ${JSON.stringify(fix.value)}. After that is entered, press the same button again (Atlas asks the owner again).`);
+            next = (o) => {
+              const el = o.elements.find((e) => e.name === fix.field);
+              const why = "The owner changed this answer before the OK; Atlas enters it as given.";
+              if (!el || el.type === "password" || el.type === "file") return null;
+              if (el.options) return el.options.includes(fix.value) ? { why, step: { action: "select", ref: el.ref, option: fix.value } } : null;
+              return { why, step: { action: "fill", ref: el.ref, text: fix.value } };
+            };
+            asked = false;
+            await setStatus("running", null);
+            continue;
+          }
+        }
         if (w !== "approved") {
           await sql`update task_approvals set status = 'expired' where id = ${ap.id} and status = 'pending'`;
           // Not approved: the work stays prepared on the page's side as far as it got. Nothing was sent.

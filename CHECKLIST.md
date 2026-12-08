@@ -228,7 +228,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Redirects to private or off-task addresses are not followed | Yes, with one named gap (file-upload posts) | `tasks-hardening.test.ts`; SECURITY.md |
 | One account cannot see or act on another's task | Yes (workspace level) | `tasks-isolation.test.ts`. Real multi-tenant sign-up: not built |
 | Home box sends browser work to Tasks | Yes | `next.test.ts`; opened in a browser |
-| Editing a prepared answer before the OK | No | The OK shows every value; changing one means cancelling and restarting |
+| Changing a prepared answer before the OK | Yes | "Change an answer first" on the OK card: the request is refused, Atlas enters the new value and asks again |
 | Hosted runner, live view, saved logins, schedules, reusable recipes | No | Container files exist and are untested |
 | Screenshot-driven model (Fara 1.5) through the same rules | Part | Runs; slower and less accurate here than the element-list policy (`ml/eval/visual-vs-hybrid-2026-12-08.json`) |
 | A model Atlas trained itself | See TRAINING.md | Adapter trained on verified fictional runs; compared with the base in EVAL_REPORT.md |

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import * as core from "@atlas/core";
-import { taskAnswerAction, taskApprovalAction, taskControlAction } from "@/app/task-actions";
+import { taskAnswerAction, taskApprovalAction, taskCorrectAction, taskControlAction } from "@/app/task-actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, cn, Input, Notice, PageHeader, Table, td, th } from "@/components/ui";
+import { Badge, Card, CardHeader, cn, Input, Notice, PageHeader, Select, Table, td, th } from "@/components/ui";
 import { ago, dateTime, host } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 import { stepLine, TASK_STATE } from "@/lib/tasks";
@@ -83,6 +83,17 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
                 <ActionButton action={taskApprovalAction} hidden={{ approvalId: approval.id, decision: "approve" }} variant="primary">Yes, press it</ActionButton>
                 <ActionButton action={taskApprovalAction} hidden={{ approvalId: approval.id, decision: "reject" }}>No, don't send</ActionButton>
               </div>
+              <details className="px-4 pb-4 text-sm">
+                <summary className="cursor-pointer text-muted hover:text-fg">Change an answer first</summary>
+                <ActionForm action={taskCorrectAction} hidden={{ approvalId: approval.id }} className="mt-3 flex flex-wrap items-end gap-2">
+                  <Select name="field" required aria-label="Which answer" className="w-auto max-w-full">
+                      {approval.summary.payload.map((p) => <option key={p.field} value={p.field}>{p.field}</option>)}
+                  </Select>
+                  <Input name="value" required aria-label="The new answer" placeholder="The new answer" className="min-w-0 flex-1" autoComplete="off" />
+                  <Submit>Change it</Submit>
+                </ActionForm>
+                <p className="mt-2 text-xs text-muted">Nothing is sent. Atlas enters the new answer and asks for your OK again.</p>
+              </details>
             </Card>
           )}
           {t.result?.receipt && <Notice tone="ok" title="What the site said">{t.result.receipt}</Notice>}
@@ -176,6 +187,17 @@ function Batch({ t, kids }: { t: core.TaskRow; kids: Kid[] }) {
               <ActionButton action={taskApprovalAction} hidden={{ approvalId: k.approval!.id, decision: "reject" }}>No, don't send</ActionButton>
               <Link href={`/tasks/${k.id}`} className="text-xs text-muted hover:text-fg">See the page first</Link>
             </div>
+              <details className="px-4 pb-4 text-sm">
+                <summary className="cursor-pointer text-muted hover:text-fg">Change an answer first</summary>
+                <ActionForm action={taskCorrectAction} hidden={{ approvalId: k.approval!.id }} className="mt-3 flex flex-wrap items-end gap-2">
+                  <Select name="field" required aria-label="Which answer" className="w-auto max-w-full">
+                      {k.approval!.summary.payload.map((p) => <option key={p.field} value={p.field}>{p.field}</option>)}
+                  </Select>
+                  <Input name="value" required aria-label="The new answer" placeholder="The new answer" className="min-w-0 flex-1" autoComplete="off" />
+                  <Submit>Change it</Submit>
+                </ActionForm>
+                <p className="mt-2 text-xs text-muted">Nothing is sent. Atlas enters the new answer and asks for your OK again.</p>
+              </details>
           </Card>
         ))}
         <Card>

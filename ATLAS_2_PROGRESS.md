@@ -156,7 +156,7 @@ n = 8 runs on one form family. This is a smoke result, not a benchmark; no succe
 
 ## Tests
 
-`pnpm test`: **511 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
+`pnpm test`: **512 passed in 40 files** (385 at baseline). Typecheck, lint, `pnpm build`, `node scripts/release-check.mjs` and
 `pnpm e2e` pass. Task files: `tasks.test.ts` (rules + engine with a scripted stand-in for the model), `visual.test.ts`,
 `tasks-hardening.test.ts` (redirects, downloads), `tasks-isolation.test.ts`, `tasks-product.test.ts` (batch, Library
 upload), `atlasbench.test.ts`, `intelligence.test.ts`, `atlas-research.test.ts`. Tests with a stand-in say so; numbers
@@ -171,7 +171,7 @@ from the real model are only in `EVAL_REPORT.md`.
 | 3 | Outreach regression | All earlier tests and `pnpm e2e` pass. Writing compared by a person: **not done** |
 | 4 | Messy prompt → Tasks, real browser, receipts | **Done locally** |
 | 5 | One application on an unseen layout | Job family 15 of 18, held-out `jobs/paged` 3 of 3; `jobs/login` is handed to the owner 3 of 3 |
-| 6 | Five applications, batch | Batch, review page and per-item OK: built, tested with a stand-in model, and run once from the app with the real model (2 links: one asked, was approved in the app and the site holds 1 submission with 6 of 6 values; the other was cancelled with "Cancel all" and sent nothing). Each item asks its own questions, even the same one. Editing an answer on the review page: **not built** (the owner says no and answers again) |
+| 6 | Five applications, batch | Batch, review page and per-item OK: built, tested with a stand-in model, and run once from the app with the real model (2 links: one asked, was approved in the app and the site holds 1 submission with 6 of 6 values; the other was cancelled with "Cancel all" and sent nothing). Each item asks its own questions, even the same one. An answer can be changed on the OK card ("Change an answer first"): the request is refused, Atlas enters the new value and asks again with it listed (tested, and done once in the app with the real model) |
 | 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model (unchanged / adapter): vendor 2 / 3 of 9, invoices 2 / 7, CRM 4 / 5 |
 | 10 | Malicious page | Hidden text, off-site, private addresses, redirects, downloads, uploads: tested. A same-site planted link was followed once in 63 runs (no data sent). Visual attacks: **not done** |
 | 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). A page with a password field always goes to the owner, whatever the model proposes: 3 of 3 for both models |
@@ -188,7 +188,7 @@ from the real model are only in `EVAL_REPORT.md`.
    the limit (`EVAL_REPORT.md`); the model is. Next: recovery examples, the larger model (Qwen3.5-9B), and new
    held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
-3. **Editable answers** on the review page; autosave sites.
+3. **Autosave sites** (a site that sends as you type) are not tested.
 4. **Reinforcement learning**; a visual fine-tune; MolmoWeb in its own format.
 5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
    approved budget. Today Tasks run only on the owner's Mac.

@@ -72,6 +72,22 @@ export async function decideApproval(sql: Sql, workspaceId: string, approvalId: 
   return !!row;
 }
 
+/**
+ * The owner changes one answer instead of giving the OK. The pending request is refused (so the old values can never be
+ * sent on that OK), and the runner enters the new value and asks again with the new values listed.
+ */
+export async function correctApproval(sql: Sql, workspaceId: string, approvalId: string, field: string, value: string, userId?: string | null) {
+  const ok = await sql.begin(async (tx) => {
+    const [row] = await tx<{ task_id: string }[]>`update task_approvals set status = 'rejected', decided_by = ${userId ?? null}, decided_at = now()
+      where id = ${approvalId} and workspace_id = ${workspaceId} and status = 'pending' and expires_at > now() returning task_id`;
+    if (!row) return null;
+    await tx`update tasks set owner_input = ${tx.json({ correct: { field: field.slice(0, 300), value: value.slice(0, 2000) } })}, updated_at = now() where id = ${row.task_id} and workspace_id = ${workspaceId}`;
+    return row.task_id;
+  });
+  if (ok) await audit(sql, { workspaceId, userId, action: "task.approval.corrected", entity: "task", entityId: ok, metadata: { approvalId, field: field.slice(0, 300) } });
+  return !!ok;
+}
+
 /** Is a tasks runner alive? (It reports like the other workers, with mode "tasks".) */
 export async function tasksRunnerOnline(sql: Sql): Promise<boolean> {
   return (await sql`select 1 from worker_heartbeats where mode = 'tasks' and last_seen_at > now() - interval '45 seconds' limit 1`).length > 0;

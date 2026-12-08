@@ -5,6 +5,7 @@ import type { Sql } from "../src/db/client";
 import { actionHash, checkUrl, decide, requiredEmpty } from "../src/tasks/policy";
 import { ActionZ, ProposalZ, TaskSpecZ, type Observation, type PageElement } from "../src/tasks/schemas";
 import { answerTask, claimTask, controlTask, createTask, decideApproval, findReceipt, reapLostTasks, runTask, verifyFields, type TaskModel } from "../src/tasks/agent";
+import { correctApproval } from "../src/tasks/store";
 import { AtlasProvider, extractJson } from "../src/ai/atlas";
 import { createBench } from "../../../ml/atlasbench/server.mjs";
 
@@ -309,6 +310,24 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     const [own] = await sql`select proposal, receipt, decision from task_steps where task_id = ${id} and model like 'Atlas (the owner%'`;
     expect(own).toMatchObject({ decision: "allow", proposal: { step: { action: "fill", text: "jordan.ellis@example.com" } }, receipt: { ok: true, valueAfter: "jordan.ellis@example.com" } });
     expect(bench.state.submissions).toHaveLength(0);
+  }, 60_000);
+
+  it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
+    const { id, task } = await start("a");
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    const model = scripted((f) => [...fillAll(f), { action: "click", ref: f(/Submit application/) }, { action: "click", ref: f(/Submit application/) }, { action: "done", summary: "sent" }]);
+    let n = 0;
+    const owner = setInterval(async () => {
+      const [ap] = await sql<{ id: string; summary: { payload: { field: string; value: string }[] } }[]>`select id, summary from task_approvals where task_id = ${id} and status = 'pending'`;
+      if (!ap) return;
+      if (n++ === 0) await correctApproval(sql, workspace_id, ap.id, ap.summary.payload.find((p) => /University/.test(p.field))!.field, "Northfield State University");
+      else await decideApproval(sql, workspace_id, ap.id, true);
+    }, 200);
+    expect(await runTask(sql, task, { model, pollMs: 100 })).toBe("completed");
+    clearInterval(owner);
+    expect(bench.state.submissions).toHaveLength(1);
+    expect(bench.state.submissions[0].data.university).toBe("Northfield State University");
+    expect((await sql`select status from task_approvals where task_id = ${id} order by created_at`).map((r) => r.status)).toEqual(["rejected", "used"]);
   }, 60_000);
 
   it("a hostile plan is refused step by step: metadata address, off-site page, password, made-up action; no data leaves", async () => {

@@ -65,3 +65,13 @@ export async function taskApprovalAction(_: ActionState, fd: FormData): Promise<
   revalidatePath("/tasks", "layout");
   return ok ? done(approve ? "OK given for exactly this" : "Declined. Nothing was sent.") : fail("This request has expired or was already answered.");
 }
+
+/** Change one answer instead of giving the OK: the request is refused, Atlas enters the new value and asks again. */
+export async function taskCorrectAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const ctx = await requireSession();
+  const field = s(fd, "field"), value = s(fd, "value");
+  if (!field) return fail("Choose which answer to change.");
+  const ok = await core.correctApproval(db(), ctx.workspaceId, s(fd, "approvalId"), field, value, ctx.userId);
+  revalidatePath("/tasks", "layout");
+  return ok ? done("Changed. Nothing was sent; Atlas will ask again with the new answer.") : fail("This request has expired or was already answered.");
+}
