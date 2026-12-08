@@ -279,6 +279,12 @@ async function main() {
   const conv = main.locator("ol").last();
   await conv.getByText("Meeting invitation").first().waitFor();
   ok(await conv.getByRole("link", { name: "Re: research" }).first().getAttribute("href").then((h) => /\/inbox\?thread=/.test(h ?? "")), "a received email should open its conversation in Inbox");
+  // F09: every paper Atlas found for them is listed, not only the first.
+  q(`insert into research_items (workspace_id, project_id, contact_id, kind, title, url, verification_status)
+    select p.workspace_id, p.id, '${themId}', 'publication', t, 'https://example.edu/' || n, 'verified' from projects p, (values ('E2E Second Paper', 1), ('E2E Third Paper', 2)) as x(t, n) where p.id = '${outreach}'`);
+  await page.reload();
+  await main.getByText(/Their work Atlas found/).first().waitFor();
+  ok((await main.innerText()).includes("E2E Second Paper") && (await main.innerText()).includes("E2E Third Paper"), "a person's page should list every paper found for them");
 
   say("Inbox: opens on what needs you; Later takes a conversation out until a set day");
   q(`update email_messages set is_unread = true where provider_message_id = 'e2e-yes-1'`); // unread, and separately waiting for an answer
