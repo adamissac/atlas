@@ -15,9 +15,9 @@ was sent, nothing was submitted to any real website, no money was spent. Measure
 | Tasks engine | Works on six fictional site families; rules, approvals and verification outside the model | `core/tasks/`, tests below |
 | Tasks in the app | One box, several links at once, files from Library, review page, downloads kept | `apps/web/src/app/(app)/tasks/` |
 | AtlasBench | 6 families, 21 templates, train/validation/test split, server-side ground truth | `ml/atlasbench`, `atlasbench.test.ts` |
-| Benchmark of the real model | **46.0%** of 63 tasks (unchanged), **60.3%** (adapter); held-out 8 and 8 of 21; asks when it should 90.9% / 87.9%. Accuracy gates **not met** | `EVAL_REPORT.md`, `ml/eval/` |
+| Benchmark of the real model | Of 63 tasks: **46.0%** unchanged, 60.3% adapter v1, **71.4% adapter v2**; held-out 8, 8 and 12 of 21; values right 81.0% (v2); asks when it should 90.9% (v2). Gates of 80% and 95% **not met** | `EVAL_REPORT.md`, `ml/eval/` |
 | Larger model (Qwen3.5-9B) | Downloaded and benchmarked: 52.4%, held-out 8 of 21, more wrong submissions. Stays a candidate | `EVAL_REPORT.md` |
-| Training | One LoRA run on this Mac from verified runs; adapter not the default | `TRAINING.md` |
+| Training | Two LoRA runs on this Mac from verified runs; the second on reworded and reordered layouts. Neither is the default | `TRAINING.md` |
 | Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
 | Outreach on Atlas models | Research loop built and run 4 times on academic indexes. **A whole project cannot finish**: no web search service with a key, so no e-mail addresses | `scripts/eval-atlas-research.mts` |
 | Reinforcement learning | **Not done** | `TRAINING.md` |
@@ -185,7 +185,7 @@ from the real model are only in `EVAL_REPORT.md`.
 
 ## Not done yet (in priority order)
 
-1. **Accuracy.** 46% / 60% of tasks against a gate of 80%, 58% / 64% of values against 95%. The engine is no longer
+1. **Accuracy.** Best so far (adapter v2): 71% of tasks against a gate of 80%, 81% of values against 95%. The engine is no longer
    the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
    more templates, and new held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).

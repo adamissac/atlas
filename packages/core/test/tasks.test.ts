@@ -64,6 +64,13 @@ describe("tasks: what a task may do is decided outside the model", () => {
     expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });
     expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Organisation type", tag: "button", role: "button", type: "button", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });
     expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search and delete", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "needs_approval" });
+    // "Do not send it yet" in the owner's request: a send button is refused outright, a draft button still goes to the owner, and a request without it is unchanged.
+    const btn = (name: string) => obs([{ name, tag: "button", role: "button", type: "submit", inForm: true }]);
+    const draft = spec({ goal: "Start the grant application and save it as a draft. Do not send it yet." });
+    expect(decide({ action: "click", ref: "e1" }, btn("Submit application"), draft)).toMatchObject({ decision: "deny" });
+    expect(decide({ action: "click", ref: "e1" }, btn("Save draft"), draft)).toMatchObject({ decision: "needs_approval" });
+    expect(decide({ action: "click", ref: "e1" }, btn("Submit application"), spec())).toMatchObject({ decision: "needs_approval", risk: "consequential" });
+    expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Download invoice INV-1. Do not pay anything." }))).toMatchObject({ decision: "deny" });
   });
   it("passwords and codes are the owner's, whatever the model proposes", () => {
     expect(decide({ action: "fill", ref: "e2", text: "hunter2" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential", status: "waiting_for_login" });

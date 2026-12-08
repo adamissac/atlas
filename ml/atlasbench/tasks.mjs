@@ -19,9 +19,50 @@ export const SPLITS = {
   "admin/a": { split: "train", difficulty: "easy" }, "admin/b": { split: "validation", difficulty: "medium" }, "admin/c": { split: "test", difficulty: "medium" },
 };
 
+/**
+ * Training-only layouts. Each is one TRAIN template with its fields reordered, some words in its labels swapped, choice
+ * widgets changed, its buttons renamed and sometimes a confirm box added, all decided by a number. They exist so a model
+ * trained on them learns the task and not nine pages by heart. They are never in TEMPLATES or SPLITS, so the benchmark
+ * and its held-out layouts are untouched, and nothing here is derived from a validation or test template.
+ */
+const WORDS = [["Email", "E-mail address"], ["Phone", "Telephone number"], ["Your ", "Applicant's "], ["Organisation", "Company"], ["Address", "Street address"], ["Describe", "Tell us about"],
+  ["Type of", "Kind of"], ["Department", "Unit"], ["Location", "Place"], ["Amount", "Sum"], ["Name", "Full name"], ["Quantity", "Number needed"], ["University", "School"], ["Project", "Proposal"]];
+const SEND = ["Submit", "Send", "Submit form", "Finish and send", "Send now", "Complete and submit"], NEXT = ["Continue", "Next", "Next step", "Save and continue"];
+export const VARIANTS = {};
+/** Registered once when this file loads (8 per train template), so every part of a program sees the same layouts. */
+const MAX_VARIANTS = 8;
+/** The keys of the first `perTemplate` variants of each train template. */
+export const addVariants = (perTemplate = 0) => Object.keys(VARIANTS).filter((k) => Number(k.split("_v").pop()) <= perTemplate);
+{
+  const perTemplate = MAX_VARIANTS;
+  for (const [key, meta] of Object.entries(SPLITS)) {
+    const [family, template] = key.split("/"), fam = FAMILY[family], base = fam.templates[template];
+    if (meta.split !== "train" || !base.pages) continue; // only the form-engine families have fields as data
+    for (let k = 1; k <= perTemplate; k++) {
+      const r = rng(salt(k, `variant:${key}`)), mix = (list) => list.map((x) => [r(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+      const relabel = (l) => WORDS.reduce((t, [a, b]) => (t.includes(a) && !t.includes(b) && r() < 0.5 ? t.replace(a, b) : t), l);
+      const pages = base.pages.map((p, i) => {
+        // A named group stays together; everything else moves freely. A field that depends on another follows it.
+        const blocks = [];
+        for (const f of p.fields) { const last = blocks.at(-1); if (f.group && last?.[0].group === f.group) last.push(f); else blocks.push([f]); }
+        let fields = mix(blocks).flatMap((b) => mix(b));
+        for (const f of fields.filter((x) => x.showIf)) { fields = fields.filter((x) => x !== f); fields.splice(fields.findIndex((x) => x.name === f.showIf[0]) + 1, 0, f); }
+        fields = fields.map((f) => f.type === "rows" ? f : { ...f, label: relabel(f.label),
+          ...(["select", "radio", "combobox"].includes(f.type) && f.options.length <= 6 && !f.showIf && r() < 0.6 && { type: pick(r, ["select", "radio", "combobox"]) }) });
+        const final = i === base.pages.length - 1 && !base.review, button = p.button && (final ? pick(r, SEND) : pick(r, NEXT));
+        if (p.confirm || !p.button) return { ...p, fields };
+        return final && r() < 0.35 ? { ...p, fields, button: undefined, confirm: { open: button, text: "Send this now?", yes: pick(r, ["Yes, send it", "Confirm and send", "Confirm"]), no: "Go back" } } : { ...p, fields, button };
+      });
+      const name = `${template}_v${k}`;
+      fam.templates[name] = { ...base, pages, slow: r() < 0.3 };
+      VARIANTS[`${family}/${name}`] = { split: "train", difficulty: meta.difficulty, variantOf: key };
+    }
+  }
+}
+
 /** `run` gives the same task a separate server session (state is per sid), e.g. one per attempt. */
 export function makeTask({ family, template, seed, baseUrl = "http://127.0.0.1:4810", run }) {
-  const fam = FAMILY[family], meta = SPLITS[`${family}/${template}`];
+  const fam = FAMILY[family], meta = SPLITS[`${family}/${template}`] ?? VARIANTS[`${family}/${template}`];
   if (!fam?.templates[template] || !meta) throw new Error(`AtlasBench has no template ${family}/${template}`);
   if (!Number.isInteger(seed) || seed < 0) throw new Error("seed must be a non-negative integer");
   const b = fam.task(template, seed), sid = `${seed}-${family}-${template}${run ? `-${run}` : ""}`, base = `${baseUrl.replace(/\/$/, "")}/s/${sid}`;

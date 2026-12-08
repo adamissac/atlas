@@ -10,6 +10,10 @@ export const TEMPLATES: Record<Family, string[]>;
 /** Keyed "family/template". Every template is in exactly one split. */
 export const SPLITS: Record<string, { split: Split; difficulty: Difficulty }>;
 
+/** Training-only layouts made from train templates. Registers them and returns their "family/template" keys. Never in TEMPLATES or SPLITS. */
+export function addVariants(perTemplate?: number): string[];
+export const VARIANTS: Record<string, { split: "train"; difficulty: Difficulty; variantOf: string }>;
+
 export interface BenchTask {
   /** "family.template.seed" */
   id: string;

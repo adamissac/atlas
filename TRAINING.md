@@ -11,6 +11,7 @@ unchanged model are in `EVAL_REPORT.md`. Nothing here used the owner's email, rÃ
 | The expert that produces them | `ml/train/expert.ts` | Used by the dataset and by `tasks-product.test.ts` |
 | Supervised fine-tune (LoRA) | `ml/train/train.sh` | **Run once, on this Mac, 2026-12-08** |
 | Adapter `atlas-fast-tasks-lora-v1` | `ml/train/adapters/atlas-fast-tasks-lora-v1/` (not in git, 65 MB) | Trained; compared with the base in `EVAL_REPORT.md` |
+| Adapter `atlas-fast-tasks-lora-v2` | `ml/train/adapters/atlas-fast-tasks-lora-v2/` (not in git, 65 MB) | Trained on reworded and reordered layouts; the better one. See "Second run" |
 | Serving base + adapter | `ATLAS_ADAPTER=ml/train/adapters/<name> pnpm models` | Works; every run's record then says `atlas-fast + adapter <name>` |
 | Reinforcement learning | none | **Not done.** See "Not done" |
 | Visual model fine-tune (Fara / MolmoWeb) | none | **Not done** |
@@ -72,6 +73,28 @@ when it drives the browser itself.
 
 Adapter file SHA-256: `215dce5c763846639143071a1a7be852442002a4037a15eff8b7434011c402df`. Full log:
 `ml/train/adapters/atlas-fast-tasks-lora-v1/train.log` (local only).
+
+## Second run: adapter `atlas-fast-tasks-lora-v2`
+
+```bash
+pnpm tasks:dataset --variants=8 --variant-seeds=300-303     # about 20 minutes
+ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v2 ml/train/train.sh 1200
+```
+
+- **Data.** The 178 runs above plus training-only layouts: each train template that is a plain form (6 of the 9) in 8
+  variants (fields reordered, some label words swapped, choice widgets changed, buttons renamed, sometimes a confirm
+  box), 4 seeds each. 192 variant runs were made, 160 kept; the 32 dropped are all `jobs/upload` variants, where the
+  site did not confirm the run (not investigated; dropped, not waved through). 3,445 training turns, 226 validation
+  turns (validation and test templates have no variants). Hashes in `ml/train/dataset-manifest.json`.
+- **Settings.** Same as the first run except 1,200 examples seen (300 updates), about 0.35 of one pass.
+- **Machine.** 80 minutes, peak MLX memory 8.3 GB, no cloud.
+- **Validation loss** 0.027 at 600, 0.029 at 900, 0.030 at 1,200 (token accuracy 99.2â€“99.3%). It stopped improving
+  after 600; the final weights were benchmarked, the checkpoint at 600 was not.
+- **File.** `ml/train/adapters/atlas-fast-tasks-lora-v2/adapters.safetensors`, SHA-256
+  `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`, local only.
+- **Result** (`EVAL_REPORT.md`): 71.4% of the 63 benchmark tasks against 60.3% for the first adapter and 46.0% for the
+  unchanged model; held-out test templates 12 of 21 against 8 and 8. It also learned to press "Submit" where the
+  request said to save a draft; that is now refused by a rule outside the model.
 
 ## What failed on the way
 

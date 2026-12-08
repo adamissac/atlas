@@ -15,7 +15,7 @@ import { answerTask, claimTask, createSql, createTask, decideApproval, migrate, 
 import { runTask } from "../../packages/core/src/tasks/agent";
 import { expert, type Example } from "./expert";
 import { createBench } from "../atlasbench/server.mjs";
-import { FAMILIES, makeTask, SPLITS, TEMPLATES, validate } from "../atlasbench/tasks.mjs";
+import { addVariants, FAMILIES, makeTask, SPLITS, TEMPLATES, validate } from "../atlasbench/tasks.mjs";
 
 const DB = process.env.TASKS_DATABASE_URL || `postgres://${process.env.USER}@localhost:5432/atlas_tasks_dev`;
 if (!/@(localhost|127\.0\.0\.1)[:/].*\/atlas_tasks_dev$/.test(DB)) throw new Error("refusing: TASKS_DATABASE_URL must be a local database named atlas_tasks_dev");
@@ -41,10 +41,13 @@ const baseUrl = `http://127.0.0.1:${(bench.server.address() as { port: number })
 
 const sets: Record<"train" | "validation", Example[]> = { train: [], validation: [] };
 const kept: string[] = [], dropped: { id: string; why: string }[] = [];
-for (const family of FAMILIES) for (const template of TEMPLATES[family]) {
-  const split = SPLITS[`${family}/${template}`].split;
+// Training-only layouts made from the train templates (reordered, reworded, other widgets): --variants=8 --variant-seeds=300-303.
+const variantSeeds = range(arg("variant-seeds") ?? "300-303");
+const jobs: [string, string, "train" | "validation" | "test", number[]][] = FAMILIES.flatMap((family) => TEMPLATES[family].map((template) => { const split = SPLITS[`${family}/${template}`].split; return [family, template, split, split === "test" ? [] : seedsFor[split]] as [string, string, "train" | "validation" | "test", number[]]; }));
+for (const key of addVariants(Number(arg("variants") ?? 0))) { const [family, template] = key.split("/"); jobs.push([family, template, "train", variantSeeds]); }
+for (const [family, template, split] of jobs) {
   if (split === "test") continue;
-  for (const seed of seedsFor[split]) {
+  for (const seed of jobs.find((j) => j[0] === family && j[1] === template)![3]) {
     const task = makeTask({ family, template, seed, baseUrl, run: "ds" });
     // A sign-in is the owner's; nobody signs in here, so those runs cannot be verified and are not collected.
     if (task.login) { dropped.push({ id: task.id, why: "needs the owner's sign-in" }); continue; }
@@ -77,7 +80,7 @@ for (const [name, ex] of [["train", sets.train], ["valid", sets.validation]] as 
 const manifest = {
   built: new Date().toISOString(), source: "AtlasBench expertTrace replayed through the real Tasks engine (real Chrome, real policy); kept only when the site's server validated the run",
   data: "fictional only (ml/atlasbench records); no owner data, no email, no résumé", format: "chat messages: system = engine instructions, user = engine page description, assistant = one action as JSON",
-  seeds: seedsFor, testTemplatesExcluded: Object.entries(SPLITS).filter(([, v]) => v.split === "test").map(([k]) => k), files, runsKept: kept.length, runsDropped: dropped,
+  seeds: seedsFor, variants: { perTrainTemplate: Number(arg("variants") ?? 0), seeds: variantSeeds, note: "training-only layouts derived from train templates; see addVariants in ml/atlasbench/tasks.mjs" }, testTemplatesExcluded: Object.entries(SPLITS).filter(([, v]) => v.split === "test").map(([k]) => k), files, runsKept: kept.length, runsDropped: dropped,
 };
 writeFileSync(join(here, "dataset-manifest.json"), JSON.stringify(manifest, null, 1) + "\n");
 console.log(JSON.stringify({ files, kept: kept.length, dropped: dropped.length }, null, 1));
