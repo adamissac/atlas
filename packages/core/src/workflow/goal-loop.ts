@@ -1,6 +1,7 @@
 import { redact } from "../security/crypto";
 import type { Sql } from "../db/client";
 import { getProvider } from "../ai/registry";
+import { codexCatalogState } from "../ai/codex";
 import { budgetStatus, projectScope, runAI, type AIScope } from "../ai/gate";
 import { CandidateZ, EmailSchemaJson, EmailZ, FindingSourceZ, FindingsSchemaJson, FindingsZ, FindingZ, ResearchSchemaJson, ResearchZ, SourceZ, type Candidate } from "../ai/schemas";
 import { AIProviderError, type AIProvider, type ExecuteRequest, type ExecuteResult } from "../ai/types";
@@ -54,7 +55,9 @@ async function blind(sql: Sql, run: Record<string, any>, cp: Checkpoint, out: Ex
   cp.blind_streak = out.toolCalls === 0 && added === 0 ? (cp.blind_streak ?? 0) + 1 : 0;
   if (cp.blind_streak < 2) return false;
   await sql`update ai_runs set checkpoint = ${sql.json(cp as never)} where id = ${run.id}`;
-  await stopRun(sql, run, "paused", BLIND_STOP, "run.blind", "error", false);
+  // On the ChatGPT plan, say when Codex ran as shipped: its catalog couldn't be adjusted (or the owner switched that off).
+  const shipped = run.provider === "codex_local" && codexCatalogState() === "shipped";
+  await stopRun(sql, run, "paused", shipped ? `${BLIND_STOP} Codex ran as shipped this time: its model list couldn't be adjusted for web search (a Codex update may have changed it, or ATLAS_CODEX_CATALOG=shipped is set).` : BLIND_STOP, "run.blind", "error", false);
   return true;
 }
 
