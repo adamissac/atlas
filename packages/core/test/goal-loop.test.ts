@@ -40,6 +40,8 @@ class Scripted implements AIProvider {
   bodies: string[] = [];
   searches = 1; // web searches each research turn reports; 0 = the model had no web search
   calls: { schema: string; input: string }[] = [];
+  /** What the closer look at one person finds (B04), keyed by name; default: one paper. */
+  people: Record<string, unknown> = {};
   getCapabilities() { return { persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: true, interrupt: true, usageReporting: "none" as const, costReporting: "none" as const, subscriptionBased: false, unsupported: [] }; }
   async validateConnection() { return { ok: true, detail: "scripted" }; }
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
@@ -49,6 +51,9 @@ class Scripted implements AIProvider {
     else if (req.schemaName === "personalized_email") {
       if (this.emailFailures-- > 0) throw new AIProviderError("model returned garbage", "other");
       output = { subject: "Undergraduate research question", body: this.bodies.shift() ?? "Dear Professor, I have a question about your research area. ".repeat(6), personalization_points: [], profile_facts_used: [], rationale: "r" };
+    } else if (req.schemaName === "research_person") {
+      const name = req.input.match(/PERSON: (.+)/)?.[1] ?? "";
+      output = this.people[name] ?? { research_interests: ["robot learning"], publications: [{ title: `Paper by ${name}`, url: "https://arxiv.org/abs/0000.00002", year: 2025, venue: "ICRA", summary: "s" }], claims: [], alignment_rationale: "their own work fits" };
     } else output = { reply: "ok", suggested_permanent_change: null };
     return { output, rawText: "", sessionId: null, model: "scripted", usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 0, reasoning_tokens: 0 }, usageSource: "provider_reported", toolCalls: req.schemaName === "research_candidates" ? this.searches : 0, durationMs: 1 };
   }
@@ -340,6 +345,7 @@ describe("F02 one activity line", () => {
     expect(f.running ? f.phase : null).toBe(f.phase);
     expect(phaseOf("tool.web_search")).toBe("Searching the web");
     expect(phaseOf("approval.requested")).toBe("Writing emails");
+    expect(phaseOf("research.deep_started")).toBe("Reading their work");
     expect(phaseOf("contact.discovered")).toBe("Checking what it found");
   });
 });
@@ -388,6 +394,64 @@ describe("B04 people already emailed cost nothing", () => {
     expect((await sql`select v.to_email from email_drafts d join draft_versions v on v.draft_id = d.id where d.project_id = ${p}`).map((r) => r.to_email)).toEqual(["fresh@gatech.edu"]);
     const events = await sql`select message from agent_events where project_id = ${p} and type = 'contact.duplicate_detected'`;
     expect(events.some((e) => /Emailed Before was emailed before/.test(e.message))).toBe(true);
+  });
+});
+
+describe("B04 a light first pass, a closer look only where it pays", () => {
+  it("looks up papers only for relevant people the owner isn't in touch with, once, and writes from what it found", async () => {
+    const p = await newProject({ max_qualified_total: 3, max_candidates_per_step: 3, max_steps_per_run: 3 });
+    await sql`insert into contact_suppressions (workspace_id, email_normalized, reason) values (${ws}, 'blocked@gatech.edu', 'asked not to be emailed')`;
+    const light = (name: string, email: string, relevance = 90) => ({ ...cand(name, "Georgia Institute of Technology", email), publications: [], relevance_score: relevance });
+    const ai = new Scripted();
+    ai.research.push(research([light("Fresh Look", "fresh2@gatech.edu"), light("Off Topic", "off@gatech.edu", 20), light("Do Not Contact", "blocked@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    // The discovery prompt asks for the light pass.
+    expect(ai.calls.find((c) => c.schema === "research_candidates")!.input).toMatch(/Leave "publications" empty/);
+    // One closer look, for the one person worth it.
+    expect(ai.calls.filter((c) => c.schema === "research_person").map((c) => c.input.match(/PERSON: (.+)/)![1])).toEqual(["Fresh Look"]);
+    const rows = await sql`select full_name, stage, payload->>'deep' as deep, payload->'candidate'->'publications' as pubs from project_candidates where project_id = ${p} order by full_name`;
+    const by = Object.fromEntries(rows.map((r) => [r.full_name, r]));
+    expect(by["Fresh Look"]).toMatchObject({ deep: "done", stage: "drafted" });
+    expect(by["Fresh Look"].pubs[0].title).toBe("Paper by Fresh Look");
+    expect(by["Off Topic"]).toMatchObject({ deep: "skipped", stage: "rejected" });
+    expect(by["Do Not Contact"]).toMatchObject({ deep: "skipped", stage: "skipped" });
+    // The writer got the paper the closer look found.
+    expect(ai.calls.find((c) => c.schema === "personalized_email")!.input).toMatch(/PAPER_TITLE: Paper by Fresh Look/);
+    const why = await sql`select message from agent_events where project_id = ${p} and type = 'research.deep_skipped' order by message`;
+    expect(why.map((e) => e.message)).toEqual([
+      expect.stringMatching(/^Do Not Contact: already in touch \(Recipient is on the do-not-contact list/),
+      "Off Topic: below the relevance threshold; their papers were not looked up",
+    ]);
+  });
+
+  it("a person already researched in discovery, or on a retry, gets no second look", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([cand("Already Detailed", "Georgia Institute of Technology", "detailed@gatech.edu")]));
+    ai.emailFailures = 1; // fails after the research, so the next step retries
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    await runStep(p, ai);
+    expect(ai.count("research_person")).toBe(0);
+    const [c] = await sql`select stage from project_candidates where project_id = ${p}`;
+    expect(c.stage).toBe("drafted");
+  });
+
+  it("a closer look that fails leaves the person to retry, without rediscovering them", async () => {
+    const p = await newProject();
+    const ai = new Scripted();
+    ai.research.push(research([{ ...cand("Flaky Look", "Georgia Institute of Technology", "flaky@gatech.edu"), publications: [] }]));
+    ai.people["Flaky Look"] = { nonsense: true };
+    await startProject(sql, ws, p);
+    await runStep(p, ai);
+    let [c] = await sql`select stage, attempts, payload->>'deep' as deep from project_candidates where project_id = ${p}`;
+    expect(c).toMatchObject({ stage: "failed", attempts: 1, deep: null });
+    delete ai.people["Flaky Look"];
+    await runStep(p, ai);
+    [c] = await sql`select stage, payload->>'deep' as deep from project_candidates where project_id = ${p}`;
+    expect(c).toMatchObject({ stage: "drafted", deep: "done" });
+    expect(ai.count("research_candidates")).toBe(1);
   });
 });
 

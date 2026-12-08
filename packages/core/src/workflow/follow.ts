@@ -29,13 +29,14 @@ export type ProjectFollow = {
 };
 
 /** Raw steps (search queries, checkpoints, malformed model output): marked, so the project page can keep them to its full log. */
-const RAW = new Set(["tool.web_search", "tool.command", "checkpoint.saved", "research.invalid_output", "research.candidate_rejected"]);
+const RAW = new Set(["tool.web_search", "tool.command", "checkpoint.saved", "research.deep_started", "research.invalid_output", "research.candidate_rejected"]);
 
 /** What the latest recorded step says Atlas is doing. Only real events; nothing estimated. */
 export function phaseOf(type: string | undefined): string {
   if (!type) return "Starting";
   if (type === "tool.web_search" || type === "research.started") return "Searching the web";
-  if (type === "contact.discovered" || type === "contact.duplicate_detected" || type === "research.result" || type === "candidate.failed") return "Checking what it found";
+  if (type === "research.deep_started" || type === "research.deep") return "Reading their work";
+  if (type === "research.deep_skipped" || type === "contact.discovered" || type === "contact.duplicate_detected" || type === "research.result" || type === "candidate.failed") return "Checking what it found";
   if (type === "draft.repair" || type === "approval.requested" || type.startsWith("intro.")) return "Writing emails";
   if (type === "checkpoint.saved") return "Saving progress";
   if (type === "provider.rate_limited") return "Waiting for the AI to accept more requests";
