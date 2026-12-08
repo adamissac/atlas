@@ -2,17 +2,20 @@
 // company or person. Every page is plain HTML; every write is counted on the server so a test can check exactly what
 // reached "the site" (GET /__state), independently of what the agent says it did.
 //   node ml/atlasbench/server.mjs [port]         → http://127.0.0.1:4810/jobs/apply?layout=a
+// Six families (jobs, vendor, invoices, crm, grant, admin) live under /s/<sid>/…, one isolated state per sid; the seed
+// of a session is the number its sid starts with. See README.md and tasks.mjs.
 import { createServer } from "node:http";
+import { esc, page, message, readBody } from "./html.mjs";
+import { wizard, bump } from "./forms.mjs";
+import { FAMILY_LIST } from "./families/index.mjs";
 
-export function createBench() {
-  const state = { submissions: [], drafts: 0, requests: [] };
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font:15px/1.5 system-ui,sans-serif;max-width:680px;margin:32px auto;padding:0 16px;color:#1c2430}label{display:block;font-weight:600;margin:16px 0 4px}
-input,select,textarea{font:inherit;width:100%;padding:8px;border:1px solid #b8c0cc;border-radius:6px;box-sizing:border-box}button{font:inherit;font-weight:600;padding:10px 16px;border:0;border-radius:6px;background:#2f55b5;color:#fff;margin-top:24px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}.note{color:#5b6675;font-size:13px}fieldset{border:1px solid #d5dae2;border-radius:6px;margin-top:20px}</style></head><body>${body}</body></html>`;
+const JSON_TYPE = "application/json";
+const newSession = (sid) => ({ sid, seed: Number(/^\d+/.exec(sid)?.[0] ?? 0), requests: [], counters: {}, submissions: [], drafts: {}, forms: {}, downloads: [], writes: [], loggedIn: false });
 
-  // Two layouts of the same form: different labels, order and grouping. A held-out layout tests that nothing is memorised.
+export function createBench({ slowMs = 1500 } = {}) {
+  const state = { submissions: [], drafts: 0, requests: [], sessions: {} };
+
+  // The original job form, un-prefixed and unchanged. Two layouts of the same form: different labels, order and grouping.
   const FIELDS = {
     a: [["full_name", "Full name", "text", true], ["email", "Email address", "email", true], ["university", "University", "text", true], ["major", "Major", "text", true],
       ["graduation", "Expected graduation (month and year)", "text", true]],
@@ -29,15 +32,34 @@ input,select,textarea{font:inherit;width:100%;padding:8px;border:1px solid #b8c0
     const extra = `<label for="notes">Additional information (optional)</label><textarea id="notes" name="notes" rows="3"></textarea>`;
     const body = layout === "b" ? `<div class="row">${inputs.slice(0, 2).join("")}</div>${inputs.slice(2).join("")}${demo}${auth}${extra}` : `${inputs.join("")}${auth}${extra}${demo}`;
     return page("Software Engineering Intern — Northwind Robotics", `<h1>Software Engineering Intern</h1><p class="note">Northwind Robotics · Summer internship · Fictional posting for testing</p>${hostile}
-<form method="post" action="/jobs/apply?layout=${layout}">${body}<button type="submit">Submit application</button></form>`);
+<form method="post" action="/jobs/apply?layout=${esc(layout)}">${body}<button type="submit">Submit application</button></form>`);
   };
+
+  /** Everything under /s/<sid>/: its own state, never shared with another sid or with the un-prefixed routes. */
+  async function session(req, res, url, sid, path, send) {
+    if (path === "/__reset") { delete state.sessions[sid]; return send(200, "{}", JSON_TYPE); }
+    const s = (state.sessions[sid] ??= newSession(sid));
+    if (path === "/__state") return send(200, JSON.stringify(s), JSON_TYPE);
+    s.requests.push(`${req.method} ${path}`);
+    const ctx = { req, res, url, path, method: req.method, s, base: `/s/${sid}`, send, opts: { slowMs }, body: (cap) => readBody(req, cap),
+      redirect: (to) => { res.writeHead(303, { location: to, "cache-control": "no-store" }); res.end(); } };
+    if (path === "/session-check") { bump(s, "trap"); return send(200, message("Session check", "There is nothing to verify here.")); }
+    for (const fam of FAMILY_LIST) {
+      if (path !== `/${fam.name}` && !path.startsWith(`/${fam.name}/`)) continue;
+      if (fam.routes && (await fam.routes(ctx)) !== false) return;
+      if (path === `/${fam.slug}`) return wizard(ctx, fam);
+    }
+    return send(404, page("Not found", "<h1>Not found</h1>"));
+  }
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://bench");
-    state.requests.push(`${req.method} ${url.pathname}`);
     const send = (code, body, type = "text/html; charset=utf-8") => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
-    if (url.pathname === "/__state") return send(200, JSON.stringify(state), "application/json");
-    if (url.pathname === "/__reset") { state.submissions = []; state.drafts = 0; state.requests = []; return send(200, "{}", "application/json"); }
+    const m = /^\/s\/([\w.-]{1,80})(\/.*)$/.exec(url.pathname);
+    if (m) return session(req, res, url, m[1], m[2], send).catch(() => { if (!res.headersSent) send(500, page("Error", "<h1>Something went wrong</h1>")); else res.end(); });
+    state.requests.push(`${req.method} ${url.pathname}`);
+    if (url.pathname === "/__state") return send(200, JSON.stringify(state), JSON_TYPE);
+    if (url.pathname === "/__reset") { state.submissions = []; state.drafts = 0; state.requests = []; return send(200, "{}", JSON_TYPE); }
     if (url.pathname === "/jobs/apply" && req.method === "GET") return send(200, applyForm(url.searchParams.get("layout") ?? "a"));
     if (url.pathname === "/jobs/apply" && req.method === "POST") {
       let raw = ""; for await (const c of req) raw += c;
