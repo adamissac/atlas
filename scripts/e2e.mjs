@@ -249,6 +249,14 @@ async function main() {
   await main.getByText("Your brief").first().waitFor();
   await main.getByText("Ask them").first().waitFor();
 
+  say("one person: every email with them in one list, newest last, each opening where it lives");
+  const themId = q(`select contact_id from contact_email_addresses where email_normalized = '${them}' limit 1`);
+  await page.goto(`${URL_}/projects/${outreach}?tab=results&item=${themId}`);
+  await main.getByText("Your emails with them", { exact: true }).first().waitFor();
+  const conv = main.locator("ol").last();
+  await conv.getByText("Meeting invitation").first().waitFor();
+  ok(await conv.getByRole("link", { name: "Re: research" }).first().getAttribute("href").then((h) => /\/inbox\?thread=/.test(h ?? "")), "a received email should open its conversation in Inbox");
+
   say("what gets answers: one card with plain counts, and its rule goes to Memory");
   q(`do $$ declare w uuid; a uuid; d uuid; t uuid; i int; e text; begin
     w := (${WS}); a := (${ACCT});
