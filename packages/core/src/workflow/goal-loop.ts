@@ -498,7 +498,7 @@ async function processCandidate(
   const write = async (fix: string[]) => {
     const email = await execWithEvents(sql, provider, run, scope, {
       sessionId: null,
-      instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${emailGuide({ kind: "initial", purpose: project.email_config.purpose })}`,
+      instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email. Use only the verified research below and facts from the USER PROFILE.\n\n${emailGuide({ kind: "initial", purpose: project.email_config.purpose, brief: project.email_config })}`,
       input: `${wctx.text}\n\n## RECIPIENT (verified by Atlas)\n${research}\n\nWrite the email body WITHOUT a sign-off or signature (Atlas appends the user's signature). Attachments that will be attached: ${o.required.map((r) => r.filename).join(", ") || "none"}.`
         + (fix.length ? `\n\n## YOUR LAST VERSION FAILED THESE CHECKS. Write it again and fix them:\n${fix.map((f) => `- ${f}`).join("\n")}` : ""),
       schema: EmailSchemaJson, schemaName: "personalized_email", model: project.execution_config.model || undefined, reasoningEffort: project.execution_config.reasoning_effort, webSearch: false,

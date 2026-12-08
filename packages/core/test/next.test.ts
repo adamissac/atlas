@@ -526,3 +526,27 @@ describe("finding 19: 'like the X one before' finds it far back and brings its f
     await clearJobs();
   });
 });
+
+describe("B01 who the emails are for, how the user knows them, and a softer ask", () => {
+  it("are read from the request, kept on the project, and an edit by the owner is never overwritten", async () => {
+    const { updateProject } = await import("../src/domain/projects");
+    const p = await createProjectFromBrief(sql, ws, user, "email robotics profs about undergrad research, if there's no opening ask for advice on how to prepare");
+    await clearJobs();
+    let proj = await getProject(sql, ws, p);
+    expect(proj.email_config.soft_ask).toBe("advice on how to prepare"); // from the words, before any model reads it
+    await interpretProject(sql, ws, p);
+    proj = await getProject(sql, ws, p);
+    expect(proj.email_config).toMatchObject({ audience: "professors (simulated)", soft_ask: "advice on how to prepare", purpose: "research_position" });
+    // The owner changes who it's for; reading the request again keeps their words.
+    await updateProject(sql, ws, p, { email_config: { ...proj.email_config, audience: "robotics professors at state schools", relationship: "met_before" } });
+    await clearJobs();
+    await interpretProject(sql, ws, p);
+    proj = await getProject(sql, ws, p);
+    expect(proj.email_config).toMatchObject({ audience: "robotics professors at state schools", relationship: "met_before", soft_ask: "advice on how to prepare" });
+  });
+  it("an older project without these settings still reads fine", async () => {
+    const { EmailConfigSchema } = await import("../src/domain/projects");
+    expect(EmailConfigSchema.parse({ tone: "warm" })).toMatchObject({ audience: "", relationship: "", desired_result: "", soft_ask: "" });
+    expect(EmailConfigSchema.parse({ relationship: "nonsense" }).relationship).toBe("");
+  });
+});

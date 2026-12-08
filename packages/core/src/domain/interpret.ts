@@ -11,7 +11,7 @@ import { emitEvent } from "./events";
 import { retrieveMemory } from "./memory";
 import { getAgentProfileContext } from "./profile";
 import { createProject, getProject, savePromptVersion, type Workflow } from "./projects";
-import { guessPurpose, SECURITY_POLICY } from "./prompt";
+import { guessPurpose, guessRelationship, guessSoftAsk, SECURITY_POLICY } from "./prompt";
 import { keywords } from "./quality";
 
 /** What Atlas made of a rough request. Kept beside the request itself, never in place of it. */
@@ -24,7 +24,7 @@ export interface Understanding {
   by: "rules" | "ai";
   at: string;
   /** What Atlas itself last wrote into the project. A field is rewritten by a later reading only while it still holds this value, so the user's edits stand. */
-  auto?: { title: string; workflow: string; objective: string; tone: string; how_many: number; purpose?: string };
+  auto?: { title: string; workflow: string; objective: string; tone: string; how_many: number; purpose?: string; audience?: string; relationship?: string; desired_result?: string; soft_ask?: string };
   /** set when the AI could not be reached, so the page can say the reading is only a first guess */
   note?: string;
   /** The user said to start ("…and start"), or pressed Start while Atlas was still reading: work begins once the reading is in. */
@@ -105,13 +105,15 @@ export async function createProjectFromBrief(sql: Sql, workspaceId: string, user
   const profile = await getAgentProfileContext(sql, workspaceId);
   const id = await createProject(sql, workspaceId, userId, {
     workflow: r.workflow, title: r.title, objective: text.slice(0, 5000), master_prompt: "",
-    email_config: { account_id: accounts.length === 1 ? accounts[0].id : "", sender_name: profile.full_name ?? "", signature: profile.signature ?? "", purpose: r.workflow === "outreach" ? guessPurpose(text) : "", ...(r.tone ? { tone: r.tone } : {}) } as never,
+    email_config: { account_id: accounts.length === 1 ? accounts[0].id : "", sender_name: profile.full_name ?? "", signature: profile.signature ?? "", purpose: r.workflow === "outreach" ? guessPurpose(text) : "",
+      ...(r.workflow === "outreach" ? { relationship: guessRelationship(text), soft_ask: guessSoftAsk(text) } : {}), ...(r.tone ? { tone: r.tone } : {}) } as never,
     execution_config: { provider } as never,
     documents: (o.documentIds ?? []).map((documentId) => ({ documentId, usage: "context" as const })),
   });
   const made = await getProject(sql, workspaceId, id);
   const attach = r.workflow === "outreach" && wantsResumeAttached(text) ? await attachResume(sql, workspaceId, id, o.documentIds ?? []) : undefined;
-  const understanding: Understanding = { ...r.understanding, auto: { title: made.title, workflow: made.workflow, objective: made.objective, tone: made.email_config.tone, how_many: made.execution_config.max_qualified_total, purpose: made.email_config.purpose },
+  const understanding: Understanding = { ...r.understanding, auto: { title: made.title, workflow: made.workflow, objective: made.objective, tone: made.email_config.tone, how_many: made.execution_config.max_qualified_total, purpose: made.email_config.purpose,
+      audience: made.email_config.audience, relationship: made.email_config.relationship, desired_result: made.email_config.desired_result, soft_ask: made.email_config.soft_ask },
     ...(attach ? { attach } : {}), ...(wantsStart(text) ? { start_when_ready: true } : {}) };
   await sql`update projects set brief = ${text}, understanding = ${sql.json(understanding as never)} where id = ${id}`;
   const every = r.workflow !== "outreach" ? wantsMonitor(text) : null;
@@ -218,6 +220,9 @@ You turn a rough request into a project plan. The user writes the way they text:
   const mine = { title: now.title === auto.title, workflow: now.workflow === auto.workflow, objective: now.objective === auto.objective,
     tone: now.email_config.tone === auto.tone, how_many: now.execution_config.max_qualified_total === auto.how_many,
     purpose: (now.email_config.purpose ?? "") === (auto.purpose ?? ""),
+    // B01: each of these is rewritten only while it still holds what Atlas itself last wrote.
+    audience: (now.email_config.audience ?? "") === (auto.audience ?? ""), relationship: (now.email_config.relationship ?? "") === (auto.relationship ?? ""),
+    desired_result: (now.email_config.desired_result ?? "") === (auto.desired_result ?? ""), soft_ask: (now.email_config.soft_ask ?? "") === (auto.soft_ask ?? ""),
     targets: !Object.entries(now.targets ?? {}).some(([k, v]) => k !== "min_relevance" && String(v).trim()) || JSON.stringify(now.targets) === JSON.stringify((now.understanding as { targets?: unknown }).targets) }; // empty, or still exactly what Atlas wrote last time
   const workflow = mine.workflow ? b.workflow : now.workflow;
   const keys = TARGET_KEYS[workflow];
@@ -231,13 +236,18 @@ You turn a rough request into a project plan. The user writes the way they text:
     tone: mine.tone && b.tone ? b.tone.slice(0, 200) : now.email_config.tone,
     how_many: mine.how_many && b.how_many && b.how_many > 0 ? Math.min(1000, Math.round(b.how_many)) : now.execution_config.max_qualified_total,
     purpose: mine.purpose && b.email_purpose && workflow === "outreach" ? b.email_purpose : now.email_config.purpose ?? "",
+    // A reading that says nothing leaves Atlas's earlier guess alone; it never blanks a field.
+    audience: mine.audience && b.audience && workflow === "outreach" ? b.audience.slice(0, 300) : now.email_config.audience ?? "",
+    relationship: mine.relationship && b.relationship && workflow === "outreach" ? b.relationship : now.email_config.relationship ?? "",
+    desired_result: mine.desired_result && b.desired_result && workflow === "outreach" ? b.desired_result.slice(0, 300) : now.email_config.desired_result ?? "",
+    soft_ask: mine.soft_ask && b.soft_ask && workflow === "outreach" ? b.soft_ask.slice(0, 300) : now.email_config.soft_ask ?? "",
   };
   const applied: Understanding = { ...understanding, auto: { ...next, workflow } };
   // Only the keys Atlas owns are merged into the two settings objects; a mailbox or budget picked meanwhile is untouched.
   await sql`update projects set title = ${next.title}, workflow = ${workflow}, objective = ${next.objective},
     targets = ${mine.targets ? sql.json(targets) : sql.json(now.targets as never)},
     execution_config = execution_config || ${sql.json({ mode: workflow === "outreach" ? (now.execution_config.mode === "research_only" && now.workflow === "outreach" ? "research_only" : "research_and_drafts") : "research_only", max_qualified_total: next.how_many })},
-    email_config = email_config || ${sql.json({ tone: next.tone, purpose: next.purpose, ...(b.email_length && /\d/.test(b.email_length) && now.email_config.target_length === DEFAULT_LENGTH ? { target_length: b.email_length } : {}) })},
+    email_config = email_config || ${sql.json({ tone: next.tone, purpose: next.purpose, audience: next.audience, relationship: next.relationship, desired_result: next.desired_result, soft_ask: next.soft_ask, ...(b.email_length && /\d/.test(b.email_length) && now.email_config.target_length === DEFAULT_LENGTH ? { target_length: b.email_length } : {}) })},
     understanding = ${sql.json({ ...applied, targets: mine.targets ? targets : undefined } as never)}
       || case when understanding ? 'start_when_ready' then jsonb_build_object('start_when_ready', understanding->'start_when_ready') else '{}'::jsonb end
     where id = ${projectId} and workspace_id = ${workspaceId}`;

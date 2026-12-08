@@ -25,12 +25,55 @@ export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 
 /** A first guess from the user's own words, before any AI reading. "" when nothing says. */
 export function guessPurpose(text: string): EmailPurpose | "" {
-  const t = text.toLowerCase();
-  if (/\b(undergrad\w*|student)?\s*research (position|opportunit\w*|role|assistant)|\b(get|getting) involved|\bjoin (your|their|a|the) (lab|group|team)|\b(ra|ura|urop|reu)\b|\bwork (in|with|for) (their|your|a) (lab|group)|\b(ask|asking) (about|for) (undergrad\w* )?research\b|\bresearch (internship|experience)\b/.test(t)) return "research_position";
+  // A fallback ("if there's no opening, ask for advice") says what to settle for, not what the emails are for.
+  const soft = guessSoftAsk(text);
+  const t = (soft ? text.replace(soft, "") : text).toLowerCase();
+  if (/\b(undergrad\w*|student)?\s*research (position|opportunit\w*|role|assistant)|\b(get|getting) involved|\bjoin (your|their|a|the) (lab|group|team)|\b(ra|ura|urop|reu)\b|\bwork (in|with|for) (their|your|a) (lab|group)|\b(ask|asking) (about|for) (undergrad\w* )?research\b|\babout (undergrad\w*|student) research\b|\bresearch (internship|experience)\b/.test(t)) return "research_position";
   if (/\b(discuss|talk about|chat about|ask (them |him |her )?(a )?questions? about|question about) (their|his|her|the) (paper|work|research|study)\b|\bjust (want to )?(ask|talk|chat)\b/.test(t)) return "discussion";
   if (/\b(internship|job|position|role|hiring|recruit\w*|apply|application)s?\b/.test(t)) return "job";
   if (/\b(coffee chat|informational|network\w*|advice|mentor\w*|career path)\b/.test(t)) return "networking";
   return "";
+}
+
+export const RELATIONSHIPS = ["first_contact", "met_before", "referred", "existing"] as const;
+export type Relationship = (typeof RELATIONSHIPS)[number];
+
+/** How the user knows the people, from their own words. "" when nothing says (a first email is then the default). */
+export function guessRelationship(text: string): Relationship | "" {
+  const t = text.toLowerCase();
+  if (/\b(referred|introduced) (me )?(by|to)\b|\b\w+ (suggested|recommended) (i|that i|me)\b/.test(t)) return "referred";
+  if (/\b(i|we) (met|spoke|talked)\b|\bmet (them|him|her|at)\b|\bfrom the (conference|career fair|talk|event|workshop)\b/.test(t)) return "met_before";
+  // Only when they are the people being written to ("email my old professors"), not when one is merely mentioned ("profs like my advisor").
+  if (/\b(email|write to|message|reach out to|contact|ask)\s+(all\s+)?(my|our)\s+(old\s+|former\s+|current\s+)?(professor|prof|advisor|adviser|manager|ta|teacher|mentor|colleague|boss)s?\b|\b(people|everyone) (i|we) (already )?know\b/.test(t)) return "existing";
+  if (/\b(cold|never (met|talked|spoken))\b|\bdon'?t know (them|him|her)\b/.test(t)) return "first_contact";
+  return "";
+}
+
+/** A softer ask the user wants as a fallback, in their words: "if there's no opening, ask for advice on how to prepare". */
+export function guessSoftAsk(text: string): string {
+  const m = /\bif (?:there(?:'s| is| are)|they (?:have|don'?t have)) no(?:t (?:any|an?))? (?:opening|openings|position|positions|spot|spots|room|opportunit\w+)[^,.;]*?[,;]?\s+(?:then\s+)?(?:ask|request)(?: them| her| him)?\s+(?:for\s+|about\s+|if\s+|whether\s+)?([^.;\n]{4,200})/i.exec(text);
+  return m ? m[1].trim().replace(/\s+/g, " ") : "";
+}
+
+export type OutreachBrief = { audience?: string; relationship?: Relationship | ""; desired_result?: string; soft_ask?: string };
+
+const RELATIONSHIP_GUIDE: Record<Relationship, string> = {
+  first_contact: "They don't know the user: say who the user is early, in a sentence, before the ask.",
+  met_before: "They have met before. Refer to it only as the user's request or profile describes it; never invent where or when.",
+  referred: "Someone pointed the user to them. Name that person only if the user's request names them.",
+  existing: "They already know each other: no introduction, get to the point.",
+};
+
+/** The owner's own settings for these emails, as lines for the writer. Empty when none are set. */
+export function outreachBrief(b: OutreachBrief | undefined): string {
+  if (!b) return "";
+  const lines = [
+    b.audience?.trim() && `- Writing to: ${b.audience.trim()}`,
+    b.relationship && `- ${RELATIONSHIP_GUIDE[b.relationship]}`,
+    b.desired_result?.trim() && `- What the user hopes for: ${b.desired_result.trim()}`,
+    b.soft_ask?.trim() && `- If that isn't possible for them, offer this softer ask in one sentence: ${b.soft_ask.trim()}`,
+  ].filter(Boolean);
+  return lines.length ? `\nTHESE EMAILS (the user's settings; if WHAT THE USER ASKED FOR says otherwise, follow the request)\n${lines.join("\n")}` : "";
 }
 
 const PURPOSE_GUIDE: Record<EmailPurpose, string> = {
@@ -53,7 +96,7 @@ const PURPOSE_GUIDE: Record<EmailPurpose, string> = {
  * ask and the shape, never the honesty rules. No rigid paragraph order: a paper-first opening and a who-I-am-first
  * opening are both fine. Ordinary courtesy (greeting, thanks) may read like any other email; the substance may not.
  */
-export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intro" | "direct"; purpose?: EmailPurpose | "" } = {}) {
+export function emailGuide(o: { kind?: "initial" | "follow_up" | "reply" | "intro" | "direct"; purpose?: EmailPurpose | ""; brief?: OutreachBrief } = {}) {
   const kind = o.kind ?? "initial";
   const common = `HOW TO WRITE THE EMAIL
 - Write as this user, to this one person. Specific and genuine beats polished and generic.
@@ -82,7 +125,7 @@ FIRST EMAIL
 - The user: connect one or two true, relevant things they have done (a named project, course, result or role), plainly.
 - One clear, low-pressure ask that matches the purpose.
 
-${PURPOSE_GUIDE[o.purpose || "other"]}`;
+${PURPOSE_GUIDE[o.purpose || "other"]}${outreachBrief(o.brief)}`;
 }
 
 /** Kept for callers that write first emails with no stated purpose. */

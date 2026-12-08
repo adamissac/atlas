@@ -139,6 +139,15 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
       where l.project_id = ${p.id} and t.workspace_id = ${ws} order by m.sent_at desc limit 4`,
   ]) : [[], []];
   const fresh = p.status === "draft" || !!u?.question || reading;
+  // What Atlas understood, as plain pairs: who and where to look, then (outreach) what the emails are for and how they should go.
+  const ec = p.email_config;
+  const understood: [string, string][] = [
+    ...Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).map(([k, v]) => [label(k), String(v)] as [string, string]),
+    ...(drafts ? ([
+      ["Emails are for", ec.purpose ? PURPOSE_LABEL[ec.purpose] : ""], ["Writing to", ec.audience ?? ""], ["You and them", ec.relationship ? RELATIONSHIP_LABEL[ec.relationship] : ""],
+      ["Hoping for", ec.desired_result ?? ""], ["If not, asking for", ec.soft_ask ?? ""], ["Emails sound", ec.tone],
+    ] as [string, string][]).filter(([, v]) => v) : []),
+  ];
   const fullLog = (
     <details className="mt-2 text-xs">
       <summary className="cursor-pointer text-muted hover:text-fg">Every step, with the searches</summary>
@@ -241,10 +250,9 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
                 {u?.attach && (u.attach.filename
                   ? <p className="text-xs">Every email gets your résumé attached: <span className="font-medium">{u.attach.filename}</span></p>
                   : <p className="text-xs text-warn">You asked to attach your résumé, but there is none in Library yet. <Link href="/files" className="underline">Upload it</Link> and the emails will carry it.</p>)}
-                {Object.entries(p.targets ?? {}).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).length > 0 && (
+                {understood.length > 0 && (
                   <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
-                    {Object.entries(p.targets).filter(([k, v]) => k !== "min_relevance" && String(v).trim()).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{label(k)}</dt><dd>{String(v)}</dd></div>)}
-                    {drafts && <div className="contents"><dt className="text-muted">Emails sound</dt><dd>{p.email_config.tone}</dd></div>}
+                    {understood.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd>{v}</dd></div>)}
                   </dl>
                 )}
                 {u?.based_on && <p className="text-xs"><span className="text-muted">Based on </span><Link href={`/projects/${u.based_on.id}`} className="underline hover:text-accent">{u.based_on.title}</Link></p>}
@@ -268,6 +276,9 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
     </div>
   );
 }
+
+const PURPOSE_LABEL: Record<string, string> = { research_position: "Getting involved in their research", discussion: "Discussing their work", job: "A job or internship", networking: "Advice or a short chat", other: "What you asked" };
+const RELATIONSHIP_LABEL: Record<string, string> = { first_contact: "First contact", met_before: "You've met", referred: "Someone referred you", existing: "You already know them" };
 
 /** This run's numbers, then the project's totals, in a few words. Only counted things; nothing estimated. */
 function runSummary(f: core.ProjectFollow, outreach: boolean) {
