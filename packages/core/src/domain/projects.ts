@@ -25,6 +25,12 @@ export const EmailConfigSchema = z.object({
   signature: z.string().max(2000).optional().default(""),
   // What the emails are for (domain/prompt.ts EMAIL_PURPOSES): it decides the ask and the ending. "" = as the request says.
   purpose: z.enum(["", "research_position", "discussion", "job", "networking", "other"]).catch("").optional().default(""),
+  // B01: the rest of what the emails are for. All optional; "" = not said. Atlas fills them from the request while they
+  // are still its own guess; the owner's edits win. Read by emailGuide (domain/prompt.ts).
+  audience: z.string().max(300).catch("").optional().default(""),
+  relationship: z.enum(["", "first_contact", "met_before", "referred", "existing"]).catch("").optional().default(""),
+  desired_result: z.string().max(300).catch("").optional().default(""),
+  soft_ask: z.string().max(300).catch("").optional().default(""),
   tone: z.string().max(200).optional().default("warm, concise, professional"),
   target_length: z.string().max(100).optional().default("150-220 words"),
   follow_up_days: z.coerce.number().int().min(0).max(90).default(12),

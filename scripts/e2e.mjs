@@ -454,6 +454,8 @@ async function main() {
   const axeSrc = readFileSync("node_modules/axe-core/axe.min.js", "utf8");
   const pendingDraft = q(`select id from email_drafts where status = 'pending_approval' order by created_at limit 1`);
   const a11yPages = ["/", "/projects", `/projects/${outreach}`, `/projects/${outreach}?tab=people`, `/projects/${outreach}?tab=instructions`, "/inbox", `/approvals?draft=${pendingDraft}`, "/contacts", "/profile", "/settings", "/integrations", "/activity"];
+  // A row that is still fading in reads as low contrast for a moment; check what the page looks like once it settles.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const theme of ["dark", "light"]) {
     await page.context().addCookies([{ name: "atlas_theme", value: theme, url: URL_ }]);
     for (const path of a11yPages) {
@@ -463,6 +465,7 @@ async function main() {
       ok(v.length === 0, `${theme} ${path}: ${v.join("; ")}`);
     }
   }
+  await page.emulateMedia({ reducedMotion: null });
   await page.context().addCookies([{ name: "atlas_theme", value: "dark", url: URL_ }]);
   await page.goto(URL_);
   await page.keyboard.press("Tab");

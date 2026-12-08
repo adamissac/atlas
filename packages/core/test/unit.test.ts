@@ -264,6 +264,30 @@ describe("what an email is for, and how it ends", () => {
     expect(reply).not.toMatch(/FIRST EMAIL/);
     expect(emailGuide({ kind: "follow_up" })).toMatch(/never repeat it/);
   });
+  it("B01 reads how the user knows them and a softer ask, from their own words", async () => {
+    const { guessRelationship, guessSoftAsk } = await import("../src/domain/prompt");
+    expect(guessRelationship("email the profs my TA referred me to")).toBe("referred");
+    expect(guessRelationship("follow up with people I met at the career fair")).toBe("met_before");
+    expect(guessRelationship("email my old professors about recommendation letters")).toBe("existing");
+    expect(guessRelationship("find profs like my advisor who work on robots")).toBe(""); // mentioned, not written to
+    expect(guessRelationship("email profs about robots")).toBe("");
+    expect(guessSoftAsk("email robotics profs about research, if there's no opening ask for advice on how to prepare")).toBe("advice on how to prepare");
+    expect(guessSoftAsk("if they have no positions, ask if I could sit in on a lab meeting")).toBe("I could sit in on a lab meeting");
+    expect(guessSoftAsk("email robotics profs about research")).toBe("");
+  });
+  it("B01 the owner's settings for these emails reach the writer, and nothing shows when none are set", async () => {
+    const { emailGuide } = await import("../src/domain/prompt");
+    const g = emailGuide({ purpose: "research_position", brief: { audience: "robotics professors", relationship: "first_contact", desired_result: "a short call", soft_ask: "advice on how to prepare" } });
+    expect(g).toMatch(/THESE EMAILS/);
+    expect(g).toMatch(/Writing to: robotics professors/);
+    expect(g).toMatch(/say who the user is early/);
+    expect(g).toMatch(/What the user hopes for: a short call/);
+    expect(g).toMatch(/softer ask in one sentence: advice on how to prepare/);
+    expect(g).toMatch(/follow the request/); // what the user asks now wins over saved settings
+    expect(emailGuide({ purpose: "research_position" })).not.toMatch(/THESE EMAILS/);
+    expect(emailGuide({ purpose: "research_position", brief: { audience: "", relationship: "", soft_ask: "" } })).not.toMatch(/THESE EMAILS/);
+    expect(emailGuide({ kind: "reply", brief: { audience: "robotics professors" } })).not.toMatch(/THESE EMAILS/); // first emails only
+  });
   it("the signature comes once, from one place, with a sign-off", async () => {
     const { resolveSignature, signOff } = await import("../src/domain/prompt");
     const body = "Dear Professor Lee,\n\nA question about your paper.\n\nThank you so much for your time!";

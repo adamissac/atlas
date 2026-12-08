@@ -243,3 +243,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   Waiting on others; the Gmail note no longer says drafts need it and shows only when something waits to go. A link to
   an already-sent email now opens it (it opened another one).
 - 2026-12-08 · F10: the sidebar's Inbox shows unread ("N new") apart from what needs you. e2e checks it.
+- 2026-12-08 · B01: a project's emails carry who they're for, how the owner knows them, what they hope for and a softer
+  ask, read from the request ("if there's no opening, ask for advice") and editable in Email details; the writer gets them
+  for first emails only, and the request wins over them. e2e's accessibility pass now runs with animations off. Tests 359.

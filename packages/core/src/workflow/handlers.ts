@@ -98,7 +98,7 @@ async function generateEmail(sql: Sql, workspaceId: string, projectId: string, t
   const ctx = await assembleContext(sql, workspaceId, projectId, { focus: task });
   const provider = deps.provider ?? (await getProvider(sql, workspaceId, ctx.project.execution_config.provider));
   const r = await runAI(sql, provider, projectScope(ctx.project), {
-    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.\n\n${emailGuide({ kind, purpose: ctx.project.email_config.purpose })}`, input: `${ctx.text}\n\n## TASK\n${task}`,
+    instructions: `${SECURITY_POLICY}\n\nYou write one individually personalized email.\n\n${emailGuide({ kind, purpose: ctx.project.email_config.purpose, brief: kind === "initial" ? ctx.project.email_config : undefined })}`, input: `${ctx.text}\n\n## TASK\n${task}`,
     schema: EmailSchemaJson, schemaName: "personalized_email", model: ctx.project.execution_config.model || undefined, webSearch: false,
   });
   const g = EmailZ.safeParse(r.output);

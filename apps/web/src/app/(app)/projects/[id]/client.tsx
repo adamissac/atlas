@@ -110,6 +110,21 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
 
       {outreach && <More title="Email details">
         <div className="grid gap-4 md:grid-cols-3">
+          <Field label="What the emails are for">
+            <Select value={String(p.email.purpose ?? "")} onChange={(ev) => e("purpose", ev.target.value)}>
+              <option value="">As my request says</option><option value="research_position">Getting involved in their research</option><option value="discussion">Discussing their work</option>
+              <option value="job">A job or internship</option><option value="networking">Advice or a short chat</option><option value="other">Something else (as I asked)</option>
+            </Select>
+          </Field>
+          <Field label="Writing to"><Input value={String(p.email.audience ?? "")} placeholder="e.g. robotics professors" onChange={(ev) => e("audience", ev.target.value)} /></Field>
+          <Field label="You and them">
+            <Select value={String(p.email.relationship ?? "")} onChange={(ev) => e("relationship", ev.target.value)}>
+              <option value="">Not said (first contact)</option><option value="first_contact">First contact</option><option value="met_before">We've met</option>
+              <option value="referred">Someone referred me</option><option value="existing">We already know each other</option>
+            </Select>
+          </Field>
+          <Field label="Hoping for" className="md:col-span-2"><Input value={String(p.email.desired_result ?? "")} placeholder="e.g. a spot in the lab this summer" onChange={(ev) => e("desired_result", ev.target.value)} /></Field>
+          <Field label="If not, ask for" hint="A softer ask the email offers if the main one isn't possible. Leave empty for none."><Input value={String(p.email.soft_ask ?? "")} placeholder="e.g. advice on how to prepare" onChange={(ev) => e("soft_ask", ev.target.value)} /></Field>
           <Field label="Your name"><Input value={String(p.email.sender_name ?? "")} onChange={(ev) => e("sender_name", ev.target.value)} /></Field>
           <Field label="Tone"><Input value={String(p.email.tone ?? "")} onChange={(ev) => e("tone", ev.target.value)} /></Field>
           <Field label="Length"><Input value={String(p.email.target_length ?? "")} onChange={(ev) => e("target_length", ev.target.value)} /></Field>
