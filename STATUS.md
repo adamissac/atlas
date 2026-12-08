@@ -259,3 +259,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
   editor treating a version it didn't make (a rewrite, going back) as your unsaved edit.
 - 2026-12-08 · Emails: change attachments from the editor (Library files, a new version, needs your OK). File-usage
   dropdowns got accessible names. Tests 367.
+- 2026-12-08 · F18: after screenshots retaken; main tasks measured in clicks on the demo (`scripts/task-flows.mjs`,
+  table in EMAIL_UX_PROGRESS.md). B22 followed (no new reports or integrations).

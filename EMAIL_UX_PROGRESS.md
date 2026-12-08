@@ -92,6 +92,8 @@ Not done in this pass:
 |---|---|---|
 | B18: eval suite | Part | `pnpm eval:email` (`scripts/eval-email-quality.mts`):<br>• 10 fictional cases: research position with a paper; a messy edit with "dont mention my GPA"; a paper discussion only; a recruiter; an intro ask; a follow-up; a meeting yes; a thank-you; an extension request; a lab with no paper<br>• the same guidance and sign-off as the app<br>• mechanical checks (`domain/email-rubric.ts`, unit-tested): one signature, one sign-off, length, filler, names the work, asks a question, an ask that fits the purpose, an advice fallback, no forced paper, no invented numbers, leaves out what was excluded<br>• a blind 1–5 rating sheet<br>The simulated writer only checks the plumbing (4 checks fail on its canned text, as they should). |
 | Real-model run of the eval | **Blocked** | Needs the ChatGPT plan on the owner's Mac (`EVAL_PROVIDER=codex_local pnpm eval:email`) or an API key with explicit paid consent. Not run. |
+| F18: design workflow | Done (Dec 8) | Before and after screenshots come from the running app on fictional data (`scripts/screens.mjs`); the after set in `docs/screens/after` was retaken on Dec 8 after F13, F09 and the editor changes. Task flows and click counts are measured, not estimated: see "Main tasks, in clicks" below (`scripts/task-flows.mjs`). Changes go into shared components (one email editor, one stage model, one activity line), not page by page. No mockups are presented as screenshots. |
+| B22: no new reports, dashboards or integrations while email is unfinished | Followed | Nothing of that kind was added in this pass; every change above serves the email workspace, research for emails, or the safety around sending. Existing features stay reachable. |
 | B14: human quality review | **Blocked** | Needs the owner to rate the sheet. No email has been rated by the owner. |
 
 ## For the owner
@@ -100,3 +102,24 @@ Not done in this pass:
 - Migration 0025 (lookup indexes) only adds indexes; the Mac gets it from `./atlas update` / `./atlas restart` like 0024.
 - Migration 0024 (standalone email) is additive; code from before it works against it unchanged. The Mac's database gets it from `./atlas update` (which backs up first) or `./atlas restart`. The Supabase database is still empty at 0011 (checked Dec 8): `./atlas cloud` brings it to 0024 when the data moves.
 - To judge the writing, run `EVAL_PROVIDER=codex_local pnpm eval:email` on the Mac, then fill in the ratings in `docs/eval/email-quality.md`.
+
+## Main tasks, in clicks (F18)
+
+Measured on Dec 8 by `node scripts/task-flows.mjs` against `pnpm demo` (fictional data, simulated AI and mailbox; nothing real is sent). A confirmation dialog counts as a click. "Keys" are shortcuts and Enter; "Text typed" counts boxes filled in.
+
+| Task | Starts at | Clicks | Keys | Text typed | Result |
+|---|---|---|---|---|---|
+| Change an email's wording, then approve it for later | `/` | 3 | 0 | 1 | done |
+| Go back to the earlier version of that email (already open) | the email just edited | 3 | 0 | 0 | done |
+| Ask Atlas to rewrite an email | `/` | 2 | 0 | 1 | done |
+| Change what files an email carries | `/` | 4 | 0 | 0 | done |
+| Open a reply that waits on you | `/` | 1 | 0 | 0 | done |
+| See everything about one person in a project | `/` | 3 | 0 | 0 | done |
+| Ask Atlas about the email on screen | `/approvals` | 0 | 2 | 1 | done |
+| Start a project from one sentence | `/` | 1 | 0 | 1 | done |
+| Read the first email that needs you and send it | `/` | 3 | 0 | 0 | done |
+
+Notes:
+- Sending is three clicks from Home: open the email, Send…, confirm. The confirmation is deliberate (exact-version approval).
+- In the Home box Enter adds a line and Continue sends it, so a long request can be typed comfortably. One click.
+- Ask Atlas works with no clicks: ⌘J, type, Enter.
