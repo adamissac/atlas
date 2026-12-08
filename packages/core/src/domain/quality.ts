@@ -196,3 +196,23 @@ export function exclusionsIn(request: string): string[] {
   }
   return out;
 }
+
+/**
+ * Which of the researched claims an email actually rests on (B06): the ones whose source it names (a paper's title) or
+ * most of whose distinctive words it repeats. The recipient's address claim counts when the email goes to that address.
+ * Used to record an email's evidence, and recomputed when the email is rewritten or edited.
+ */
+export function claimsUsed<T extends { id: string; claim: string; source_title?: string | null }>(email: { to?: string; subject: string; body: string }, claims: T[]): T[] {
+  const text = ` ${words(`${email.subject} ${email.body}`).join(" ")} `;
+  const have = new Set(words(`${email.subject} ${email.body}`).map(stem));
+  return claims.filter((c) => {
+    const addr = /^Professional email:\s*(\S+)/i.exec(c.claim)?.[1];
+    if (addr) return !!email.to && addr.toLowerCase() === email.to.toLowerCase();
+    const title = words(c.source_title ?? "").join(" ");
+    if (title.split(" ").length >= 3 && text.includes(` ${title} `)) return true;
+    const k = keywords(c.claim).filter((w) => w.length >= 4).map(stem);
+    if (k.length < 2) return false;
+    const hit = k.filter((w) => have.has(w)).length;
+    return hit >= Math.min(3, k.length) && hit / k.length >= 0.5;
+  });
+}

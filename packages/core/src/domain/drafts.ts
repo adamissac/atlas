@@ -1,4 +1,4 @@
-import { checkStatements, exclusionHits, similarity, support } from "./quality";
+import { checkStatements, claimsUsed, exclusionHits, similarity, support } from "./quality";
 import { assertOutreachAllowed } from "./policy";
 import { enqueue } from "../workflow/queue";
 import { newRfcMessageId } from "../email/mime";
@@ -191,9 +191,11 @@ export async function getDraft(sql: Db, workspaceId: string, draftId: string) {
   const current = versions.find((v) => v.version === d.current_version)!;
   const attachments = await sql`select * from draft_attachments where draft_version_id = ${current.id}`;
   const approvals = await sql`select * from email_approvals where draft_id = ${draftId} order by created_at desc`;
+  // The sources this version rests on. An empty list means it rests on none; only a version from before this was
+  // recorded (null) falls back to what was found about the person.
   const claims = current.supporting_claim_ids?.length
-    ? await sql`select * from research_claims where id in ${sql(current.supporting_claim_ids)}`
-    : d.contact_id && d.project_id ? await sql`select * from research_claims where contact_id = ${d.contact_id} and project_id = ${d.project_id} order by retrieved_at desc limit 20` : [];
+    ? await sql`select * from research_claims where id in ${sql(current.supporting_claim_ids)} and workspace_id = ${workspaceId}`
+    : current.supporting_claim_ids == null && d.contact_id && d.project_id ? await sql`select * from research_claims where contact_id = ${d.contact_id} and project_id = ${d.project_id} and workspace_id = ${workspaceId} order by retrieved_at desc limit 20` : [];
   const outbox = await sql`select * from outbox_jobs where draft_id = ${draftId} order by created_at desc`;
   return { draft: d, current, versions, attachments, approvals, claims, outbox };
 }
@@ -272,9 +274,13 @@ export async function addDraftVersion(sql: Sql, workspaceId: string, draftId: st
     const atts = await tx`select * from draft_attachments where draft_version_id = ${cur.id}`;
     const hash = contentHash({ to: cur.to_email, subject: v.subject, body: v.body, attachmentShas: atts.map((a) => a.sha256), attachmentNames: atts.map((a) => a.filename) });
     const next = d.current_version + 1;
+    // The new text's evidence, worked out again: a claim the rewrite or edit dropped is no longer listed, one it added is.
+    const pool = await tx<{ id: string; claim: string; source_title: string | null }[]>`select id, claim, source_title from research_claims where workspace_id = ${workspaceId}
+      and (id = any(${cur.supporting_claim_ids ?? []}::uuid[]) or (${d.contact_id}::uuid is not null and contact_id = ${d.contact_id} and project_id = ${d.project_id} and verification_status = 'verified'))`;
+    const evidence = claimsUsed({ to: cur.to_email, subject: v.subject, body: v.body }, pool).map((c) => c.id);
     const [nv] = await tx`insert into draft_versions (draft_id, version, to_email, subject, body_text, content_hash, validation, rationale, supporting_claim_ids, prompt_version, generated_by)
       values (${draftId}, ${next}, ${cur.to_email}, ${v.subject}, ${v.body}, ${hash}, ${tx.json(v.validation as never)}, ${v.rationale ?? cur.rationale},
-        ${cur.supporting_claim_ids}, ${v.promptVersion ?? cur.prompt_version}, ${v.generatedBy}) returning id`;
+        ${evidence}, ${v.promptVersion ?? cur.prompt_version}, ${v.generatedBy}) returning id`;
     for (const a of atts) {
       await tx`insert into draft_attachments (draft_version_id, document_version_id, filename, mime_type, sha256) values (${nv.id}, ${a.document_version_id}, ${a.filename}, ${a.mime_type}, ${a.sha256})`;
     }
