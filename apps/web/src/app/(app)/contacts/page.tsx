@@ -9,11 +9,16 @@ import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Contacts" };
 
-export default async function Contacts({ searchParams }: { searchParams: Promise<{ q?: string; contact?: string; project?: string }> }) {
+const PAGE = 100;
+
+export default async function Contacts({ searchParams }: { searchParams: Promise<{ q?: string; contact?: string; project?: string; n?: string }> }) {
   const s = await requireSession();
   const sp = await searchParams;
   const sql = core.db();
-  const [rows, projects] = await Promise.all([core.listContacts(sql, s.workspaceId, { q: sp.q?.trim(), projectId: sp.project || undefined }), core.listProjects(sql, s.workspaceId, { includeArchived: true })]);
+  const filter = { q: sp.q?.trim() || undefined, projectId: sp.project || undefined };
+  const n = Math.min(500, Math.max(PAGE, Number(sp.n) || PAGE));
+  const [rows, total, projects] = await Promise.all([core.listContacts(sql, s.workspaceId, { ...filter, limit: n }), core.countContacts(sql, s.workspaceId, filter), core.listProjects(sql, s.workspaceId, { includeArchived: true })]);
+  const more = `/contacts?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.project ? { project: sp.project } : {}), ...(sp.contact ? { contact: sp.contact } : {}), n: String(n + PAGE) })}`;
   return (
     <>
       <PageHeader title="Library" />
@@ -42,13 +47,20 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
               </tbody>
             </Table>
           )}
+          {total > rows.length && (
+            <p className="border-t border-line px-4 py-3 text-xs text-muted">
+              Showing {rows.length} of {total.toLocaleString()}.{" "}
+              {n < 500 ? <Link href={more} className="text-accent underline">Show {Math.min(PAGE, total - rows.length)} more</Link> : "Search to find the others."}
+            </p>
+          )}
         </Card>
-      } detail={sp.contact && <ContactDetail ws={s.workspaceId} id={sp.contact} others={rows.filter((r) => r.id !== sp.contact).map((r) => ({ id: r.id, name: `${r.full_name}${r.organization ? ` (${r.organization})` : ""}` }))} />} />
+      } detail={sp.contact && <ContactDetail ws={s.workspaceId} id={sp.contact} />} />
     </>
   );
 }
 
-async function ContactDetail({ ws, id, others }: { ws: string; id: string; others: { id: string; name: string }[] }) {
+async function ContactDetail({ ws, id }: { ws: string; id: string }) {
+  const others = await core.likelyDuplicates(core.db(), ws, id);
   const sql = core.db();
   const [c] = await sql`select c.*, o.name as organization from contacts c left join organizations o on o.id = c.organization_id where c.id = ${id} and c.workspace_id = ${ws}`;
   if (!c) return <Card><Empty title="Contact not found" /></Card>;
@@ -117,6 +129,7 @@ async function ContactDetail({ ws, id, others }: { ws: string; id: string; other
       {others.length > 0 && (
         <Card className="p-4">
           <div className="mb-2 text-[13px] font-semibold">Merge a duplicate into this contact</div>
+          <p className="mb-2 text-xs text-muted">People with the same last name or organization.</p>
           <ActionForm action={mergeContactsAction} hidden={{ into: id }} confirm="Merge the selected contact into this one? Its emails, projects and history move here." className="flex gap-2">
             <Select name="from" aria-label="Person to merge into this one" className="flex-1">{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>
             <Submit variant="secondary">Merge</Submit>
