@@ -106,6 +106,16 @@ async function execWithEvents(sql: Sql, provider: AIProvider, run: Run, scope: A
   }
 }
 
+/** When the owner last emailed this person (by address, or by name at the same organization), if ever. */
+async function alreadyEmailed(sql: Sql, workspaceId: string, c: Candidate): Promise<Date | null> {
+  const email = c.email ? normalizeEmail(c.email) : null;
+  const [r] = await sql<{ at: Date | null }[]>`select max(s.sent_at) as at from sent_messages s where s.workspace_id = ${workspaceId}
+    and (${email}::text is not null and s.to_email_normalized = ${email}
+      or s.contact_id in (select x.id from contacts x join organizations o on o.id = x.organization_id where x.workspace_id = ${workspaceId}
+        and x.normalized_name = ${normalizeName(c.full_name)} and o.normalized_name = ${normalizeOrg(c.organization ?? "")}))`;
+  return r?.at ?? null;
+}
+
 async function countQualified(sql: Sql, projectId: string) {
   const [r] = await sql`select count(*)::int as n from project_candidates where project_id = ${projectId} and (payload->>'qualified')::boolean`;
   return r.n as number;
@@ -262,8 +272,12 @@ async function step(sql: Sql, run: Run, job: Job, deps: StepDeps) {
     const [focus] = await sql`select * from discovery_frontier where project_id = ${run.project_id} and status = 'pending' order by visits, created_at limit 1`;
     const [{ known }] = await sql`select count(*)::int as known from project_candidates where project_id = ${run.project_id}`;
     const recent = await sql`select full_name, organization from project_candidates where project_id = ${run.project_id} order by created_at desc limit 80`;
-    const contacted = await sql`select distinct c.full_name from sent_messages s join contacts c on c.id = s.contact_id
-      where s.workspace_id = ${run.workspace_id} and (s.project_id is null or s.project_id <> ${run.project_id}) order by 1 limit 40`;
+    // People already emailed: everyone at this step's organization first (the likeliest repeats), then the most recent.
+    const contacted = await sql`select c.full_name, max(s.sent_at) as at,
+        bool_or(${focus ? sql`o.normalized_name = ${normalizeOrg(focus.label)}` : sql`false`}) as here
+      from sent_messages s join contacts c on c.id = s.contact_id left join organizations o on o.id = c.organization_id
+      where s.workspace_id = ${run.workspace_id} and (s.project_id is null or s.project_id <> ${run.project_id})
+      group by c.full_name order by here desc, at desc limit 60`;
     const explored = await sql`select label, status from discovery_frontier where project_id = ${run.project_id} order by updated_at desc limit 30`;
     await sql`update projects set current_step = ${`Step ${stepNo}: researching${focus ? ` ${focus.label}` : ""}`} where id = ${run.project_id}`;
     await log("research.started", `Step ${stepNo}: looking for up to ${cfg.max_candidates_per_step} new people${focus ? ` at ${focus.label}` : ""}`);
@@ -308,10 +322,15 @@ In sources_to_explore, list other organizations worth exploring later (kind "ins
         ? await sql`select 1 from project_candidates where project_id = ${run.project_id} and lower(payload->'candidate'->>'email') = ${normalizeEmail(c.data.email)} limit 1`
         : [];
       if (sameEmail.length) continue;
-      const [ins] = await sql`insert into project_candidates (workspace_id, project_id, frontier_id, identity_key, full_name, organization, payload)
-        values (${run.workspace_id}, ${run.project_id}, ${focus?.id ?? null}, ${candidateKey(c.data)}, ${c.data.full_name}, ${c.data.organization}, ${sql.json({ candidate: c.data } as never)})
+      // Someone the owner already emailed is recorded but goes no further: no page checks, no paper research, no draft.
+      // (The full duplicate check still runs before any email is written or sent.)
+      const prior = await alreadyEmailed(sql, run.workspace_id, c.data);
+      const [ins] = await sql`insert into project_candidates (workspace_id, project_id, frontier_id, identity_key, full_name, organization, payload, stage, last_error)
+        values (${run.workspace_id}, ${run.project_id}, ${focus?.id ?? null}, ${candidateKey(c.data)}, ${c.data.full_name}, ${c.data.organization}, ${sql.json({ candidate: c.data } as never)},
+          ${prior ? "skipped" : "discovered"}, ${prior ? `Already contacted (last email ${prior.toISOString().slice(0, 10)})` : null})
         on conflict (project_id, identity_key) do nothing returning id`;
-      if (ins) added++;
+      if (ins && prior) await log("contact.duplicate_detected", `${c.data.full_name} was emailed before; kept in the list, not researched again`, {}, "info");
+      else if (ins) added++;
     }
     if (focus) {
       await sql`update discovery_frontier set visits = visits + 1, new_candidates = new_candidates + ${added},

@@ -342,6 +342,31 @@ describe("B06/B07 nothing personal goes to the web-search turn", () => {
   });
 });
 
+describe("B04 people already emailed cost nothing", () => {
+  it("are recorded at discovery but get no page checks, no research and no draft; the run says why", async () => {
+    const p = await newProject({ max_qualified_total: 1, max_steps_per_run: 3 });
+    await sql`insert into sent_messages (workspace_id, to_email_normalized, subject, source, sent_at) values (${ws}, 'emailed@gatech.edu', 'Earlier', 'historical', now() - interval '40 days')`;
+    const checked: string[] = [];
+    const counting: Verifier = {
+      person: async (x) => { checked.push(x.fullName); return { status: "verified", detail: "ok" }; },
+      email: async () => ({ status: "verified", detail: "ok" }),
+      publication: async () => ({ status: "verified", detail: "ok" }),
+    };
+    const ai = new Scripted();
+    ai.research.push(research([cand("Emailed Before", "Georgia Institute of Technology", "emailed@gatech.edu"), cand("Fresh Person", "Georgia Institute of Technology", "fresh@gatech.edu")]));
+    await startProject(sql, ws, p);
+    await runStep(p, ai, counting);
+    await runStep(p, ai, counting);
+    const [c] = await sql`select stage, last_error from project_candidates where project_id = ${p} and full_name = 'Emailed Before'`;
+    expect(c.stage).toBe("skipped");
+    expect(c.last_error).toMatch(/^Already contacted \(last email \d{4}-\d{2}-\d{2}\)$/);
+    expect(checked).toEqual(["Fresh Person"]); // no page fetches for the person already emailed
+    expect((await sql`select v.to_email from email_drafts d join draft_versions v on v.draft_id = d.id where d.project_id = ${p}`).map((r) => r.to_email)).toEqual(["fresh@gatech.edu"]);
+    const events = await sql`select message from agent_events where project_id = ${p} and type = 'contact.duplicate_detected'`;
+    expect(events.some((e) => /Emailed Before was emailed before/.test(e.message))).toBe(true);
+  });
+});
+
 describe("F10 failed candidates resume without rediscovery", () => {
   it("a generation failure keeps the candidate and retries only the drafting stage", async () => {
     const p = await newProject();

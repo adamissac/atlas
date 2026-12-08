@@ -179,4 +179,5 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | The goal counts only emails that can go; a failed check gets one rewrite, then "needs fixing"; run counts and totals kept apart | Done | Unit tests (5 in goal-loop); e2e; smoke. Not seen with a real model yet |
 | Fast with a big mailbox and project (2,000 people, 4,000 conversations): every page under half a second; long lists page with the true total | Done | `pnpm perf:seed` + timings in EMAIL_UX_PROGRESS.md (B20); `scale.test.ts`. Migration 0025 (indexes only) |
 | Web searches never carry the owner's documents, past emails or never-mention list; an email records the sources it actually uses | Done | `provenance.test.ts`; goal-loop search-safety test |
+| Someone already emailed is caught when found and costs no research | Done | goal-loop test (no page fetch, no draft). Two-stage research not done (needs a real-model run) |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |
