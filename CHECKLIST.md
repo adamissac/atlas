@@ -200,5 +200,6 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Home box asks a few optional questions after Continue (what you want from them, your experience, résumé, what to leave out…), only what the request didn't say | Done | `ask-first.test.ts`; e2e |
 | The paid OpenAI API is no longer offered: no key form, no provider choice, no spend limits or price table; a key saved earlier can be removed | Done | typecheck; e2e |
 | Research runs in two passes: a light "who" pass, then their own papers only for relevant people you aren't already in touch with | Yes (Dec 8, simulated AI) | `goal-loop.test.ts` "B04 a light first pass…"; real-model tuning waits for the Mac |
+| A paper on their lab's page that they didn't write is called their lab's work, never "your paper" | Yes (Dec 8, test pages) | `whose-work.test.ts`, `goal-loop.test.ts` "B05 their lab's paper…" |
 | The live site runs the newest code on a current database, with the Mac worker on the same version | Yes (Dec 8) | Read-only: Vercel deployment `e2d330e`, `/api/health` (schema 0025, worker current). The connector's Supabase copy is at 0011; see B21 |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |
