@@ -525,12 +525,15 @@ async function main() {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  say("phone: no sideways scrolling, bottom bar opens Ask Atlas");
-  await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {
-    await page.goto(URL_ + path);
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    ok(over <= 1, `${path} scrolls sideways by ${over}px at 375px`);
+  say("phone and tablet: no sideways scrolling, bottom bar opens Ask Atlas");
+  // 768 is the narrowest width with the sidebar: tables are tightest there.
+  for (const [w, h] of [[768, 1024], [375, 812]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const path of ["/", "/projects", "/inbox", "/approvals", "/contacts", "/files", "/profile", "/settings", "/projects/new"]) {
+      await page.goto(URL_ + path);
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      ok(over <= 1, `${path} scrolls sideways by ${over}px at ${w}px`);
+    }
   }
   await page.goto(`${URL_}/inbox?filter=all`);
   for (const l of [main.getByRole("link", { name: "All", exact: true }), main.getByRole("link", { name: "Emails to approve" })]) {

@@ -261,3 +261,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
   dropdowns got accessible names. Tests 367.
 - 2026-12-08 · F18: after screenshots retaken; main tasks measured in clicks on the demo (`scripts/task-flows.mjs`,
   table in EMAIL_UX_PROGRESS.md). B22 followed (no new reports or integrations).
+- 2026-12-08 · Acceptance scorecard and final report (`docs/EMAIL_FIRST_ACCEPTANCE.md`). "Do the rest like that" now applies the
+  change just made to the other unsent emails of the same kind, skipping those already rewritten. 768 px sideways scroll on
+  Projects fixed; e2e checks 768 px.

@@ -477,6 +477,31 @@ describe("Ask Atlas", () => {
     expect((await sql`select 1 from workflow_jobs where type = 'draft.regenerate' and status = 'queued'`).length).toBe(queued);
     await sql`update workflow_jobs set status = 'cancelled' where status = 'queued'`;
   });
+  it("'do the rest like that' rewrites the other emails of the same kind with the change just made, and asks first", async () => {
+    const others = await sql`select id, kind from email_drafts where project_id = ${project} and id <> ${draft} and status in ('draft', 'pending_approval', 'approved') order by created_at`;
+    expect(others.length).toBeGreaterThan(1);
+    // One other unsent email is a different kind: "the rest" of first emails leaves it alone.
+    const [{ kind }] = await sql`select kind from email_drafts where id = ${draft}`;
+    const odd = others[0].id as string;
+    await sql`update email_drafts set kind = ${kind === "follow_up" ? "reply" : "follow_up"} where id = ${odd}`;
+    await ask("make this one shorter, keep the question about their paper", { draftId: draft });
+    expect((await lastActions())[0].type).toBe("revise_draft");
+    await ask("do the rest like that", { projectId: project });
+    const [a] = await lastActions();
+    expect([a.type, a.status]).toEqual(["revise_unsent_drafts", "proposed"]);
+    expect(a.summary).toMatch(/other unsent/);
+    expect(a.summary).toMatch(/shorter, keep the question about their paper/); // the change is the one made just before
+    const pinned = String(a.args._pin).split(",").map((x) => x.split("@")[0]);
+    expect(pinned).not.toContain(draft); // already done
+    expect(pinned).not.toContain(odd); // another kind of email
+    expect(pinned.sort()).toEqual(others.filter((o) => o.id !== odd && o.kind === kind).map((o) => o.id as string).sort());
+    expect(await resolveAssistantAction(sql, ws, user, a.id, true)).toMatchObject({ status: "done" });
+    const jobs = await sql`select payload from workflow_jobs where type = 'draft.regenerate' and status = 'queued' and payload->>'draftId' <> ${draft}`;
+    expect(jobs.map((j) => j.payload.draftId).sort()).toEqual(pinned.sort());
+    expect(jobs.every((j) => /shorter, keep the question about their paper/.test(j.payload.instructions))).toBe(true);
+    await sql`update workflow_jobs set status = 'cancelled' where status = 'queued'`;
+    await sql`update email_drafts set kind = ${kind} where id = ${odd}`;
+  });
   it("pauses at once but asks before starting work", async () => {
     await ask("pause", { projectId: project });
     expect((await lastActions())[0].status).toBe("done");

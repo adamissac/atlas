@@ -154,6 +154,7 @@ export class SimulatedProvider implements AIProvider {
         oneOff ? [act("write_email", `Thank you so much for your help this week. It made a real difference.`, { to: oneOff[2], subject: "Thank you" })]
         : /^reply\b/i.test(last) ? [act("draft_reply", "Thanks for your note. Thursday afternoon works well for me.")]
         : focus ? [act("change_focus", focus[1].trim()), ...(/don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: "project" })] : [])]
+        : /\b(do the (rest|others)|same for the (rest|others))\b/i.test(last) ? [act("revise_unsent_drafts", null)] // "like that": the change made just before
         : /\b(nicer|keep the question)\b/i.test(last) && !/all (the )?(unsent|drafts)/i.test(last) ? [act("revise_draft", last)] // an edit to this email, "dont mention" and all
         : /remember/i.test(last) ? [act("remember_preference", last.replace(/^.*remember( that)?\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]
         : /don'?t mention|never mention/i.test(last) ? [act("never_mention", last.replace(/^.*mention\s*/i, ""), { scope: /this project/i.test(last) ? "project" : "everywhere" })]

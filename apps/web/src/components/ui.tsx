@@ -147,7 +147,9 @@ export function Segments({ items }: { items: { href: string; label: string; acti
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn("overflow-x-auto", className)}>
+    // relative: a visually hidden header label (sr-only is position: absolute) stays inside this scroll box instead of
+    // widening the whole page on narrow screens.
+    <div className={cn("relative overflow-x-auto", className)}>
       <table className="w-full border-collapse text-[13px]">{children}</table>
     </div>
   );

@@ -227,6 +227,7 @@ Doing things
   change_focus: change what the current project is looking for ("actually focus more on optimization", "only west coast schools now"). text = the new focus in their words. It REPLACES the project's earlier focus (not added next to it), so later research and emails follow the new one; Atlas says what it was and what it is now. Use this, not update_instructions, when they change who or what the project is after. A "don't mention X" in the same message is a separate never_mention with scope "project".
   revise_draft: rewrite one email. target_id = the draft id (null = the selected email). text = exactly what to change, in plain words. A request about one email is not a standing preference; add a remember_preference with explicit=false only if it sounds like how they always want it.
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
+    "do the rest like that" / "same for the others" after an email was rewritten in this chat: revise_unsent_drafts with target_id = that email and text = the change asked for there. Atlas leaves out the emails already rewritten and keeps to the same kind of email.
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
   reminder: remind the user about anything on a date ("remind me friday to call the landlord", "remind me 3 days before the deadline"). text = what to remind them of, in their words, without the date. when = YYYY-MM-DD worked out from TODAY. repeat = weekly/monthly only if they said so. It links to the selected project, person or conversation, if any. Use remind_me instead only for "remind me about <this person>".
@@ -336,16 +337,34 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
       };
     }
     case "revise_unsent_drafts": {
-      needText();
       const p = await inProject();
-      const drafts = await sql`select id, current_version from email_drafts where project_id = ${p.id} and workspace_id = ${workspaceId} and status in ('draft', 'pending_approval', 'approved')`;
-      if (!drafts.length) throw new Error("There are no unsent emails in this project.");
+      // "Do the rest like that": the emails already rewritten in this chat are the example, not "the rest". The change is
+      // the one asked for there when the model left it out, and the rest are the same kind of email as the example.
+      const earlier = await sql`select a.args from assistant_actions a join agent_messages g on g.id = a.message_id
+        where a.workspace_id = ${workspaceId} and a.type = 'revise_draft' and a.status = 'done' and g.archived_at is null
+          and g.project_id is not distinct from ${projectId ?? null} order by a.created_at desc limit 50`;
+      const rewritten = earlier.map((r) => String(r.args?._pin ?? "").split("@")[0]).filter((x) => id(x));
+      const change = text || String(earlier[0]?.args?.text ?? "").trim();
+      if (!change) throw new Error("Atlas didn't get what to change. Say it in a sentence.");
+      if (change.length > 600) throw new Error("That is too long for one step. Say it in a sentence or two.");
+      const exampleId = id(a.target_id) ?? rewritten[0];
+      const [example] = exampleId ? await sql`select kind from email_drafts where id = ${exampleId} and workspace_id = ${workspaceId} and project_id = ${p.id}` : [];
+      const skip = [...new Set([...rewritten, ...(exampleId ? [exampleId] : [])])];
+      const drafts = await sql`select d.id, d.current_version, d.status from email_drafts d where d.project_id = ${p.id} and d.workspace_id = ${workspaceId}
+        and d.status in ('draft', 'pending_approval', 'approved') ${example ? sql`and d.kind = ${example.kind}` : sql``}
+        ${skip.length ? sql`and d.id <> all(${skip}::uuid[])` : sql``}
+        and not exists (select 1 from workflow_jobs j where j.workspace_id = ${workspaceId} and j.type = 'draft.regenerate'
+          and j.status in ('queued', 'running') and j.payload->>'draftId' = d.id::text)`;
+      if (!drafts.length) throw new Error(skip.length ? "There are no other unsent emails like that one in this project." : "There are no unsent emails in this project.");
+      const kind = example ? ({ initial: "first", follow_up: "follow-up", reply: "reply" } as Record<string, string>)[example.kind] ?? "" : "";
+      const approved = drafts.filter((d) => d.status === "approved").length;
       return {
-        summary: `Apply to ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${text}`,
+        summary: `Apply to ${drafts.length} ${skip.length ? "other " : ""}unsent ${kind ? `${kind} ` : ""}${drafts.length === 1 ? "email" : "emails"} in “${p.title}”: ${change}` +
+          (approved ? `. ${approved} already approved will need your OK again` : ""),
         ask: true,
-        pin: drafts.map((d) => d.id).sort().join(","),
+        pin: drafts.map((d) => `${d.id}@${d.current_version}`).sort().join(","),
         run: async () => {
-          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: withTheirExclusions(text, turn.said), baseVersion: d.current_version }, priority: 6 });
+          for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: withTheirExclusions(change, turn.said), baseVersion: d.current_version }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
         },
       };
@@ -556,7 +575,8 @@ async function decide(sql: Sql, workspaceId: string, userId: string | null, a: A
     throw new Error("This changed after Atlas asked (a newer version or a new message), so nothing was done. Ask again if you still want it.");
   }
   if (!confirmed && (p.ask || (turn.outside && !p.safe))) return { status: "proposed", summary: p.summary, pin: p.pin ?? "" };
-  return { status: "done", summary: p.summary, ...(await p.run()) };
+  // The pin is kept on a done action too: it says which email (and version) it acted on, so "do the rest" can leave it out.
+  return { status: "done", summary: p.summary, ...(p.pin !== undefined ? { pin: p.pin } : {}), ...(await p.run()) };
 }
 
 const STOPPED = "Atlas stopped partway through this (the worker restarted). Check whether it happened, and ask again if it didn't.";
