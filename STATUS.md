@@ -174,3 +174,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   is recorded and not sent again; one changed in Gmail makes the email wait (approval kept). A signed-out mailbox at send
   time makes the email wait instead of failing. The duplicate check no longer treats every draft in an Atlas thread as
   Atlas's own. Saving a Gmail copy never leaves a stale or second copy. No migration. Tests 301, e2e and smoke pass.
+- 2026-12-08 · F03 done (freshness). Pages re-read themselves only when something in the workspace actually changed
+  (one change mark, `/api/changes`, checked from the layout), never while you are typing, not while the tab is hidden,
+  and slower when quiet. The activity feed and the counts can't disagree. A "Not updated since …" note appears if the
+  server can't be reached. No migration. Tests 303, e2e (new two-tab stage) and smoke pass.

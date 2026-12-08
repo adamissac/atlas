@@ -18,6 +18,8 @@ export function LiveFeed({ initial, projectId, compact, showDebug = false, max =
     es.addEventListener("event", (m) => {
       const e = JSON.parse((m as MessageEvent).data) as FeedEvent;
       setEvents((prev) => (prev.some((p) => p.id === e.id) ? prev : [e, ...prev].slice(0, max)));
+      // The rest of the page catches up at once, so the feed and the counts never disagree for long.
+      window.dispatchEvent(new Event("atlas:changed"));
     });
     return () => es.close();
   }, [projectId, initial, max]);

@@ -312,6 +312,28 @@ async function main() {
   ok(q(`select status from email_drafts where id = '${oneOff}'`) === "sent", "Send should send the one-off email (simulated mailbox)");
   ok(q(`select project_id is null from sent_messages where draft_id = '${oneOff}'`) === "t", "it should be recorded as sent, with no project");
 
+  say("freshness: a change made elsewhere shows by itself, but never while you are typing, and in every tab");
+  q(`update projects set last_activity_at = now() where id = '${outreach}'`); // first in the sidebar's short list
+  await page.goto(URL_);
+  const title = q(`select title from projects where id = '${outreach}'`);
+  const sidebar = page.locator("aside");
+  await sidebar.getByText(title).first().waitFor();
+  const box = main.locator("textarea").first();
+  await box.click();
+  await box.pressSequentially("half-typed thought");
+  const other = await page.context().newPage();
+  await other.goto(URL_);
+  q(`update projects set title = 'Renamed elsewhere', updated_at = now() where id = '${outreach}'`); // as the worker or another tab would
+  await other.locator("aside").getByText("Renamed elsewhere").first().waitFor({ timeout: 20_000 }); // the other tab, without reloading
+  await page.waitForTimeout(6000);
+  ok(await sidebar.getByText(title).first().isVisible(), "the page should not re-render while the person is typing");
+  ok((await box.inputValue()) === "half-typed thought", "typing must not be interrupted");
+  await page.locator("h1, h2").first().click(); // leave the field
+  await sidebar.getByText("Renamed elsewhere").first().waitFor({ timeout: 20_000 });
+  ok((await box.inputValue()) === "half-typed thought", "what was typed should still be there after the page caught up");
+  await other.close();
+  q(`update projects set title = ${"'" + title.replace(/'/g, "''") + "'"}, updated_at = now() where id = '${outreach}'`);
+
   say("send without asking is paused: no switch, and the setting stays off");
   ok(q(`select coalesce(email_config->>'auto_send', 'false') from projects where id = '${outreach}'`) === "false", "send without asking should be off");
   await page.goto(`${URL_}/projects/${outreach}?tab=instructions`);

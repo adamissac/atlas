@@ -1,4 +1,5 @@
-import { cachedSchemaStatus, chatGPTStatus, config, db, overviewStats, workerMatches, workerStatus } from "@atlas/core";
+import { cachedSchemaStatus, changeMark, chatGPTStatus, config, db, overviewStats, workerMatches, workerStatus } from "@atlas/core";
+import { LiveRefresh } from "@/components/live-refresh";
 import { SchemaBehind } from "@/components/schema-behind";
 import { Shell } from "@/components/shell";
 import { requireSession } from "@/lib/session";
@@ -11,6 +12,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Never render pages on a database older than this code: they would fail on missing tables. Say what's going on instead.
   const schema = await cachedSchemaStatus(sql);
   if (!schema.ok) return <SchemaBehind missing={schema.missing} applied={schema.dbHead} />;
+  // Read first: anything that changes while this page renders makes the mark differ, so the page is read again.
+  const mark = await changeMark(sql, s.workspaceId);
   const [stats, worker, conns, projects] = await Promise.all([
     overviewStats(sql, s.workspaceId),
     workerStatus(sql),
@@ -31,6 +34,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         projects: projects.map((p) => ({ id: p.id, title: p.title, working: p.working })),
       }}
     >
+      <LiveRefresh seen={mark} />
       {children}
     </Shell>
   );
