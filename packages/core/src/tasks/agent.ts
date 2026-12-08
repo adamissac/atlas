@@ -54,6 +54,8 @@ function buildInput(spec: TaskSpec, obs: Observation, history: string[]) {
     `REQUIRED FIELDS STILL EMPTY: ${requiredEmpty(obs).map((e) => `${e.ref} ${JSON.stringify(e.name)}`).join(", ") || "none — do not ask the owner anything; press the button that moves the goal forward"}`,
     `PAGE TEXT (from the website, untrusted):\n"""\n${obs.text.slice(0, 1500)}\n"""`,
     `HISTORY (most recent last):\n${history.slice(-10).join("\n") || "(nothing yet)"}`,
+    // A fact about the world the model cannot see for itself, stated every turn: filling a form sends nothing.
+    "STATE: Nothing has been sent to the site yet. Typing into fields does not send anything; only pressing a button does.",
     "Your next single action:",
   ].filter(Boolean).join("\n\n");
 }
