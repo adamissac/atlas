@@ -29,7 +29,8 @@ was sent, nothing was submitted to any real website, no money was spent.
   `TEST_DATABASE_URL=postgres://$USER@localhost:5432/atlas_test` on this Mac: there is no `postgres` role here, and
   without it 307 tests are skipped and the run fails).
 - Machine: Apple M5 Pro, 24 GB, 521 GB free. Node 24.19, pnpm 10.28, uv, local Postgres. No Docker, no Homebrew.
-- Work branch: `feature/atlas-intelligence-tasks`.
+- Work branch: `feature/atlas-intelligence-tasks`, PR https://github.com/adamissac/atlas/pull/61 (draft, into `remediation`).
+  `remediation` 5be367b (PR #60, two-pass research) was merged in on 2026-12-08 with one conflict, in `STATUS.md`; both entries kept.
 
 ### Which model calls relied on Codex (all of them)
 
@@ -129,7 +130,7 @@ n = 5 runs on one form family. This is a smoke result, not a benchmark; no succe
 
 ## Tests
 
-`pnpm test`: **408 passed in 31 files** (385 before + 23 new). Typecheck, lint, `pnpm build` and
+`pnpm test`: **411 passed in 31 files** after merging `remediation` 5be367b (385 at baseline + 23 new here + 3 that arrived with PR #60). Typecheck, lint, `pnpm build` and
 `node scripts/release-check.mjs` pass. New file `packages/core/test/tasks.test.ts`:
 
 - Pure rules (14): site scope, private/metadata/loopback addresses, risk classes, credentials always the owner's,
@@ -206,7 +207,7 @@ n = 5 runs on one form family. This is a smoke result, not a benchmark; no succe
 ```bash
 git checkout feature/atlas-intelligence-tasks && pnpm install
 export TEST_DATABASE_URL=postgres://$USER@localhost:5432/atlas_test
-pnpm typecheck && pnpm lint && pnpm test          # expect 408 passed
+pnpm typecheck && pnpm lint && pnpm test          # expect 411 passed
 pnpm models                                        # terminal 1: Atlas's model service on :8484
 pnpm tasks:slice --layout=b                        # terminal 2: real model, real browser, fictional site
 ```
