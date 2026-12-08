@@ -194,3 +194,20 @@ export async function savePromptVersion(sql: Sql, workspaceId: string, projectId
     return next;
   });
 }
+
+/**
+ * Deletes a project with its people, findings and emails. Refused while one of its emails is going out (queued, sending or
+ * not yet confirmed), so a send is never left without its record. Emails already sent stay in the mailbox they went from.
+ */
+export async function deleteProject(sql: Sql, workspaceId: string, userId: string | null, projectId: string) {
+  return sql.begin(async (tx) => {
+    const [p] = await tx`select id, title from projects where id = ${projectId} and workspace_id = ${workspaceId} for update`;
+    if (!p) throw new Error("That project is already gone.");
+    const [busy] = await tx`select count(*)::int as n from email_drafts where project_id = ${projectId} and workspace_id = ${workspaceId} and status in ('queued', 'sending', 'uncertain')`;
+    if (busy.n) throw new Error(`${busy.n === 1 ? "An email" : `${busy.n} emails`} from this project ${busy.n === 1 ? "is" : "are"} going out right now. Try again in a minute.`);
+    await tx`update workflow_jobs set status = 'cancelled', updated_at = now() where project_id = ${projectId} and workspace_id = ${workspaceId} and status = 'queued'`;
+    await tx`delete from projects where id = ${projectId} and workspace_id = ${workspaceId}`;
+    await audit(tx, { workspaceId, userId, action: "project.deleted", entity: "project", entityId: projectId, metadata: { title: p.title } });
+    return p.title as string;
+  });
+}

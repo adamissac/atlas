@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { askAtlasAction, createFromBriefAction } from "@/app/actions";
 import { routeRequest } from "@atlas/core/domain/route";
-import { Button, inputCls } from "./ui";
+import { Button } from "./ui";
 
 const EXAMPLES = [
   "find profs working on LLM training n draft emails, use my resume",
@@ -50,11 +50,11 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   }
   return (
     <div>
-      <div className="rounded-lg border border-line bg-panel p-3 focus-within:border-accent">
+      <div className="rounded-lg border border-line bg-panel p-3 has-[textarea:focus]:border-accent has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-accent">
         <textarea
           value={text} autoFocus={autoFocus} rows={3} maxLength={20000} aria-label="What do you want to do?"
           placeholder="Say it however it comes out. e.g. find more profs doing LLM training research, use my resume, dont email anyone twice"
-          className={`${inputCls} resize-none border-0 bg-transparent px-1 py-1 leading-relaxed focus:border-0`}
+          className="w-full resize-none bg-transparent text-base md:text-[13px] outline-none placeholder:text-muted/70 focus-visible:outline-none px-1 py-1 leading-relaxed"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
         />

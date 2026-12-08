@@ -675,10 +675,10 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         <summary className="cursor-pointer text-[13px] text-muted hover:text-fg">Archive or delete</summary>
         <div className="mt-3 flex flex-wrap items-start gap-4">
           {p.status !== "archived" && <ActionButton action={runControlAction} hidden={{ projectId: p.id, op: "archive" }}>Archive (keeps everything)</ActionButton>}
-          <ActionForm action={deleteProjectAction} hidden={{ projectId: p.id }} className="flex items-center gap-2">
-            <Input name="confirm" placeholder="Type DELETE" className="w-36" />
-            <Submit variant="danger">Delete project</Submit>
-          </ActionForm>
+          <ActionButton action={deleteProjectAction} hidden={{ projectId: p.id }} variant="danger" next="/projects"
+            confirm={`Delete “${p.title}”?\n\nIts people, findings and emails (sent and unsent) are removed from Atlas. Emails already sent stay in your Gmail. This can't be undone.`}>
+            Delete project
+          </ActionButton>
         </div>
       </details>
     </div>

@@ -363,10 +363,10 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
 
       {past && <p className="shrink-0 border-t border-line p-3 text-xs text-muted">An earlier chat, kept for reference. Atlas no longer reads it.</p>}
       <div className={cn("shrink-0 border-t border-line p-3", past && "hidden")}>
-        <div className="flex items-end gap-2 rounded-lg border border-line bg-panel p-2 focus-within:border-accent">
+        <div className="flex items-end gap-2 rounded-lg border border-line bg-panel p-2 has-[textarea:focus]:border-accent has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-accent">
           <textarea
             ref={input} value={text} rows={2} maxLength={20000} aria-label="Message Atlas" placeholder="Message Atlas"
-            className={`${inputCls} resize-none border-0 bg-transparent p-1 focus:border-0`}
+            className="w-full resize-none bg-transparent text-base md:text-[13px] outline-none placeholder:text-muted/70 focus-visible:outline-none p-1"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
           />
