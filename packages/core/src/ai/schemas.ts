@@ -67,6 +67,23 @@ export const CandidateZ = z.object({
   opportunity_type: z.enum(["confirmed", "speculative"]),
 });
 export type Candidate = z.infer<typeof CandidateZ>;
+
+/** The second, closer look at one person (B04): their own recent work, only once Atlas knows it will write to them. */
+export const PersonResearchSchemaJson = obj({
+  research_interests: { type: "array", items: str },
+  publications: { type: "array", description: "up to 3 of the person's OWN recent papers, posts, products or talks (they are an author); not their lab's work by others", items: obj({ title: str, url: str, year: { type: ["integer", "null"] }, venue: nstr, summary: str }) },
+  claims: {
+    type: "array",
+    items: obj({ claim: str, source_url: str, source_title: nstr, evidence: { ...str, description: "short quote or paraphrase from the source" }, confidence: num }),
+  },
+  alignment_rationale: str,
+});
+export const PersonResearchZ = z.object({
+  research_interests: z.array(z.string()),
+  publications: validItems(Publication),
+  claims: validItems(Claim),
+  alignment_rationale: z.string(),
+});
 export const SourceZ = z.object({ kind: z.enum(["institution", "lab"]), name: z.string().min(2).max(200), url: z.string().url().nullable().optional() });
 export const ResearchZ = z.object({
   search_summary: z.string(),

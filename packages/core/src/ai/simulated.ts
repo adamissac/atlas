@@ -58,10 +58,10 @@ export class SimulatedProvider implements AIProvider {
             email: `researcher${k}@example.edu`,
             email_source_url: `https://example.edu/people/researcher-${k}`,
             research_interests: ["optimization for deep learning", "distributed training"],
-            publications: [{ title: `Simulated Study ${k} of Adaptive Optimizers`, url: `https://example.edu/papers/${k}`, year: 2025, venue: "Simulated Conference", summary: "A fictional paper used for automated tests." }],
+            // Discovery is the light pass: papers come from the closer look ("research_person") below.
+            publications: [],
             claims: [
               { claim: `Simulated Researcher ${nm} is an Assistant Professor at Simulated University`, source_url: `https://example.edu/people/researcher-${k}`, source_title: "Faculty page", evidence: "Listed as Assistant Professor", confidence: 0.95 },
-              { claim: `Authored “Simulated Study ${k} of Adaptive Optimizers”`, source_url: `https://example.edu/papers/${k}`, source_title: "Paper", evidence: "Author list", confidence: 0.9 },
             ],
             relevance_score: 90 - k,
             alignment_rationale: "Fictional alignment rationale for tests.",
@@ -70,6 +70,14 @@ export class SimulatedProvider implements AIProvider {
             opportunity_type: "speculative",
           };
         }),
+      };
+    } else if (req.schemaName === "research_person") {
+      const k = Number(req.input.match(/researcher-(\d+)/)?.[1] ?? 1);
+      output = {
+        research_interests: ["optimization for deep learning", "distributed training"],
+        publications: [{ title: `Simulated Study ${k} of Adaptive Optimizers`, url: `https://example.edu/papers/${k}`, year: 2025, venue: "Simulated Conference", summary: "A fictional paper used for automated tests." }],
+        claims: [{ claim: `Authored “Simulated Study ${k} of Adaptive Optimizers”`, source_url: `https://example.edu/papers/${k}`, source_title: "Paper", evidence: "Author list", confidence: 0.9 }],
+        alignment_rationale: "Fictional alignment rationale for tests.",
       };
     } else if (req.schemaName === "research_findings") {
       const seen = Number(req.input.match(/ALREADY_SEEN_COUNT: (\d+)/)?.[1] ?? 0);

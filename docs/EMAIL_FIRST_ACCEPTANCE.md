@@ -29,7 +29,7 @@ Nothing in this pass was verified with real AI output or a real Gmail mailbox; t
 | Priority | Findings | State |
 |---|---|---|
 | P0 | F01–F07 | Done. One overview (F01), one activity line (F02), one change mark (F03), one review/editor with next/previous (F04–F06), Send bound to the exact version and mailbox (F07/B09). |
-| P0 | B01–B04 | B01–B03 done. B04 part: people already contacted are caught at discovery. The two-stage cheap-then-deep research is not built; it needs real-model runs to tune. |
+| P0 | B01–B04 | B01–B03 done. B04 done: people already contacted are caught at discovery, and research runs in two passes (a light "who" pass, then a look at their own work only for relevant people no one is in touch with). Tuning it with a real model is open. |
 | P0 | B05–B07 | B06 and B07 done. B05 part: numbers, years and units are checked where they are said. Author vs lab attribution needs real examples. |
 | P0 | B08–B13 | Done: compare-and-swap rewrites, version- and envelope-bound send, auto-send paused, mailbox coverage, Gmail-copy reconciliation, missing check blocks Send. |
 | P1 | F08–F13 | Done. |
@@ -107,7 +107,7 @@ Other rows:
 - **Email quality and human ratings:** **outstanding.** The eval suite is ready, but the real-model run (B18) and the owner's ratings (B14) are blocked.
 - **Gmail:** the real Gmail draft test was not done; only mocks were used. Attachment byte verification was not done against Gmail.
 - **Remaining blockers (owner):**
-  1. The ChatGPT plan on the Mac, for the real-model eval (B18), B19, and tuning B04's two-stage research.
+  1. The ChatGPT plan on the Mac, for the real-model eval (B18), B19, and tuning B04's two research passes.
   2. Owner ratings (B14).
   3. Real examples of author vs lab claims (B05).
   4. A real Gmail draft with the résumé (scenario 05).
