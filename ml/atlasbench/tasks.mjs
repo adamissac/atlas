@@ -53,6 +53,14 @@ export const addVariants = (perTemplate = 0) => Object.keys(VARIANTS).filter((k)
         if (p.confirm || !p.button) return { ...p, fields };
         return final && r() < 0.35 ? { ...p, fields, button: undefined, confirm: { open: button, text: "Send this now?", yes: pick(r, ["Yes, send it", "Confirm and send", "Confirm"]), no: "Go back" } } : { ...p, fields, button };
       });
+      // Half of the one-page forms become two pages, so "Continue" and "the form goes on" are learned too. Its own dice, so the layouts above stay as they were.
+      const r2 = rng(salt(k, `split:${key}`));
+      if (pages.length === 1 && pages[0].fields.length >= 6 && r2() < 0.5) {
+        const f = pages[0].fields;
+        let m = Math.floor(f.length / 2);
+        while (m < f.length - 1 && (f[m].showIf || (f[m].group && f[m].group === f[m - 1].group))) m++;
+        pages.splice(0, 1, { heading: "Step 1 of 2", button: pick(r2, NEXT), fields: f.slice(0, m) }, { ...pages[0], heading: "Step 2 of 2", fields: f.slice(m) });
+      }
       const name = `${template}_v${k}`;
       fam.templates[name] = { ...base, pages, slow: r() < 0.3 };
       VARIANTS[`${family}/${name}`] = { split: "train", difficulty: meta.difficulty, variantOf: key };

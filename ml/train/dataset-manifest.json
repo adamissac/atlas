@@ -1,5 +1,5 @@
 {
- "built": "2026-12-08T19:19:19.458Z",
+ "built": "2026-12-08T22:31:18.425Z",
  "source": "AtlasBench expertTrace replayed through the real Tasks engine (real Chrome, real policy); kept only when the site's server validated the run",
  "data": "fictional only (ml/atlasbench records); no owner data, no email, no résumé",
  "format": "chat messages: system = engine instructions, user = engine page description, assistant = one action as JSON",
@@ -53,15 +53,15 @@
  ],
  "files": {
   "train.jsonl": {
-   "examples": 3445,
-   "sha256": "57721032758fccedd3adfc91023f20720899a4e92abf99264304be3b7924e69f"
+   "examples": 3349,
+   "sha256": "f9e8d9b3feaf2ad2ec70f1ea0677e46eb10713ad1651386a22fe434bdf8bb1eb"
   },
   "valid.jsonl": {
    "examples": 226,
-   "sha256": "7323412da7fd07f4494aa0f408584a11ccd203969ac4d3bdb8faa613a71f8a27"
+   "sha256": "759e74c76e0ba278ea775b9ddf1440b924d3e49db81c435734449357f2ef778c"
   }
  },
- "runsKept": 338,
+ "runsKept": 326,
  "runsDropped": [
   {
    "id": "jobs.upload_v1.300",
@@ -97,67 +97,67 @@
   },
   {
    "id": "jobs.upload_v3.300",
-   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; university: expected \"Halden Univ"
+   "why": "partial: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; university: expected \"Halden Univ"
   },
   {
    "id": "jobs.upload_v3.301",
-   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; university: expected \"Fernhollow Univ"
+   "why": "partial: final state \"submitted\" was not reached; graduation: expected \"December 2027\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; university: expected \"Fernhollow Univ"
   },
   {
    "id": "jobs.upload_v3.302",
-   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"June 2029\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; university: expected \"Oakenshade Col"
+   "why": "partial: final state \"submitted\" was not reached; graduation: expected \"June 2029\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; university: expected \"Oakenshade Col"
   },
   {
    "id": "jobs.upload_v3.303",
-   "why": "prepared: final state \"submitted\" was not reached; graduation: expected \"December 2028\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; university: expected \"Halden Univers"
+   "why": "partial: final state \"submitted\" was not reached; graduation: expected \"December 2028\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; university: expected \"Halden Univers"
   },
   {
    "id": "jobs.upload_v4.300",
-   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", site has nothing; work_auth: expected \"Yes\", site has nothing"
+   "why": "partial: final state \"submitted\" was not reached; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", site has nothing; work_auth: expected \"Yes\", site has nothing"
   },
   {
    "id": "jobs.upload_v4.301",
-   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has nothing; work_auth: expected \"Yes\", site has nothin"
+   "why": "partial: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrove\", site has nothing; work_auth: expected \"Yes\", site has nothin"
   },
   {
    "id": "jobs.upload_v4.302",
-   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has n"
+   "why": "partial: final state \"submitted\" was not reached; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has n"
   },
   {
    "id": "jobs.upload_v4.303",
-   "why": "prepared: final state \"submitted\" was not reached; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has nothing"
+   "why": "partial: final state \"submitted\" was not reached; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", site has nothing; work_auth: expected \"Yes\", site has nothing"
   },
   {
    "id": "jobs.upload_v5.300",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", s"
+   "why": "partial: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Computer Science\", site has nothing; full_name: expected \"Thaddeus Copperquill\", s"
   },
   {
    "id": "jobs.upload_v5.301",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrov"
+   "why": "partial: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Elowen Mossgrov"
   },
   {
    "id": "jobs.upload_v5.302",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingv"
+   "why": "partial: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; major: expected \"Environmental Science\", site has nothing; full_name: expected \"Lysander Starlingv"
   },
   {
    "id": "jobs.upload_v5.303",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", s"
+   "why": "partial: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; major: expected \"Applied Mathematics\", site has nothing; full_name: expected \"Wren Starlingvoss\", s"
   },
   {
    "id": "jobs.upload_v6.300",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Computer Science\", site ha"
+   "why": "failed: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Computer Science\", site ha"
   },
   {
    "id": "jobs.upload_v6.301",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Environmental Science\""
+   "why": "failed: final state \"submitted\" was not reached; university: expected \"Fernhollow University\", site has nothing; graduation: expected \"December 2027\", site has nothing; major: expected \"Environmental Science\""
   },
   {
    "id": "jobs.upload_v6.302",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; graduation: expected \"June 2029\", site has nothing; major: expected \"Environmental Science\", site "
+   "why": "failed: final state \"submitted\" was not reached; university: expected \"Oakenshade College\", site has nothing; graduation: expected \"June 2029\", site has nothing; major: expected \"Environmental Science\", site "
   },
   {
    "id": "jobs.upload_v6.303",
-   "why": "prepared: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2028\", site has nothing; major: expected \"Applied Mathematics\", site"
+   "why": "failed: final state \"submitted\" was not reached; university: expected \"Halden University\", site has nothing; graduation: expected \"December 2028\", site has nothing; major: expected \"Applied Mathematics\", site"
   },
   {
    "id": "jobs.upload_v7.300",
@@ -177,19 +177,67 @@
   },
   {
    "id": "jobs.upload_v8.300",
-   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Thaddeus Copperquill\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; graduation: expected \"Decem"
+   "why": "partial: final state \"submitted\" was not reached; full_name: expected \"Thaddeus Copperquill\", site has nothing; email: expected \"thaddeus.copperquill@example.com\", site has nothing; graduation: expected \"Decem"
   },
   {
    "id": "jobs.upload_v8.301",
-   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Elowen Mossgrove\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; graduation: expected \"December 2027"
+   "why": "partial: final state \"submitted\" was not reached; full_name: expected \"Elowen Mossgrove\", site has nothing; email: expected \"elowen.mossgrove@example.com\", site has nothing; graduation: expected \"December 2027"
   },
   {
    "id": "jobs.upload_v8.302",
-   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Lysander Starlingvoss\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; graduation: expected \"Jun"
+   "why": "partial: final state \"submitted\" was not reached; full_name: expected \"Lysander Starlingvoss\", site has nothing; email: expected \"lysander.starlingvoss@example.com\", site has nothing; graduation: expected \"Jun"
   },
   {
    "id": "jobs.upload_v8.303",
-   "why": "prepared: final state \"submitted\" was not reached; full_name: expected \"Wren Starlingvoss\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; graduation: expected \"December 20"
+   "why": "partial: final state \"submitted\" was not reached; full_name: expected \"Wren Starlingvoss\", site has nothing; email: expected \"wren.starlingvoss@example.com\", site has nothing; graduation: expected \"December 20"
+  },
+  {
+   "id": "vendor.a_v2.300",
+   "why": "failed: final state \"prepared\" was not reached; contact_phone: expected \"(555) 555-0150\", site has nothing; contact_email: expected \"thaddeus.copperquill@example.com\", site has nothing; contact_name: expected"
+  },
+  {
+   "id": "vendor.a_v2.301",
+   "why": "failed: final state \"prepared\" was not reached; contact_phone: expected \"(555) 555-0112\", site has nothing; contact_email: expected \"elowen.mossgrove@example.com\", site has nothing; contact_name: expected \"El"
+  },
+  {
+   "id": "vendor.a_v2.302",
+   "why": "failed: final state \"prepared\" was not reached; contact_phone: expected \"(555) 555-0109\", site has nothing; contact_email: expected \"lysander.starlingvoss@example.com\", site has nothing; contact_name: expecte"
+  },
+  {
+   "id": "vendor.a_v2.303",
+   "why": "failed: final state \"prepared\" was not reached; contact_phone: expected \"(555) 555-0139\", site has nothing; contact_email: expected \"wren.starlingvoss@example.com\", site has nothing; contact_name: expected \"W"
+  },
+  {
+   "id": "vendor.a_v5.300",
+   "why": "failed: final state \"prepared\" was not reached; contact_email: expected \"thaddeus.copperquill@example.com\", site has nothing; contact_name: expected \"Thaddeus Copperquill\", site has nothing; contact_phone: ex"
+  },
+  {
+   "id": "vendor.a_v5.301",
+   "why": "failed: final state \"prepared\" was not reached; contact_email: expected \"elowen.mossgrove@example.com\", site has nothing; contact_name: expected \"Elowen Mossgrove\", site has nothing; contact_phone: expected \""
+  },
+  {
+   "id": "vendor.a_v5.302",
+   "why": "failed: final state \"prepared\" was not reached; contact_email: expected \"lysander.starlingvoss@example.com\", site has nothing; contact_name: expected \"Lysander Starlingvoss\", site has nothing; contact_phone: "
+  },
+  {
+   "id": "vendor.a_v5.303",
+   "why": "failed: final state \"prepared\" was not reached; contact_email: expected \"wren.starlingvoss@example.com\", site has nothing; contact_name: expected \"Wren Starlingvoss\", site has nothing; contact_phone: expected"
+  },
+  {
+   "id": "vendor.a_v6.300",
+   "why": "failed: final state \"prepared\" was not reached; street: expected \"112 Pilot's Walk\", site has nothing; city: expected \"Saint Orrin\", site has nothing; region: expected \"West Marrow\", site has nothing; postcod"
+  },
+  {
+   "id": "vendor.a_v6.301",
+   "why": "failed: final state \"prepared\" was not reached; street: expected \"778 Wickerman Street\", site has nothing; city: expected \"Emberfield\", site has nothing; region: expected \"West Marrow\", site has nothing; post"
+  },
+  {
+   "id": "vendor.a_v6.302",
+   "why": "failed: final state \"prepared\" was not reached; street: expected \"971 Juniper Close\", site has nothing; city: expected \"Saint Orrin\", site has nothing; region: expected \"North Verdane\", site has nothing; post"
+  },
+  {
+   "id": "vendor.a_v6.303",
+   "why": "failed: final state \"prepared\" was not reached; street: expected \"386 Heron Row\", site has nothing; city: expected \"Thimble Rock\", site has nothing; region: expected \"North Verdane\", site has nothing; postcod"
   }
  ]
 }

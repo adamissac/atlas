@@ -96,6 +96,15 @@ ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v2 ml/train/train.sh 1200
   unchanged model; held-out test templates 12 of 21 against 8 and 8. It also learned to press "Submit" where the
   request said to save a draft; that is now refused by a rule outside the model.
 
+## Third run: started, not finished
+
+Half of the one-page training layouts now also exist as two pages (`addVariants`), because the second adapter's most
+common failure is stopping after the first page. The data was rebuilt (327 runs kept, 44 dropped as unverified; hashes
+in the manifest). Training of `atlas-fast-tasks-lora-v3` was stopped at step 226 of 1,200: another process on this Mac
+was serving a model at the same time and the machine ran out of memory. **No v3 adapter exists and nothing was
+measured.** To repeat when the Mac is free: `ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v3 ml/train/train.sh 1200`,
+then `pnpm tasks:eval --seeds=1,2,3` with `ATLAS_ADAPTER` set.
+
 ## What failed on the way
 
 - `python -m mlx_lm lora` (the text-only trainer) loads the same weights and trains at 256–768 tokens, but fails with
