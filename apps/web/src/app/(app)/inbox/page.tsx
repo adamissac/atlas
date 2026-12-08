@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Inbox as InboxIcon, Search } from "lucide-react";
+import { ExternalLink, Inbox as InboxIcon, Search } from "lucide-react";
 import * as core from "@atlas/core";
-import { assignThreadAction, createReplyDraftAction, briefAction, markThreadReadAction, threadDoneAction } from "@/app/actions";
+import { assignThreadAction, createReplyDraftAction, briefAction, markThreadReadAction, threadDoneAction, threadLaterAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { MailStatus } from "@/components/mail-status";
 import { OpenAsk } from "@/components/open-ask";
@@ -11,20 +11,33 @@ import { ago, dateTime } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Inbox" };
-const FILTERS = [["all", "All"], ["waiting", "Waiting on you"], ["unassigned", "No project"], ["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["review", "Needs a look"]] as const;
+/** Four views cover what to do; the rest are narrower lists, one pick away. Each is a separate question, so unread,
+ * needs an answer and has no project never stand in for each other. */
+const VIEWS = [["waiting", "Needs you"], ["drafts", "Drafts"], ["them", "Waiting on them"], ["all", "All"]] as const;
+const MORE = [["unread", "Unread"], ["replies", "Replies"], ["positive", "Good news"], ["unassigned", "No project"], ["review", "Needs a look"]] as const;
+const EMPTY: Record<string, string> = {
+  waiting: "Nothing needs your answer right now.", drafts: "No replies waiting for your OK.", them: "No one owes you an answer.",
+  unread: "Nothing unread.", replies: "No replies yet.", positive: "No good news yet.", unassigned: "Every conversation is in a project.", review: "Nothing to look at.",
+};
+const PAGE = 100;
 
-export default async function Inbox({ searchParams }: { searchParams: Promise<{ filter?: string; project?: string; thread?: string; q?: string }> }) {
+export default async function Inbox({ searchParams }: { searchParams: Promise<{ filter?: string; project?: string; thread?: string; q?: string; n?: string }> }) {
   const s = await requireSession();
   const sp = await searchParams;
   const sql = core.db();
-  const filter = sp.filter ?? "all";
+  // Open on what needs you; when nothing does, on everything.
+  const filter = sp.filter ?? ((await core.repliesWaiting(sql, s.workspaceId)) > 0 ? "waiting" : "all");
+  const limit = Math.min(1000, Math.max(PAGE, Number(sp.n) || PAGE));
   const [projects, accounts] = await Promise.all([core.listProjects(sql, s.workspaceId, { includeArchived: true }), core.listEmailAccounts(sql, s.workspaceId)]);
   const q = sp.q?.trim();
   const threads = await sql`
-    select t.id, t.subject, t.last_message_at, t.needs_review, a.email as account_email,
+    select t.id, t.subject, t.last_message_at, t.needs_review, a.email as account_email, ${core.waitsOnYou(sql)} as waits,
+      exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'failed')) as has_draft,
       (select coalesce(m.from_name, m.from_email) from email_messages m where m.thread_id = t.id order by m.sent_at desc limit 1) as last_from,
       (select m.snippet from email_messages m where m.thread_id = t.id order by m.sent_at desc limit 1) as snippet,
-      (select m.classification from email_messages m where m.thread_id = t.id and m.direction = 'inbound' order by m.sent_at desc limit 1) as classification,
+      -- Their latest real answer; an auto-reply or a bounce only when nothing real came back.
+      (select m.classification from email_messages m where m.thread_id = t.id and m.direction = 'inbound'
+        order by (coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure')) desc, m.sent_at desc limit 1) as classification,
       (select bool_or(m.is_unread) from email_messages m where m.thread_id = t.id) as unread,
       (select array_agg(p.title) from thread_project_links l join projects p on p.id = l.project_id where l.thread_id = t.id) as projects
     from email_threads t join email_accounts a on a.id = t.account_id
@@ -32,16 +45,22 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       ${sp.project ? sql`and exists (select 1 from thread_project_links l where l.thread_id = t.id and l.project_id = ${sp.project})` : sql``}
       ${filter === "unread" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.is_unread)` : sql``}
       ${filter === "replies" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.direction = 'inbound' and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure'))` : sql``}
-      ${filter === "positive" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ${sql(core.POSITIVE)})` : sql``}
+      ${filter === "positive" ? sql`and (select m.classification from email_messages m where m.thread_id = t.id and m.direction = 'inbound'
+          and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure') order by m.sent_at desc limit 1) in ${sql(core.POSITIVE)}` : sql``}
+      ${filter === "drafts" ? sql`and exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'failed'))` : sql``}
+      ${filter === "them" ? sql`and t.done_at is null and (select m.direction from email_messages m where m.thread_id = t.id and not m.is_draft order by m.sent_at desc limit 1) = 'outbound'
+          and not exists (select 1 from email_messages m where m.thread_id = t.id and m.classification = 'delivery_failure')` : sql``}
       ${filter === "meetings" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ('meeting_invitation','interview_invitation'))` : sql``}
       ${filter === "review" ? sql`and t.needs_review` : sql``}
       ${filter === "waiting" ? sql`and ${core.waitsOnYou(sql)}` : sql``}
       ${filter === "unassigned" ? sql`and not exists (select 1 from thread_project_links l where l.thread_id = t.id)` : sql``}
       ${q ? sql`and (t.subject ilike ${"%" + q + "%"} or exists (select 1 from email_messages m where m.thread_id = t.id and (m.from_email ilike ${"%" + q + "%"} or m.body_text ilike ${"%" + q + "%"})))` : sql``}
-    order by t.last_message_at desc nulls last limit 200`;
+    order by t.last_message_at desc nulls last limit ${limit + 1}`;
+  const more = threads.length > limit;
+  if (more) threads.pop();
   const selected = sp.thread ?? threads[0]?.id;
   const [{ waiting }] = await sql`select count(*)::int as waiting from email_drafts where workspace_id = ${s.workspaceId} and status = 'pending_approval'`;
-  const qs = (o: Record<string, string | undefined>) => "/inbox?" + new URLSearchParams(Object.entries({ filter, project: sp.project, q, ...o }).filter(([, v]) => v) as [string, string][]).toString();
+  const qs = (o: Record<string, string | undefined>) => "/inbox?" + new URLSearchParams(Object.entries({ filter, project: sp.project, q, n: limit > PAGE ? String(limit) : undefined, ...o }).filter(([, v]) => v) as [string, string][]).toString();
 
   return (
     <>
@@ -49,20 +68,20 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       <SectionTabs section="inbox" active="/inbox" counts={{ "/approvals": waiting }} />
       <MailStatus workspaceId={s.workspaceId} />
       {!accounts.length && <div className="mb-4"><Notice tone="warn"><Link href="/integrations" className="underline">Connect Gmail</Link> to see replies here.</Notice></div>}
-      <Segments items={FILTERS.map(([k, l]) => ({ href: qs({ filter: k, thread: undefined }), label: l, active: k === filter }))} />
+      <Segments items={VIEWS.map(([k, l]) => ({ href: qs({ filter: k, thread: undefined, n: undefined }), label: l, active: k === filter }))} />
       <Split
         picked={!!sp.thread}
         back={qs({ thread: undefined })}
         cols="lg:grid-cols-[360px_minmax(0,1fr)]"
         list={
           <Card className="lg:max-h-[80vh] lg:overflow-y-auto">
-            <form className="flex gap-2 border-b border-line p-2" action="/inbox">
-              <input type="hidden" name="filter" value={filter} />
-              <div className="min-w-0 flex-1"><Input name="q" defaultValue={q} placeholder="Search" /></div>
-              <div className="w-32 shrink-0"><Select name="project" defaultValue={sp.project ?? ""} aria-label="Project"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select></div>
+            <form className="flex flex-wrap gap-2 border-b border-line p-2" action="/inbox">
+              <div className="min-w-0 flex-1 basis-full"><Input name="q" defaultValue={q} placeholder="Search" aria-label="Search conversations" /></div>
+              <div className="min-w-0 flex-1"><Select name="filter" defaultValue={filter} aria-label="Show">{[...VIEWS, ...MORE].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></div>
+              <div className="min-w-0 flex-1"><Select name="project" defaultValue={sp.project ?? ""} aria-label="Project"><option value="">All projects</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</Select></div>
               <Button aria-label="Search" className="shrink-0"><Search size={14} /></Button>
             </form>
-            {!threads.length ? <Empty icon={<InboxIcon size={20} />} title="No conversations" /> : (
+            {!threads.length ? <Empty icon={<InboxIcon size={20} />} title={q ? `Nothing matches “${q}”` : EMPTY[filter] ?? "No conversations"}>{filter !== "all" && <Link href={qs({ filter: "all", thread: undefined, n: undefined })} className="text-accent underline">See all conversations</Link>}</Empty> : (
               <ul className="divide-y divide-line">
                 {threads.map((t) => (
                   <li key={t.id}>
@@ -74,6 +93,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                       <div className={cn("truncate text-xs", t.unread ? "text-fg" : "text-muted")}>{t.subject || "(no subject)"}</div>
                       <div className="mt-1 flex flex-wrap gap-1">
                         {t.classification && <Badge tone={core.POSITIVE.includes(t.classification) ? "ok" : t.classification === "rejection" || t.classification === "delivery_failure" ? "err" : "neutral"}>{core.CLASSIFICATION_LABEL[t.classification as core.Classification] ?? t.classification}</Badge>}
+                        {t.waits && <Badge tone="accent">Needs your answer</Badge>}
+                        {t.has_draft && <Badge tone="accent">Reply waiting for your OK</Badge>}
                         {t.needs_review && <Badge tone="warn">Needs a look</Badge>}
                         {(t.projects ?? []).slice(0, 2).map((p: string) => <Badge key={p}>{p}</Badge>)}
                         {!t.projects?.length && <Badge tone="accent">No project</Badge>}
@@ -83,6 +104,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                 ))}
               </ul>
             )}
+            {more && <div className="border-t border-line px-4 py-2 text-xs"><Link href={qs({ n: String(limit + PAGE), thread: sp.thread })} className="text-accent underline">Show {PAGE} more</Link></div>}
           </Card>
         }
         detail={selected ? <><Shown threadId={selected} /><Thread ws={s.workspaceId} id={selected} projects={projects.map((p) => ({ id: p.id, title: p.title }))} /></> : <Card><Empty title="No conversation picked" /></Card>}
@@ -93,7 +115,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
 async function Thread({ ws, id, projects }: { ws: string; id: string; projects: { id: string; title: string }[] }) {
   const sql = core.db();
-  const [t] = await sql`select t.*, a.email as account_email from email_threads t join email_accounts a on a.id = t.account_id where t.id = ${id} and t.workspace_id = ${ws}`;
+  const [t] = await sql`select t.*, a.email as account_email, a.provider from email_threads t join email_accounts a on a.id = t.account_id where t.id = ${id} and t.workspace_id = ${ws}`;
   if (!t) return <Card><Empty title="Conversation not found" /></Card>;
   const [messages, links, brief] = await Promise.all([
     sql`select * from email_messages where thread_id = ${id} order by sent_at`,
@@ -120,10 +142,18 @@ async function Thread({ ws, id, projects }: { ws: string; id: string; projects: 
       )}
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <div><div className="text-[15px] font-semibold">{t.subject || "(no subject)"}</div><div className="text-xs text-muted">{messages.length} message{messages.length === 1 ? "" : "s"}</div></div>
-          <div className="flex gap-2">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold">{t.subject || "(no subject)"}</div>
+            <div className="text-xs text-muted">
+              {messages.length} message{messages.length === 1 ? "" : "s"} · in {t.provider === "mock" ? "the simulated mailbox" : t.account_email}
+              {t.provider === "gmail" && t.provider_thread_id && <> · <a href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(t.account_email)}#all/${t.provider_thread_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-fg">Open in Gmail<ExternalLink size={10} /></a></>}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
             {!brief && hasInbound && linked.size > 0 && <ActionButton action={briefAction} hidden={{ threadId: id }} variant="ghost">Brief me</ActionButton>}
             {messages.some((m) => m.is_unread) && <ActionButton action={markThreadReadAction} hidden={{ threadId: id }} variant="ghost">Mark read</ActionButton>}
+            {waiting && <ActionButton action={threadLaterAction} hidden={{ threadId: id, op: "day" }} variant="ghost" title="Out of your list until tomorrow, or until they write again">Tomorrow</ActionButton>}
+            {waiting && <ActionButton action={threadLaterAction} hidden={{ threadId: id, op: "week" }} variant="ghost" title="Out of your list for a week, or until they write again">Next week</ActionButton>}
             {waiting ? <ActionButton action={threadDoneAction} hidden={{ threadId: id }} variant="secondary" title="Nothing more to do here until they write again">Done</ActionButton>
               : t.done_at && <ActionButton action={threadDoneAction} hidden={{ threadId: id, op: "undo" }} variant="ghost">Not done</ActionButton>}
           </div>

@@ -240,3 +240,26 @@ describe("finding 24: a reply that waits on you is counted, filed under a projec
     expect(await repliesWaiting(sql, ws)).toBe(before + 1);
   });
 });
+
+describe("F10 Later on a conversation", () => {
+  it("leaves the list now, comes back on Home that day, and comes back at once if they write", async () => {
+    const { repliesWaiting, snoozeThread } = await import("../src/domain/stats");
+    const { upcomingReminders } = await import("../src/domain/reminders");
+    const s = await sentFrom(accA);
+    const [sent] = await sql`select provider_thread_id from sent_messages where draft_id = ${s.draftId}`;
+    simulatedMailbox(A).receive({ from: s.to, subject: "Re: q", body: "Could you tell me more about your project?", threadId: sent.provider_thread_id });
+    await syncAccount(sql, ws, accA);
+    const before = await repliesWaiting(sql, ws);
+    const [t] = await sql`select thread_id from email_messages where workspace_id = ${ws} and body_text like 'Could you tell me more%'`;
+    const due = await snoozeThread(sql, ws, t.thread_id, 7);
+    expect(await repliesWaiting(sql, ws)).toBe(before - 1);
+    const r = (await upcomingReminders(sql, ws, 100)).find((x) => x.thread_id === t.thread_id)!;
+    expect(r).toMatchObject({ due_on: due, project_id: s.project, contact_id: s.contactId });
+    expect(r.text).toMatch(/^Look again: /);
+    await new Promise((res) => setTimeout(res, 20));
+    simulatedMailbox(A).receive({ from: s.to, subject: "Re: q", body: "Also, are you free Thursday?", threadId: sent.provider_thread_id });
+    await syncAccount(sql, ws, accA);
+    expect(await repliesWaiting(sql, ws)).toBe(before);
+    await expect(snoozeThread(sql, "00000000-0000-0000-0000-000000000000", t.thread_id, 1)).rejects.toThrow(/not found/);
+  });
+});

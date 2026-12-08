@@ -1,5 +1,6 @@
 import type { Db } from "../db/client";
 import { POSITIVE } from "../email/classify";
+import { addReminder } from "./reminders";
 
 /** Real aggregates for the dashboard. Every number comes from a query; nothing is illustrative. */
 export async function overviewStats(sql: Db, workspaceId: string) {
@@ -138,4 +139,20 @@ export async function repliesWaiting(sql: Db, workspaceId: string): Promise<numb
 
 export async function markThreadDone(sql: Db, workspaceId: string, threadId: string, done: boolean) {
   await sql`update email_threads set done_at = case when ${done} then now() end where id = ${threadId} and workspace_id = ${workspaceId}`;
+}
+
+/**
+ * "Later" on a conversation: it leaves your list now and comes back as a reminder on Home on that day, or sooner
+ * if they write again (a new message always brings a done conversation back).
+ */
+export async function snoozeThread(sql: Db, workspaceId: string, threadId: string, days: number) {
+  const [t] = await sql`select t.subject, (select l.project_id from thread_project_links l where l.thread_id = t.id limit 1) as project_id,
+      (select a.contact_id from email_messages m join contact_email_addresses a on a.workspace_id = m.workspace_id and a.email_normalized = lower(m.from_email)
+        where m.thread_id = t.id and m.direction = 'inbound' order by m.sent_at desc limit 1) as contact_id
+    from email_threads t where t.id = ${threadId} and t.workspace_id = ${workspaceId}`;
+  if (!t) throw new Error("Conversation not found");
+  const dueOn = new Date(Date.now() + Math.min(90, Math.max(1, Math.round(days))) * 86_400_000).toISOString().slice(0, 10);
+  await markThreadDone(sql, workspaceId, threadId, true);
+  await addReminder(sql, workspaceId, { text: `Look again: ${(t.subject || "a conversation").slice(0, 200)}`, dueOn, threadId, projectId: t.project_id, contactId: t.contact_id, source: "inbox" });
+  return dueOn;
 }

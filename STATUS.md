@@ -186,3 +186,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · F09 (people list): a person's row and page follow the email in play (a follow-up or reply waiting for
   you comes first); their page lists every email with them, oldest first, with a Gmail link; "Already in touch" links
   to that history; the list shows 100 at a time. No migration. Tests 322, e2e pass.
+- 2026-12-08 · F10 (Inbox): four views (Needs you, Drafts, Waiting on them, All), the rest one pick away; opens on
+  Needs you when anything does; labels use the latest real answer; 100 at a time instead of a 200 cap; a conversation
+  shows its mailbox, opens in Gmail, and can be put off until tomorrow or next week (a reminder on Home; back at once
+  if they write). No migration. Tests 323, e2e pass.
