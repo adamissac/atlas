@@ -48,8 +48,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       ${filter === "positive" ? sql`and (select m.classification from email_messages m where m.thread_id = t.id and m.direction = 'inbound'
           and coalesce(m.classification, '') not in ('automatic_response', 'delivery_failure') order by m.sent_at desc limit 1) in ${sql(core.POSITIVE)}` : sql``}
       ${filter === "drafts" ? sql`and exists (select 1 from email_drafts d where d.reply_to_thread_id = t.id and d.status in ('pending_approval', 'approved', 'failed'))` : sql``}
-      ${filter === "them" ? sql`and t.done_at is null and (select m.direction from email_messages m where m.thread_id = t.id and not m.is_draft order by m.sent_at desc limit 1) = 'outbound'
-          and not exists (select 1 from email_messages m where m.thread_id = t.id and m.classification = 'delivery_failure')` : sql``}
+      ${filter === "them" ? sql`and ${core.waitsOnThem(sql)}` : sql``}
       ${filter === "meetings" ? sql`and exists (select 1 from email_messages m where m.thread_id = t.id and m.classification in ('meeting_invitation','interview_invitation'))` : sql``}
       ${filter === "review" ? sql`and t.needs_review` : sql``}
       ${filter === "waiting" ? sql`and ${core.waitsOnYou(sql)}` : sql``}
