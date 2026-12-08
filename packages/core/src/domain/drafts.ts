@@ -243,7 +243,8 @@ export async function approveDraft(sql: Sql, workspaceId: string, userId: string
   });
 }
 
-export async function rejectDraft(sql: Sql, workspaceId: string, userId: string, draftId: string, reason: string) {
+/** retire: also remove Atlas's own unchanged Gmail copy of it (the default). Clearing emails in bulk leaves Gmail alone. */
+export async function rejectDraft(sql: Sql, workspaceId: string, userId: string | null, draftId: string, reason: string, opts: { retire?: boolean } = {}) {
   await sql.begin(async (tx) => {
     const [d] = await tx`select * from email_drafts where id = ${draftId} and workspace_id = ${workspaceId} for update`;
     if (!d) throw new Error("Draft not found");
@@ -251,7 +252,7 @@ export async function rejectDraft(sql: Sql, workspaceId: string, userId: string,
     await tx`update email_drafts set status = 'rejected', rejection_reason = ${reason || null}, updated_at = now() where id = ${draftId}`;
     await tx`update email_approvals set revoked_at = now() where draft_id = ${draftId} and revoked_at is null`;
     if (d.contact_id) await tx`update project_contacts set status = 'skipped', next_action = 'Draft rejected' where project_id = ${d.project_id} and contact_id = ${d.contact_id}`;
-    await enqueue(tx, { workspaceId, projectId: d.project_id, type: "draft.retire", payload: { draftId }, idempotencyKey: `retire-reject:${draftId}:${d.current_version}`, priority: 40 });
+    if (opts.retire !== false) await enqueue(tx, { workspaceId, projectId: d.project_id, type: "draft.retire", payload: { draftId }, idempotencyKey: `retire-reject:${draftId}:${d.current_version}`, priority: 40 });
     await emitEvent(tx, { workspaceId, projectId: d.project_id, type: "draft.rejected", message: `Draft rejected${reason ? `: ${reason}` : ""}`, metadata: { draftId } });
     await audit(tx, { workspaceId, userId, action: "draft.rejected", entity: "draft", entityId: draftId });
   });

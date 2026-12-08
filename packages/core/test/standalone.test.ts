@@ -197,3 +197,30 @@ describe("a one-off email asked for in chat", () => {
     expect(after.draft.project_id).toBeNull();
   });
 });
+
+describe("clearing the unsent emails from Ask Atlas", () => {
+  beforeAll(async () => { await startFreshConversation(sql, ws, null); });
+  it("asks with the count, clears only unsent ones, keeps sent ones and Gmail copies", async () => {
+    const make = async (to: string) => (await createDraft(sql, { workspaceId: ws, projectId: null, contactId: null, kind: "direct", to, subject: "Hello there",
+      body: "A short fictional note for this test, long enough to be an email body.", attachments: [], validation: ok, generatedBy: "user", accountId: account })).draftId;
+    const a1 = await make("clear-one@example.edu");
+    const a2 = await make("clear-two@example.edu");
+    const sentBefore = (await sql`select count(*)::int as n from email_drafts where workspace_id = ${ws} and status = 'sent'`)[0].n;
+    expect(sentBefore).toBeGreaterThan(0);
+    const unsent = (await sql`select count(*)::int as n from email_drafts where workspace_id = ${ws} and status in ('pending_approval', 'approved')`)[0].n;
+    await ask("clear all the current emails that were made");
+    const a = await lastAction();
+    expect([a.type, a.status]).toEqual(["clear_unsent_drafts", "proposed"]); // nothing happens before Yes
+    expect(a.summary).toMatch(new RegExp(`Clear ${unsent} unsent emails`));
+    expect((await getDraft(sql, ws, a1)).draft.status).toBe("pending_approval");
+    await resolveAssistantAction(sql, ws, user, a.id, true);
+    const [done] = await sql`select status, result from assistant_actions where id = ${a.id}`;
+    expect(done.status).toBe("done");
+    expect(done.result).toMatch(new RegExp(`Cleared ${unsent} emails`));
+    for (const id of [a1, a2]) expect((await getDraft(sql, ws, id)).draft.status).toBe("rejected");
+    expect((await sql`select count(*)::int as n from email_drafts where workspace_id = ${ws} and status in ('pending_approval', 'approved')`)[0].n).toBe(0);
+    expect((await sql`select count(*)::int as n from email_drafts where workspace_id = ${ws} and status = 'sent'`)[0].n).toBe(sentBefore);
+    expect((await sql`select 1 from workflow_jobs where workspace_id = ${ws} and type = 'draft.retire' and payload->>'draftId' = any(${[a1, a2]})`).length).toBe(0); // Gmail is left alone
+  });
+});
+

@@ -3,7 +3,7 @@ import { getProvider, noProjectProviderId } from "../ai/registry";
 import { projectScope, runAI, type AIScope } from "../ai/gate";
 import { AssistantSchemaJson, AssistantZ, type AssistantAction } from "../ai/schemas";
 import { AIProviderError } from "../ai/types";
-import { createDraft, getDraft, validateDraftContent } from "../domain/drafts";
+import { createDraft, getDraft, rejectDraft, validateDraftContent } from "../domain/drafts";
 import { createProjectFromBrief, readUnderstanding, requestStart } from "../domain/interpret";
 import { remember, retrieveMemory, type MemoryKind } from "../domain/memory";
 import { isCalendarDate, isValidEmail, normalizeEmail } from "../domain/normalize";
@@ -228,6 +228,7 @@ Doing things
   revise_draft: rewrite one email. target_id = the draft id (null = the selected email). text = exactly what to change, in plain words. A request about one email is not a standing preference; add a remember_preference with explicit=false only if it sounds like how they always want it.
   revise_unsent_drafts: apply one change to every unsent email in the current project. text = the change. Atlas asks them to confirm.
     "do the rest like that" / "same for the others" after an email was rewritten in this chat: revise_unsent_drafts with target_id = that email and text = the change asked for there. Atlas leaves out the emails already rewritten and keeps to the same kind of email.
+  clear_unsent_drafts: remove every email Atlas wrote that has not been sent ("clear all the emails", "delete all my drafts", "get rid of the unsent emails"). In a project: that project's; otherwise every project's and the one-off ones. Sent emails and replies are not touched. Atlas shows how many and asks them to confirm.
   add_note: text = a note to keep on a person. target_id = contact id.
   set_next_action: text = the next step for a person. target_id = contact id.
   reminder: remind the user about anything on a date ("remind me friday to call the landlord", "remind me 3 days before the deadline"). text = what to remind them of, in their words, without the date. when = YYYY-MM-DD worked out from TODAY. repeat = weekly/monthly only if they said so. It links to the selected project, person or conversation, if any. Use remind_me instead only for "remind me about <this person>".
@@ -366,6 +367,25 @@ async function plan(sql: Sql, workspaceId: string, userId: string | null, a: Ass
         run: async () => {
           for (const d of drafts) await enqueue(sql, { workspaceId, projectId: p.id, type: "draft.regenerate", payload: { draftId: d.id, instructions: withTheirExclusions(change, turn.said), baseVersion: d.current_version }, priority: 6 });
           return { result: `Rewriting ${drafts.length}. Each new version needs your OK.`, link: `/projects/${p.id}?tab=results` };
+        },
+      };
+    }
+    case "clear_unsent_drafts": {
+      // Unsent = written but not sent: waiting for review or approved. An email already queued, sending or sent is left alone.
+      const p = projectId ? await getProject(sql, workspaceId, projectId) : null;
+      const drafts = await sql`select id, current_version from email_drafts where workspace_id = ${workspaceId}
+        and status in ('pending_approval', 'approved') ${p ? sql`and project_id = ${p.id}` : sql``}`;
+      if (!drafts.length) throw new Error(p ? `There are no unsent emails in “${p.title}”.` : "There are no unsent emails.");
+      return {
+        summary: `Clear ${drafts.length} unsent ${drafts.length === 1 ? "email" : "emails"}${p ? ` in “${p.title}”` : " (every project and the one-off ones)"}. Sent emails and replies stay`,
+        ask: true,
+        pin: drafts.map((d) => `${d.id}@${d.current_version}`).sort().join(","),
+        run: async () => {
+          let n = 0;
+          for (const d of drafts) {
+            try { await rejectDraft(sql, workspaceId, userId, d.id, "Cleared from Ask Atlas", { retire: false }); n++; } catch { /* sent or changed meanwhile: left as it is */ }
+          }
+          return { result: `Cleared ${n} ${n === 1 ? "email" : "emails"}. ${n < drafts.length ? `${drafts.length - n} changed meanwhile and were left as they are. ` : ""}Copies already saved in Gmail are still there.`, link: p ? `/projects/${p.id}?tab=results` : "/inbox" };
         },
       };
     }

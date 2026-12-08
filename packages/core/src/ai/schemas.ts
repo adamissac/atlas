@@ -203,7 +203,7 @@ export const FindEmailSchemaJson = obj({
 export const FindEmailZ = z.object({ email: z.string().max(320).nullable(), source_url: z.string().url().nullable() });
 
 /** One assistant turn: what to say, and what to do. Atlas runs the actions; the model only asks for them. */
-export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "change_focus", "revise_draft", "revise_unsent_drafts",
+export const ASSISTANT_ACTIONS = ["remember_preference", "remember_fact", "never_mention", "update_instructions", "change_focus", "revise_draft", "revise_unsent_drafts", "clear_unsent_drafts",
   "add_note", "set_next_action", "remind_me", "ask_for_intro", "follow_up_later", "no_follow_up", "mark_result", "pause_project", "resume_project", "create_project", "draft_reply", "write_email", "reminder"] as const;
 export const AssistantSchemaJson = obj({
   reply: { ...str, description: "what you say to the user: short, plain, grounded in the records" },
