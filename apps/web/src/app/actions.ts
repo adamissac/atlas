@@ -361,23 +361,42 @@ export async function rejectDraftAction(_: ActionState, fd: FormData) {
     return done("Rejected");
   });
 }
+/** The checks an email gets when the owner changes it, so an edit and a restored version are judged the same way. */
+async function checkOwnerEdit(workspaceId: string, d: Awaited<ReturnType<typeof core.getDraft>>, subject: string, body: string) {
+  const problems = await core.verifyAttachments(db(), d.attachments);
+  const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
+  const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
+  return core.validateDraftContent({
+    to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
+    requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
+    targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
+    neverMention: (await core.retrieveMemory(db(), workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
+    duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
+  });
+}
 export async function editDraftAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
     const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
     const subject = s(fd, "subject");
     const body = String(fd.get("body") ?? "").replace(/\r\n?/g, "\n").trim(); // browsers post line breaks as \r\n
-    const problems = await core.verifyAttachments(db(), d.attachments);
-    const pubs = d.draft.contact_id ? await db()`select title from research_items where contact_id = ${d.draft.contact_id} and kind = 'publication'` : [];
-    const emails = d.draft.contact_id ? await db()`select email from contact_email_addresses where contact_id = ${d.draft.contact_id} and verified` : [];
-    const validation = core.validateDraftContent({
-      to: d.current.to_email, subject, body, verifiedEmails: d.draft.kind === "initial" ? emails.map((e) => e.email) : [d.current.to_email],
-      requiredAttachmentCount: d.attachments.length, attachedCount: d.attachments.length, attachmentProblems: problems, referenceTitles: pubs.map((p) => p.title),
-      targetLength: d.draft.email_config?.target_length, kind: d.draft.kind,
-      neverMention: (await core.retrieveMemory(db(), ctx.workspaceId, { projectId: d.draft.project_id })).rules.filter((r) => r.kind === "exclusion").map((r) => r.value),
-      duplicate: d.draft.kind === "initial" ? await core.checkDuplicateOutreach(db(), ctx.workspaceId, d.current.to_email, { excludeDraftId: d.draft.id }) : undefined,
-    });
+    const validation = await checkOwnerEdit(ctx.workspaceId, d, subject, body);
     await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject, body, generatedBy: "user", validation, baseVersion: Number(s(fd, "version")) || undefined });
     return done(validation.passed ? "Saved. It needs your OK again" : "Saved, but something in it needs fixing before it can be approved (see the checks)");
+  });
+}
+/**
+ * Go back to an earlier version in one click. Nothing is overwritten: the earlier text becomes a new version, checked
+ * again and waiting for the owner's OK like any edit. Refused if the email changed since the page was shown.
+ */
+export async function restoreVersionAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const d = await core.getDraft(db(), ctx.workspaceId, s(fd, "draftId"));
+    const from = d.versions.find((v) => v.version === Number(s(fd, "from")));
+    if (!from) throw new Error("That version isn't there.");
+    const validation = await checkOwnerEdit(ctx.workspaceId, d, from.subject, from.body_text);
+    const version = await core.addDraftVersion(db(), ctx.workspaceId, d.draft.id, { subject: from.subject, body: from.body_text, generatedBy: "user", validation, baseVersion: Number(s(fd, "version")) || undefined });
+    await core.audit(db(), { workspaceId: ctx.workspaceId, userId: ctx.userId, action: "draft.version_restored", entity: "email_draft", entityId: d.draft.id, metadata: { from: from.version, to: version } });
+    return done(`Back to version ${from.version}'s text, saved as version ${version}. ${validation.passed ? "It needs your OK again" : "Something in it needs fixing before it can be approved (see the checks)"}`);
   });
 }
 export async function regenerateDraftAction(_: ActionState, fd: FormData) {

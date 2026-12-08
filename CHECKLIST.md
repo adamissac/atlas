@@ -188,5 +188,6 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | A project's emails know what they are for, who they go to, how you know them, what you hope for and a softer ask; read from your request, shown on the project, editable, and your edits are kept | Done | `unit.test.ts`, `next.test.ts` (B01) |
 | Ask Atlas names the exact email and version (or conversation, person, file) it is looking at; an answer on its way can be stopped before it does anything; unsent text is kept | Done | `next.test.ts` (F13); e2e |
 | A person's page lists every paper Atlas found for them, not only the first | Done | e2e (one person) |
+| Go back to an earlier version of an email in one click; it is saved as a new version that needs your OK | Done | e2e (edit another person's email) |
 | The live site runs the newest code on a current database, with the Mac worker on the same version | Yes (Dec 8) | Read-only: Vercel deployment `e2d330e`, `/api/health` (schema 0025, worker current). The connector's Supabase copy is at 0011; see B21 |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |

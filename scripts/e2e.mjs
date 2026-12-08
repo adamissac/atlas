@@ -132,10 +132,17 @@ async function main() {
   await main.getByRole("button", { name: "Save changes" }).click();
   await main.getByText(/Version history · 2 versions/).first().waitFor();
   ok(await main.getByRole("button", { name: /^Approve( for later)?$/ }).isVisible(), "an edited email must need approval again");
+  // Go back to the first version in one click: its text comes back as a new version, checked again, waiting for an OK.
+  await main.locator("summary", { hasText: /Version history/ }).first().click();
+  await main.locator("summary", { hasText: /^Version 1 ·/ }).first().click();
+  await main.getByRole("button", { name: "Go back to this version" }).first().click();
+  await main.getByText(/Version history · 3 versions/).first().waitFor();
+  ok(!(await main.getByLabel("Email body").inputValue()).includes("I built a small robot arm"), "going back should bring the first version's text");
+  ok(await main.getByRole("button", { name: /^Approve( for later)?$/ }).isVisible(), "a restored version must need approval again");
 
   say("reject a third email with a reason: Atlas asks before making it a rule");
   await main.locator("table tbody tr a").nth(2).click();
-  await main.getByText(/Version history · 2 versions/).first().waitFor({ state: "detached" });
+  await main.getByText(/Version history · 3 versions/).first().waitFor({ state: "detached" });
   await main.locator("summary", { hasText: /^Skip…$/ }).click();
   await main.locator('input[name="reason"]').fill("too formal and far too long");
   await main.getByRole("button", { name: "Skip this email", exact: true }).click();

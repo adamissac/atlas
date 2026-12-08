@@ -255,3 +255,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · CI caught a timing flake in the budget race test (a call settling to its real, lower cost made room
   for a 4th; spending never passed the budget). The test now holds calls until all are decided, and a new test checks
   the real rule: spending never passes the budget.
+- 2026-12-08 · Emails: "Go back to this version" in Version history (a new version, checked, needs your OK). Fixed the
+  editor treating a version it didn't make (a rewrite, going back) as your unsaved edit.
