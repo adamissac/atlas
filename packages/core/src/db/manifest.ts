@@ -25,6 +25,7 @@ export const MIGRATIONS = [
   "0022_mail_checks.sql",
   "0023_events_by_run.sql",
   "0024_standalone_email.sql",
+  "0025_lookup_indexes.sql",
 ] as const;
 
 /** The newest migration this code needs. */

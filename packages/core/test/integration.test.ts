@@ -194,7 +194,8 @@ describe("vertical slice: project → research → draft → mailbox draft → a
     const [d] = await listDrafts(sql, ws, { projectId, status: ["pending_approval"] });
     await expect(approveDraft(sql, ws, user, d.id, d.current_version + 1)).rejects.toThrow(/changed/);
     await approveDraft(sql, ws, user, d.id, d.current_version);
-    await addDraftVersion(sql, ws, d.id, { subject: d.subject, body: d.body_text + "\nP.S. edited", generatedBy: "user", validation: d.validation });
+    const [{ body_text }] = await sql`select body_text from draft_versions where draft_id = ${d.id} and version = ${d.current_version}`;
+    await addDraftVersion(sql, ws, d.id, { subject: d.subject, body: body_text + "\nP.S. edited", generatedBy: "user", validation: d.validation });
     await expect(requestSend(sql, ws, user, d.id, accountId)).rejects.toThrow(/approved/);
     await approveDraft(sql, ws, user, d.id, d.current_version + 1);
     const outboxId = await requestSend(sql, ws, user, d.id, accountId);

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
-import { db, listDrafts } from "@atlas/core";
+import { countDrafts, db, listDrafts } from "@atlas/core";
 import { DraftReview } from "@/components/draft-review";
 import { ReviewKeys } from "@/components/review-keys";
 import { Shown } from "@/components/selection";
@@ -9,6 +9,7 @@ import { ago, date } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
 export const metadata = { title: "Approvals" };
+const PAGE = 100;
 
 const VIEWS = {
   todo: { label: "Needs action", status: ["pending_approval", "approved", "failed", "uncertain"] },
@@ -20,23 +21,26 @@ const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent
   queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"],
 };
 
-export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string; list?: string }> }) {
+export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string; list?: string; n?: string }> }) {
   const s = await requireSession();
   const sp = await searchParams;
   const view = (sp.view && sp.view in VIEWS ? sp.view : "todo") as keyof typeof VIEWS;
   const sql = db();
-  const [drafts, followups] = await Promise.all([
-    listDrafts(sql, s.workspaceId, { status: [...VIEWS[view].status] }),
+  const status = [...VIEWS[view].status];
+  const [drafts, total, followups] = await Promise.all([
+    listDrafts(sql, s.workspaceId, { status }),
+    countDrafts(sql, s.workspaceId, { status }),
     view === "sent"
       ? sql`select f.id, f.due_at, c.full_name, p.title as project_title from follow_up_tasks f left join contacts c on c.id = f.contact_id join projects p on p.id = f.project_id
           where f.workspace_id = ${s.workspaceId} and f.status = 'pending' order by f.due_at limit 50`
       : Promise.resolve([]),
   ]);
-  // A steady order while reviewing (approving an email must not move it to the top of the list).
-  drafts.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at) || String(a.id).localeCompare(String(b.id)));
+  // A steady order while reviewing (newest written first; approving an email must not move it to the top of the list).
   const selected = sp.draft && drafts.some((d) => d.id === sp.draft) ? sp.draft : drafts[0]?.id;
   const ids = drafts.map((d) => d.id);
   const at = selected ? ids.indexOf(selected) : -1;
+  // The list shows a page at a time (always reaching the open email); previous / next walk the whole queue.
+  const shown = drafts.slice(0, Math.max(PAGE, Number(sp.n) || PAGE, at + 1));
   const href = (id?: string) => (id ? `/approvals?view=${view}&draft=${id}` : undefined);
   // After Send, Approve or Skip: the next email in the queue (or the one before, at the end of the list).
   const nav = at < 0 ? undefined : { index: at, total: ids.length, prev: href(ids[at - 1]), next: href(ids[at + 1]), after: href(ids[at + 1] ?? ids[at - 1]) ?? `/approvals?view=${view}` };
@@ -55,7 +59,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           list={
             <Card className="@4xl:sticky @4xl:top-4 @4xl:max-h-[85vh] @4xl:overflow-y-auto">
               <ul className="divide-y divide-line">
-                {drafts.map((d) => {
+                {shown.map((d) => {
                   const [txt, tone] = STATE[d.status] ?? [d.status, "neutral"];
                   return (
                     <li key={d.id}>
@@ -67,6 +71,14 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   );
                 })}
               </ul>
+              {total > shown.length && (
+                <p className="border-t border-line px-4 py-3 text-xs text-muted">
+                  Showing {shown.length} of {total.toLocaleString()}.{" "}
+                  {shown.length < drafts.length
+                    ? <Link href={`/approvals?view=${view}${selected ? `&draft=${selected}` : ""}&n=${shown.length + PAGE}`} className="text-accent underline">Show {Math.min(PAGE, drafts.length - shown.length)} more</Link>
+                    : "Older ones show as you work through these."}
+                </p>
+              )}
             </Card>
           }
           detail={selected && <><Shown draftId={selected} /><DraftReview workspaceId={s.workspaceId} draftId={selected} nav={nav} /></>}

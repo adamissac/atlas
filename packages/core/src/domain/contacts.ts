@@ -120,7 +120,9 @@ export async function mergeContacts(sql: Sql, workspaceId: string, intoId: strin
   });
 }
 
-export async function listContacts(sql: Db, workspaceId: string, opts: { projectId?: string; q?: string } = {}) {
+/** The People list, newest first, one page at a time (`limit`, at most 500). `countContacts` gives the total for the same filters. */
+export async function listContacts(sql: Db, workspaceId: string, opts: { projectId?: string; q?: string; limit?: number } = {}) {
+  const limit = Math.min(500, Math.max(1, Math.round(opts.limit ?? 500)));
   return sql`
     select c.id, c.full_name, c.department, c.role, c.profile_url, c.research_interests, c.last_verified_at, c.created_at,
       o.name as organization,
@@ -135,7 +137,25 @@ export async function listContacts(sql: Db, workspaceId: string, opts: { project
     ${opts.projectId ? sql`join project_contacts pc on pc.contact_id = c.id and pc.project_id = ${opts.projectId}` : sql``}
     where c.workspace_id = ${workspaceId} and c.merged_into is null
       ${opts.q ? sql`and (c.full_name ilike ${"%" + opts.q + "%"} or o.name ilike ${"%" + opts.q + "%"} or exists (select 1 from contact_email_addresses a where a.contact_id = c.id and a.email ilike ${"%" + opts.q + "%"}))` : sql``}
-    order by c.created_at desc limit 500`;
+    order by c.created_at desc, c.id limit ${limit}`;
+}
+
+export async function countContacts(sql: Db, workspaceId: string, opts: { projectId?: string; q?: string } = {}) {
+  const [r] = await sql<{ n: number }[]>`select count(*)::int as n from contacts c left join organizations o on o.id = c.organization_id
+    ${opts.projectId ? sql`join project_contacts pc on pc.contact_id = c.id and pc.project_id = ${opts.projectId}` : sql``}
+    where c.workspace_id = ${workspaceId} and c.merged_into is null
+      ${opts.q ? sql`and (c.full_name ilike ${"%" + opts.q + "%"} or o.name ilike ${"%" + opts.q + "%"} or exists (select 1 from contact_email_addresses a where a.contact_id = c.id and a.email ilike ${"%" + opts.q + "%"}))` : sql``}`;
+  return r.n;
+}
+
+/** People who could be the same person as this one: same last name or same organization. Offered for merging. */
+export async function likelyDuplicates(sql: Db, workspaceId: string, contactId: string) {
+  return sql<{ id: string; name: string }[]>`select x.id, x.full_name || coalesce(' (' || o.name || ')', '') as name
+    from contacts c join contacts x on x.workspace_id = c.workspace_id and x.id <> c.id and x.merged_into is null
+      and (split_part(x.normalized_name, ' ', -1) = split_part(c.normalized_name, ' ', -1) or (c.organization_id is not null and x.organization_id = c.organization_id))
+    left join organizations o on o.id = x.organization_id
+    where c.id = ${contactId} and c.workspace_id = ${workspaceId}
+    order by (split_part(x.normalized_name, ' ', -1) = split_part(c.normalized_name, ' ', -1)) desc, x.full_name limit 100`;
 }
 
 /**

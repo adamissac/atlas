@@ -198,8 +198,12 @@ export async function getDraft(sql: Db, workspaceId: string, draftId: string) {
   return { draft: d, current, versions, attachments, approvals, claims, outbox };
 }
 
-export async function listDrafts(sql: Db, workspaceId: string, opts: { projectId?: string; status?: string[] } = {}) {
-  return sql`select d.*, v.subject, v.to_email, v.body_text, v.validation, v.created_at as version_created_at, p.title as project_title,
+/**
+ * The emails list (newest first, a steady order while reviewing), without the bodies: the list shows who and which
+ * project; the open email is read on its own. At most `limit` (300). `countDrafts` gives the total.
+ */
+export async function listDrafts(sql: Db, workspaceId: string, opts: { projectId?: string; status?: string[]; limit?: number } = {}) {
+  return sql`select d.*, v.subject, v.to_email, v.validation, v.created_at as version_created_at, p.title as project_title,
       c.full_name as contact_name, o.name as organization,
       (select count(*)::int from draft_attachments a where a.draft_version_id = v.id) as attachment_count
     from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
@@ -207,7 +211,13 @@ export async function listDrafts(sql: Db, workspaceId: string, opts: { projectId
     where d.workspace_id = ${workspaceId}
       ${opts.projectId ? sql`and d.project_id = ${opts.projectId}` : sql``}
       ${opts.status?.length ? sql`and d.status in ${sql(opts.status)}` : sql``}
-    order by d.updated_at desc limit 300`;
+    order by d.created_at desc, d.id limit ${Math.min(300, Math.max(1, Math.round(opts.limit ?? 300)))}`;
+}
+
+export async function countDrafts(sql: Db, workspaceId: string, opts: { projectId?: string; status?: string[] } = {}) {
+  const [r] = await sql<{ n: number }[]>`select count(*)::int as n from email_drafts d where d.workspace_id = ${workspaceId}
+    ${opts.projectId ? sql`and d.project_id = ${opts.projectId}` : sql``} ${opts.status?.length ? sql`and d.status in ${sql(opts.status)}` : sql``}`;
+  return r.n;
 }
 
 /** Approve the CURRENT immutable version. Approval is bound to its content hash. */

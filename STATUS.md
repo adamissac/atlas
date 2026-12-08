@@ -211,3 +211,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   always count); a writer's fixable mistake gets one bounded rewrite, then the email is kept as "needs fixing", not done,
   and named in what fell short; the run line no longer mixes this run's searches with all-time finds. No migration.
   Tests 335, e2e and smoke pass.
+- 2026-12-08 · B20 (performance): measured with `pnpm perf:seed` (2,000 fictional people, 4,000 conversations). Pages took
+  2-5 s because per-conversation lookups had no index; migration 0025 adds 11 indexes (additive only) and pages now take
+  0.1-0.4 s. People and Emails to approve show 100 at a time with the true total instead of stopping silently at 500/300.
+  Tests 339, e2e and smoke pass. The Mac picks up 0025 with `./atlas update`.
