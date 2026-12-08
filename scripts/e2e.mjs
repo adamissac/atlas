@@ -470,7 +470,8 @@ async function main() {
   await projectsLink.focus();
   await page.keyboard.press("Control+j");
   await shellPanel.getByRole("textbox", { name: "Message Atlas" }).waitFor();
-  ok(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Message Atlas"), "opening Ask Atlas should put the cursor in its box");
+  // The cursor moves in after the panel is drawn: wait for it (up to 3 s) instead of reading the same instant.
+  ok(await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Message Atlas", null, { timeout: 3000 }).then(() => true, () => false), "opening Ask Atlas should put the cursor in its box");
   await shellPanel.getByRole("button", { name: "Earlier chats" }).or(shellPanel.getByRole("button", { name: "Make Ask Atlas wider" })).first().focus();
   await page.keyboard.press("Escape"); // anywhere in the panel, not only in the box
   await shellPanel.waitFor({ state: "detached" });
