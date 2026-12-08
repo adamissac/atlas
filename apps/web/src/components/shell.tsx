@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, FolderKanban, Home, Inbox, Library, LogOut, Menu, MessageCircle, Moon, Plus, Search, Settings, Sun, X } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Bell, FolderKanban, Home, Inbox, Library, LogOut, Mail, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Sun, X } from "lucide-react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { cn, Dot } from "./ui";
 import { AskAtlas } from "./ask-atlas";
@@ -26,19 +26,53 @@ export interface ShellStatus {
   cloudOnline: boolean;
   providerOk: boolean;
   counts: Record<string, number>;
+  /** The mailbox Atlas writes from (the first connected one), so it's clear whose Atlas this is. */
+  mailbox?: string | null;
   projects: { id: string; title: string; working: boolean }[];
 }
 
-export function Shell({ children, productName, workspace, status }: { children: ReactNode; productName: string; workspace: string; status: ShellStatus }) {
+export function Shell({ children, productName, workspace, status, slimNav = false }: { children: ReactNode; productName: string; workspace: string; status: ShellStatus; slimNav?: boolean }) {
   const path = usePathname();
   const [dark, setDark] = useState(true);
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState(false);
   const [ask, setAsk] = useState(false);
+  const [prefill, setPrefill] = useState<{ text: string; n: number } | undefined>();
+  // Read from a cookie on the server, so a narrow sidebar never flashes wide on load.
+  const [slim, setSlim] = useState(slimNav);
+  // Where focus was when Ask Atlas opened, so closing it puts the person back where they were.
+  const opener = useRef<HTMLElement | null>(null);
+  const askButton = useRef<HTMLButtonElement>(null);
   useEffect(() => setDark(document.documentElement.classList.contains("dark")), []);
+  const toggleSlim = () => {
+    const next = !slim;
+    setSlim(next);
+    document.cookie = `atlas_nav=${next ? "slim" : "full"}; path=/; max-age=31536000; samesite=lax`;
+  };
   // Ask Atlas stays the way you left it, on wide screens only (on a phone it would cover the page).
-  useEffect(() => { if (localStorage.getItem("atlas:ask") === "1" && window.matchMedia("(min-width: 1100px)").matches) setAsk(true); }, []);
-  const toggleAsk = (open?: boolean) => setAsk((cur) => { const next = open ?? !cur; localStorage.setItem("atlas:ask", next ? "1" : "0"); return next; });
+  const askOpen = useRef(false);
+  const toggleAsk = useCallback((open?: boolean) => {
+    const cur = askOpen.current;
+    const next = open ?? !cur;
+    localStorage.setItem("atlas:ask", next ? "1" : "0");
+    if (next === cur) return;
+    askOpen.current = next;
+    if (next) {
+      const el = document.activeElement;
+      opener.current = el instanceof HTMLElement && el !== document.body ? el : null;
+    } else {
+      const back = opener.current;
+      opener.current = null;
+      // After the panel is gone; to the sidebar button if what had focus went away meanwhile.
+      requestAnimationFrame(() => {
+        if (back?.isConnected && back.offsetParent !== null) back.focus();
+        else if (askButton.current?.offsetParent) askButton.current.focus();
+      });
+    }
+    setAsk(next);
+  }, []);
+  useEffect(() => { if (localStorage.getItem("atlas:ask") === "1" && window.matchMedia("(min-width: 1100px)").matches) toggleAsk(true); }, [toggleAsk]);
+  const newEmail = () => { setMenu(false); setPrefill((p) => ({ text: "Write an email to ", n: (p?.n ?? 0) + 1 })); toggleAsk(true); };
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -50,7 +84,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
     window.addEventListener("keydown", onKey);
     window.addEventListener("atlas:ask", onAsk);
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("atlas:ask", onAsk); };
-  }, []);
+  }, [toggleAsk]);
   const toggleTheme = () => {
     const next = !dark;
     setDark(next);
@@ -64,7 +98,9 @@ export function Shell({ children, productName, workspace, status }: { children: 
     : status.macOutdated ? { text: "Mac needs ./atlas update", href: "/settings#diagnostics" } : null;
   const unread = status.counts.unread_notifications > 0;
   const iconBtn = "relative grid size-9 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg";
-  const row = "mb-0.5 flex h-11 items-center gap-3 rounded-md px-3 text-[15px] md:h-8 md:px-2 md:text-[13px]";
+  const row = cn("mb-0.5 flex h-11 items-center gap-3 rounded-md px-3 text-[15px] md:h-8 md:px-2 md:text-[13px]", slim && "md:justify-center md:px-0");
+  // Slim sidebar: icons only, names on hover and for screen readers.
+  const hide = slim ? "md:sr-only" : "";
 
   const nav = (
     <>
@@ -73,15 +109,20 @@ export function Shell({ children, productName, workspace, status }: { children: 
           const active = isActive(it, path);
           const count = it.countKey ? status.counts[it.countKey] : 0;
           return (
-            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} className={cn(row, active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
+            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} title={slim ? it.label : undefined}
+              aria-label={count > 0 ? `${it.label}, ${count} ${count === 1 ? "thing needs" : "things need"} you` : undefined}
+              className={cn(row, "relative", active ? "bg-panel-2 font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
               {it.icon}
-              {it.label}
-              {count > 0 && <span className="ml-auto font-medium tabular-nums text-accent">{count}</span>}
+              <span className={hide}>{it.label}</span>
+              {count > 0 && (slim
+                ? <span className="absolute top-0 right-0 hidden min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-medium tabular-nums text-accent-fg md:block">{count}</span>
+                : null)}
+              {count > 0 && <span className={cn("ml-auto font-medium tabular-nums text-accent", slim && "md:hidden")}>{count}</span>}
             </Link>
           );
         })}
         {status.projects.length > 0 && (
-          <div className="mt-6">
+          <div className={cn("mt-6", slim && "md:hidden")}>
             <div className="mb-2 px-3 text-xs text-muted md:px-2">Your projects</div>
             {status.projects.slice(0, 6).map((p) => (
               <Link key={p.id} href={`/projects/${p.id}`} className={cn(row, path.startsWith(`/projects/${p.id}`) ? "bg-panel-2 text-fg" : "text-muted hover:bg-panel-2 hover:text-fg")}>
@@ -91,12 +132,12 @@ export function Shell({ children, productName, workspace, status }: { children: 
           </div>
         )}
       </nav>
-      <div className="border-t border-line px-4 py-2 text-xs">
-        {blocker && <Link href={blocker.href} className="flex h-7 items-center gap-2 text-muted hover:text-fg"><Dot tone="warn" /> {blocker.text}</Link>}
-        <div className="-mx-2 flex items-center gap-1">
-          <Link href="/activity?view=notifications" className={iconBtn} title="Notifications"><Bell size={16} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
-          <button onClick={toggleTheme} className={iconBtn} title="Switch light or dark">{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
-          <form action={logoutAction} className="ml-auto" onSubmit={() => Object.keys(localStorage).filter((k) => k.startsWith("atlas:")).forEach((k) => localStorage.removeItem(k))}><button className={iconBtn} title="Sign out"><LogOut size={16} /></button></form>
+      <div className={cn("border-t border-line px-4 py-2 text-xs", slim && "md:px-2")}>
+        {blocker && <Link href={blocker.href} title={blocker.text} className={cn("flex h-7 items-center gap-2 text-muted hover:text-fg", slim && "md:justify-center")}><Dot tone="warn" /> <span className={hide}>{blocker.text}</span></Link>}
+        <div className={cn("-mx-2 flex items-center gap-1", slim && "md:mx-0 md:flex-col")}>
+          <Link href="/activity?view=notifications" className={iconBtn} title="Notifications" aria-label={unread ? "Notifications, some unread" : "Notifications"}><Bell size={16} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
+          <button type="button" onClick={toggleTheme} className={iconBtn} title="Switch light or dark" aria-label={dark ? "Use light colors" : "Use dark colors"}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
+          <form action={logoutAction} className={cn("ml-auto", slim && "md:ml-0")} onSubmit={() => Object.keys(localStorage).filter((k) => k.startsWith("atlas:")).forEach((k) => localStorage.removeItem(k))}><button className={iconBtn} title="Sign out" aria-label="Sign out"><LogOut size={16} /></button></form>
         </div>
       </div>
     </>
@@ -107,23 +148,42 @@ export function Shell({ children, productName, workspace, status }: { children: 
       {/* Phone: top bar */}
       <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-line bg-panel px-4 md:hidden">
         <Link href="/" className="mr-auto text-[15px] font-semibold">{productName}</Link>
-        <button onClick={() => setPalette(true)} className={iconBtn} title="Search"><Search size={18} /></button>
-        <Link href="/activity?view=notifications" className={iconBtn} title="Notifications"><Bell size={18} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
+        <button type="button" onClick={newEmail} className={iconBtn} title="New email" aria-label="New email"><Mail size={18} /></button>
+        <button type="button" onClick={() => setPalette(true)} className={iconBtn} title="Search" aria-label="Search"><Search size={18} /></button>
+        <Link href="/activity?view=notifications" className={iconBtn} title="Notifications" aria-label={unread ? "Notifications, some unread" : "Notifications"}><Bell size={18} />{unread && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" />}</Link>
       </header>
 
       {/* Desktop: sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-line bg-panel md:flex">
-        <div className="px-4 pt-4 pb-3">
-          <div className="truncate text-sm font-semibold">{productName}</div>
-          <div className="truncate text-xs text-muted">{workspace}</div>
-        </div>
-        <div className="space-y-2 px-3 pb-2">
-          <Link href="/projects/new" className="flex h-8 items-center gap-2 rounded-md border border-line px-2 text-[13px] hover:bg-panel-2"><Plus size={14} /> New project</Link>
-          <button onClick={() => toggleAsk()} aria-expanded={ask} className={cn("flex h-8 w-full items-center gap-2 rounded-md border px-2 text-[13px] hover:bg-panel-2", ask ? "border-accent" : "border-line")}>
-            <MessageCircle size={14} /> Ask Atlas <kbd className="ml-auto rounded border border-line px-1 font-mono text-[11px] text-muted">⌘J</kbd>
+      <aside aria-label="Sidebar" className={cn("sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-panel md:flex", slim ? "w-14" : "w-56")}>
+        <div className={cn("flex items-start gap-1 pt-4 pb-3", slim ? "flex-col items-center px-2" : "px-4")}>
+          <div className={cn("min-w-0 flex-1", slim && "sr-only")}>
+            <div className="truncate text-sm font-semibold">{productName}</div>
+            <div className="truncate text-xs text-muted" title={status.mailbox ? `${workspace} · writes from ${status.mailbox}` : workspace}>
+              {status.mailbox ?? workspace}
+            </div>
+            {!status.mailbox && <Link href="/integrations" className="text-xs text-accent hover:underline">Connect a mailbox</Link>}
+          </div>
+          <button type="button" onClick={toggleSlim} aria-label={slim ? "Show the full sidebar" : "Make the sidebar narrow"} aria-pressed={slim} title={slim ? "Wider sidebar" : "Narrow sidebar"}
+            className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg">
+            {slim ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
-          <button onClick={() => setPalette(true)} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-muted hover:bg-panel-2 hover:text-fg">
-            <Search size={14} /> Search <kbd className="ml-auto rounded border border-line px-1 font-mono text-[11px]">⌘K</kbd>
+        </div>
+        <div className={cn("space-y-2 pb-2", slim ? "px-2" : "px-3")}>
+          <button type="button" onClick={newEmail} title={slim ? "New email (no project needed)" : "Write one email, no project needed"} aria-label="New email"
+            className={cn("flex h-8 w-full items-center gap-2 rounded-md border border-line text-[13px] hover:bg-panel-2", slim ? "justify-center px-0" : "px-2")}>
+            <Mail size={14} /> <span className={hide}>New email</span>
+          </button>
+          <Link href="/projects/new" title={slim ? "New project" : "Ongoing work over many people"} aria-label="New project"
+            className={cn("flex h-8 w-full items-center gap-2 rounded-md border border-line text-[13px] hover:bg-panel-2", slim ? "justify-center px-0" : "px-2")}>
+            <Plus size={14} /> <span className={hide}>New project</span>
+          </Link>
+          <button ref={askButton} type="button" onClick={() => toggleAsk()} aria-expanded={ask} aria-keyshortcuts="Meta+J Control+J" title={slim ? "Ask Atlas (⌘J)" : undefined}
+            className={cn("flex h-8 w-full items-center gap-2 rounded-md border text-[13px] hover:bg-panel-2", ask ? "border-accent" : "border-line", slim ? "justify-center px-0" : "px-2")}>
+            <MessageCircle size={14} /> <span className={hide}>Ask Atlas</span> <kbd className={cn("ml-auto rounded border border-line px-1 font-mono text-[11px] text-muted", slim && "hidden")}>⌘J</kbd>
+          </button>
+          <button type="button" onClick={() => setPalette(true)} aria-keyshortcuts="Meta+K Control+K" title={slim ? "Search (⌘K)" : undefined}
+            className={cn("flex h-8 w-full items-center gap-2 rounded-md text-[13px] text-muted hover:bg-panel-2 hover:text-fg", slim ? "justify-center px-0" : "px-2")}>
+            <Search size={14} /> <span className={hide}>Search</span> <kbd className={cn("ml-auto rounded border border-line px-1 font-mono text-[11px]", slim && "hidden")}>⌘K</kbd>
           </button>
         </div>
         {nav}
@@ -134,7 +194,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
         <div className="fixed inset-0 z-40 flex flex-col bg-panel pb-16 md:hidden">
           <div className="flex h-12 items-center border-b border-line px-4">
             <span className="mr-auto text-[15px] font-semibold">{workspace}</span>
-            <button onClick={() => setMenu(false)} className={iconBtn} title="Close menu"><X size={18} /></button>
+            <button type="button" onClick={() => setMenu(false)} className={iconBtn} title="Close menu" aria-label="Close menu"><X size={18} /></button>
           </div>
           {nav}
         </div>
@@ -144,7 +204,7 @@ export function Shell({ children, productName, workspace, status }: { children: 
         <div className="@container mx-auto max-w-[1180px] px-4 py-5 md:px-8 md:py-7">{children}</div>
       </main>
 
-      {ask && <Suspense fallback={null}><AskAtlas projects={status.projects} onClose={() => toggleAsk(false)} /></Suspense>}
+      {ask && <Suspense fallback={null}><AskAtlas projects={status.projects} prefill={prefill} onClose={() => toggleAsk(false)} /></Suspense>}
 
       {/* Phone: bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
@@ -158,10 +218,10 @@ export function Shell({ children, productName, workspace, status }: { children: 
             </Link>
           );
         })}
-        <button onClick={() => { setMenu(false); toggleAsk(); }} aria-expanded={ask} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", ask ? "font-medium text-fg" : "text-muted")}>
+        <button type="button" onClick={() => { setMenu(false); toggleAsk(); }} aria-expanded={ask} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", ask ? "font-medium text-fg" : "text-muted")}>
           <MessageCircle size={16} /> Ask
         </button>
-        <button onClick={() => { toggleAsk(false); setMenu((m) => !m); }} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", menu ? "font-medium text-fg" : "text-muted")}>
+        <button type="button" onClick={() => { toggleAsk(false); setMenu((m) => !m); }} aria-expanded={menu} className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", menu ? "font-medium text-fg" : "text-muted")}>
           <Menu size={16} /> More
         </button>
       </nav>

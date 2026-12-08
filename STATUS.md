@@ -190,3 +190,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   Needs you when anything does; labels use the latest real answer; 100 at a time instead of a 200 cap; a conversation
   shows its mailbox, opens in Gmail, and can be put off until tomorrow or next week (a reminder on Home; back at once
   if they write). No migration. Tests 323, e2e pass.
+- 2026-12-08 · F12 (shell): "New email" in the sidebar starts a one-off email in Ask Atlas, no project; Ask Atlas can be
+  dragged wider or narrower (kept), has a Wider button, opens over the page under 1100 px, and Escape anywhere closes it
+  with focus going back; the sidebar can be made narrow (cookie, no flash), shows the mailbox in use, and the Inbox
+  count is what Needs you holds. Labels on every icon button. No migration. e2e pass, smoke pass.

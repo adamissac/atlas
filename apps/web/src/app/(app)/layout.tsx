@@ -1,7 +1,8 @@
-import { cachedSchemaStatus, changeMark, chatGPTStatus, config, db, overviewStats, workerMatches, workerStatus } from "@atlas/core";
+import { cachedSchemaStatus, changeMark, chatGPTStatus, config, db, overviewStats, repliesWaiting, workerMatches, workerStatus } from "@atlas/core";
 import { LiveRefresh } from "@/components/live-refresh";
 import { SchemaBehind } from "@/components/schema-behind";
 import { Shell } from "@/components/shell";
+import { cookies } from "next/headers";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -14,8 +15,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!schema.ok) return <SchemaBehind missing={schema.missing} applied={schema.dbHead} />;
   // Read first: anything that changes while this page renders makes the mark differ, so the page is read again.
   const mark = await changeMark(sql, s.workspaceId);
-  const [stats, worker, conns, projects] = await Promise.all([
+  const [stats, waiting, mailbox, worker, conns, projects] = await Promise.all([
     overviewStats(sql, s.workspaceId),
+    repliesWaiting(sql, s.workspaceId),
+    sql<{ email: string }[]>`select email from email_accounts where workspace_id = ${s.workspaceId} and status <> 'disconnected' order by created_at limit 1`,
     workerStatus(sql),
     sql<{ provider: string; status: string; config: Record<string, unknown> }[]>`select provider, status, config from ai_connections where workspace_id = ${s.workspaceId}`,
     sql<{ id: string; title: string; working: boolean }[]>`select p.id, p.title, exists (select 1 from ai_runs r where r.project_id = p.id and r.status in ('queued', 'running')) as working
@@ -26,11 +29,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <Shell
       productName={config.productName}
       workspace={s.workspaceName}
+      slimNav={(await cookies()).get("atlas_nav")?.value === "slim"}
       status={{
         macOnline: worker.macOnline,
         macOutdated: worker.workers.some((w) => w.online && w.mode !== "cloud" && !workerMatches(w.version)),
         cloudOnline: worker.cloudOnline, providerOk,
-        counts: { inbox: stats.awaiting_approval + stats.unassigned_threads, unread_notifications: stats.unread_notifications },
+        // Inbox counts what its "Needs you" view shows: replies to answer and emails waiting for your OK.
+        counts: { inbox: waiting + stats.awaiting_approval, unread_notifications: stats.unread_notifications },
+        mailbox: mailbox[0]?.email ?? null,
         projects: projects.map((p) => ({ id: p.id, title: p.title, working: p.working })),
       }}
     >
