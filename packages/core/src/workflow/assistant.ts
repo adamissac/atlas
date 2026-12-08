@@ -14,7 +14,7 @@ import { listEmailAccounts } from "../email/accounts";
 import { getAgentProfileContext } from "../domain/profile";
 import { exclusionsIn, keywords } from "../domain/quality";
 import { adjustFollowUp, trackerRows } from "../domain/tracker";
-import { warmPaths } from "../domain/contacts";
+import { contactHistory, describeHistory, warmPaths } from "../domain/contacts";
 import { replyInsight, waitsOnYou } from "../domain/stats";
 import type { StepDeps } from "./goal-loop";
 import { enqueue } from "./queue";
@@ -102,8 +102,8 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     const [p] = await sql`select c.*, o.name as organization from contacts c left join organizations o on o.id = c.organization_id where c.id = ${c.contactId} and c.workspace_id = ${workspaceId}`;
     if (p) {
       const claims = await sql`select claim, source_url, verification_status from research_claims where contact_id = ${c.contactId} order by retrieved_at desc limit 12`;
-      const sent = await sql`select subject, sent_at from sent_messages where contact_id = ${c.contactId} order by sent_at desc limit 6`;
-      selected.push(`PERSON ${p.full_name} (contact ${p.id}), ${[p.role, p.department, p.organization].filter(Boolean).join(", ")}\nInterests: ${(p.research_interests ?? []).join(", ")}\nWhat Atlas found:\n${claims.map((x) => `- ${x.claim} (${x.verification_status}; ${x.source_url})`).join("\n") || "(nothing recorded)"}\nEmails sent to them: ${sent.map((s) => `${day(s.sent_at)} “${s.subject}”`).join("; ") || "none"}`);
+      const history = describeHistory(p.full_name, await contactHistory(sql, workspaceId, p.id), day);
+      selected.push(`PERSON ${p.full_name} (contact ${p.id}), ${[p.role, p.department, p.organization].filter(Boolean).join(", ")}\nInterests: ${(p.research_interests ?? []).join(", ")}\nWhat Atlas found:\n${claims.map((x) => `- ${x.claim} (${x.verification_status}; ${x.source_url})`).join("\n") || "(nothing recorded)"}\nHISTORY (all their addresses, Atlas and the synced mailbox): ${history}`);
       const known = await warmPaths(sql, workspaceId, p.id);
       selected.push(`PEOPLE THE USER KNOWS WHO ARE LINKED TO ${p.full_name} (mail both ways; for ask_for_intro)\n${known.map((k) => `- ${k.name} (contact ${k.contactId}) ${k.why === "same_place" ? `at the same place${k.organization ? `, ${k.organization}` : ""}` : "was on a thread with them"}; ${k.messages} emails, last ${day(k.lastAt)}`).join("\n") || "(nobody)"}`);
     }
@@ -138,8 +138,11 @@ async function gather(sql: Sql, workspaceId: string, m: { id: string; content: s
     const drafts = await sql`select d.id, d.status, d.project_id, v.to_email, v.subject from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version
       where d.workspace_id = ${workspaceId} and (v.subject ilike any(${like}) or v.to_email ilike any(${like}) or v.body_text ilike any(${like})) order by d.updated_at desc limit 6`;
     if (mail.length) outsideText = true;
+    // A named person's whole history, so "have I emailed Dana before?" is answered from the record, not a guess.
+    const histories = new Map<string, string>();
+    for (const x of people.slice(0, 3)) histories.set(x.id, describeHistory(x.full_name, await contactHistory(sql, workspaceId, x.id), day));
     const hits = [
-      ...people.map((x) => `- person [${x.full_name}](/contacts?contact=${x.id}) contact ${x.id} (${x.org ?? ""})`),
+      ...people.map((x) => `- person [${x.full_name}](/contacts?contact=${x.id}) contact ${x.id} (${x.org ?? ""})${histories.has(x.id) ? `. ${histories.get(x.id)}` : ""}`),
       ...mail.map((x) => `- ${x.direction === "inbound" ? "received from" : "sent by you to"} ${x.direction === "inbound" ? x.from_name ?? x.from_email : (x.to_emails ?? []).join(", ")} on ${day(x.sent_at)}: [${x.subject || "(no subject)"}](/inbox?thread=${x.thread_id}) thread ${x.thread_id} — ${clip(x.body_text || x.snippet, 320)}`),
       ...drafts.map((x) => `- email ${x.status} to ${x.to_email}: [${x.subject}](/approvals?draft=${x.id}) draft ${x.id}`),
     ];

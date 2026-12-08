@@ -282,3 +282,6 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · Scenario 08 Reply-To: migration 0026 (additive) adds `email_messages.reply_to_email`; sync keeps it when it
   differs from From; replies (chat and Inbox) go there via `replyRecipient`, with a "Reply-To" warn check. The Mac applies
   0026 on its next `./atlas update` (backup first); the site shows "update needed" until then.
+- 2026-12-08 · Ask Atlas history: `contactHistory`/`describeHistory` (domain/contacts.ts) give one line per person over all
+  addresses (Atlas sends + synced mail, deduped; replies without auto-replies; unsent emails), for the selected person and
+  up to 3 named ones. Handoff §5 phrases added to `scripts/eval-assistant.mts` for the real-model run.

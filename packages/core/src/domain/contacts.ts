@@ -255,3 +255,63 @@ export async function warmPaths(sql: Db, workspaceId: string, contactId: string)
   }
   return [...out.values()].sort((a, b) => b.messages - a.messages).slice(0, 2);
 }
+
+export interface ContactHistory {
+  addresses: string[];
+  /** Emails the user sent them: from Atlas, or found in the synced mailbox. Newest first, at most 5. */
+  sent: { at: Date; subject: string | null; project: string | null }[];
+  sentCount: number;
+  firstSent: Date | null;
+  /** Emails from them. */
+  receivedCount: number;
+  lastReceived: { at: Date; subject: string | null; classification: string | null } | null;
+  /** Emails to them not sent yet (waiting for approval, approved or being sent). */
+  unsent: { status: string; subject: string; project: string | null }[];
+}
+
+/**
+ * Everything on record between the user and one person, across all their addresses: what Atlas sent, what the synced
+ * mailbox shows the user sent or received, and emails not sent yet. "Have I contacted him before?" is answered from this.
+ */
+export async function contactHistory(sql: Db, workspaceId: string, contactId: string): Promise<ContactHistory> {
+  const addresses = (await sql<{ e: string }[]>`select email_normalized as e from contact_email_addresses where workspace_id = ${workspaceId} and contact_id = ${contactId}`).map((r) => r.e);
+  const addr = addresses.length ? addresses : ["\u0000"]; // matches nothing
+  // One row per email: a send recorded by Atlas and the same message seen by sync are the same email.
+  const sent = await sql<{ at: Date; subject: string | null; project: string | null; key: string }[]>`
+    select at, subject, project, key from (
+      select s.sent_at as at, s.subject, p.title as project, coalesce(s.provider_message_id, s.rfc_message_id, s.id::text) as key
+        from sent_messages s left join projects p on p.id = s.project_id
+        where s.workspace_id = ${workspaceId} and (s.contact_id = ${contactId} or s.to_email_normalized in ${sql(addr)})
+      union all
+      select m.sent_at, m.subject, null, coalesce(m.provider_message_id, m.rfc_message_id)
+        from email_messages m where m.workspace_id = ${workspaceId} and m.direction = 'outbound' and not m.is_draft
+          and exists (select 1 from unnest(m.to_emails) t where lower(t) in ${sql(addr)})
+    ) x order by at desc nulls last`;
+  const seen = new Set<string>();
+  const unique = sent.filter((r) => (seen.has(r.key) ? false : (seen.add(r.key), true)));
+  const [rec] = await sql<{ n: number }[]>`select count(*)::int as n from email_messages where workspace_id = ${workspaceId} and direction = 'inbound' and lower(from_email) in ${sql(addr)}
+    and coalesce(classification, '') not in ('automatic_response', 'delivery_failure')`;
+  const [last] = await sql<{ at: Date; subject: string | null; classification: string | null }[]>`select sent_at as at, subject, classification from email_messages
+    where workspace_id = ${workspaceId} and direction = 'inbound' and lower(from_email) in ${sql(addr)} and coalesce(classification, '') not in ('automatic_response', 'delivery_failure')
+    order by sent_at desc limit 1`;
+  const unsent = await sql<{ status: string; subject: string; project: string | null }[]>`select d.status, v.subject, p.title as project from email_drafts d
+    join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join projects p on p.id = d.project_id
+    where d.workspace_id = ${workspaceId} and (d.contact_id = ${contactId} or d.recipient_email_normalized in ${sql(addr)})
+      and d.status in ('pending_approval', 'approved', 'queued', 'sending') order by d.created_at desc limit 5`;
+  return {
+    addresses, sent: unique.slice(0, 5), sentCount: unique.length, firstSent: unique.at(-1)?.at ?? null,
+    receivedCount: rec.n, lastReceived: last ?? null, unsent,
+  };
+}
+
+/** The history as one plain line for Ask Atlas ("You emailed them 2 times: …"). */
+export function describeHistory(name: string, h: ContactHistory, day: (d: Date | string | null) => string): string {
+  const parts = [
+    h.sentCount
+      ? `You emailed ${name} ${h.sentCount === 1 ? "once" : `${h.sentCount} times`}${h.sentCount > 1 ? `, first on ${day(h.firstSent)}` : ""}: ${h.sent.map((s) => `${day(s.at)} “${s.subject ?? "(no subject)"}”${s.project ? ` (project ${s.project})` : ""}`).join("; ")}${h.sentCount > h.sent.length ? "; …" : ""}.`
+      : `You have never emailed ${name}${h.addresses.length ? ` at ${h.addresses.join(", ")}` : " (no address on record)"}.`,
+    h.receivedCount ? `They wrote to you ${h.receivedCount === 1 ? "once" : `${h.receivedCount} times`}, last on ${day(h.lastReceived!.at)} “${h.lastReceived!.subject ?? ""}”${h.lastReceived!.classification ? ` (${h.lastReceived!.classification})` : ""}.` : "They have not written to you.",
+    h.unsent.length ? `Not sent yet: ${h.unsent.map((u) => `“${u.subject}” (${u.status.replace(/_/g, " ")}${u.project ? `, project ${u.project}` : ""})`).join("; ")}.` : "",
+  ];
+  return parts.filter(Boolean).join(" ");
+}
