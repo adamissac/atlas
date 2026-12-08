@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowUp, Check, History, Maximize2, Minimize2, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, History, Maximize2, Minimize2, Pencil, RotateCcw, Square, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { askAtlasAction, chatEmailAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction } from "@/app/actions";
+import { askAtlasAction, chatEmailAction, deleteChatAction, newChatAction, renameChatAction, resolveAtlasAction, retryAtlasAction, stopAtlasAction } from "@/app/actions";
 import type { ShownSelection } from "./selection";
 import { Button, cn, inputCls } from "./ui";
 import { Steps, type Step } from "./working";
 
 type Act = { id: string; summary: string; status: "proposed" | "running" | "done" | "declined" | "failed"; result: string | null; link: string | null };
-type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; progress: string | null; steps: Step[]; actions: Act[] };
+type Message = { id: string; role: "user" | "agent" | "system"; content: string; status: string; stale: boolean; stopped?: boolean; progress: string | null; steps: Step[]; actions: Act[] };
 type Project = { id: string; title: string };
 type FollowDraft = { id: string; version: number; status: string; to: string; name: string | null; subject: string; body: string; passed: boolean; checked: boolean; problems: string[]; from: string | null; attachments: string[] };
 type Follow = { id: string; title: string; status: string; running: boolean; question: string | null; reading: boolean; searches: number; foundThisRun: number; results: number; steps: Step[]; drafts: FollowDraft[]; sent: number; waiting: number; needsFixing: number; phase?: string | null };
@@ -107,8 +107,7 @@ function useContext(projects: Project[]) {
   };
   const project = projects.find((p) => p.id === inProject);
   const thing = ctx.draftId ? "this email" : ctx.threadId ? "this conversation" : ctx.contactId ? (inProject ? "this person and their email" : "this person") : ctx.documentId ? "this file" : null;
-  const label = [project?.title, thing].filter(Boolean).join(" · ") || "Everything in Atlas";
-  return { ctx, label, project, thing };
+  return { ctx, project, thing };
 }
 
 /** Panel width on wide screens: dragged by its left edge, kept between visits. CSS still caps it so the page keeps room. */
@@ -141,9 +140,14 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
     handle.addEventListener("pointerup", up);
     handle.addEventListener("pointercancel", up);
   }
-  const { ctx, label, project, thing } = useContext(projects);
+  const { ctx, project, thing } = useContext(projects);
   // Which conversation this is follows from what is selected; the server works it out and tells us the project.
   const where = new URLSearchParams(Object.entries({ project: ctx.projectId, draft: ctx.draftId, thread: ctx.threadId }).filter(([, v]) => v) as [string, string][]).toString();
+  // The person or file picked only changes what "Looking at" names, not which conversation this is.
+  const also = new URLSearchParams(Object.entries({ contact: ctx.contactId, doc: ctx.documentId }).filter(([, v]) => v) as [string, string][]).toString();
+  const lookKey = `${where}&${also}`;
+  // The server names the exact email and version, conversation, person or file. Shown only for the selection it was read for.
+  const [looking, setLooking] = useState<{ key: string; text: string | null } | null>(null);
   const [threadProject, setThreadProject] = useState<string | null>(ctx.projectId ?? null);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [follows, setFollows] = useState<Record<string, Follow>>({});
@@ -153,7 +157,9 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
   const [find, setFind] = useState("");
   const [macOnline, setMacOnline] = useState(true);
   const [aiReady, setAiReady] = useState(true);
-  const [text, setText] = useState("");
+  // What was typed and not sent survives closing the panel or moving to another page (this tab only).
+  const [text, setTextState] = useState(() => sessionStorage.getItem("atlas:ask-text") ?? "");
+  const setText = (t: string) => { setTextState(t); if (t) sessionStorage.setItem("atlas:ask-text", t); else sessionStorage.removeItem("atlas:ask-text"); };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -161,7 +167,7 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const query = new URLSearchParams(where);
+      const query = new URLSearchParams(`${where}&${also}`);
       if (past && past !== "list") query.set("past", past);
       if (past === "list" && find.trim()) query.set("find", find.trim());
       const r = await fetch(`/api/assistant?${query}`, { cache: "no-store", signal });
@@ -171,13 +177,14 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
       setFollows(j.follows ?? {});
       setEarlier(j.earlier ?? []);
       setThreadProject(j.projectId);
+      setLooking({ key: lookKey, text: j.looking ?? null });
       setMacOnline(j.macOnline);
       setAiReady(j.aiReady);
       setError("");
     } catch (e) {
       if (!signal?.aborted) setError((e as Error).message);
     }
-  }, [where, past, find]);
+  }, [where, also, lookKey, past, find]);
 
   // An answer is on its way. One that has waited ten minutes is stuck (the worker died): it gets "Ask again" instead of a spinner.
   const pending = (m: Message) => m.role === "user" && (m.status === "new" || m.status === "pending_answer");
@@ -185,12 +192,15 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
   const waiting = !past && !!messages?.some((m) => pending(m) && !stuck(m)); // an earlier chat is only read, never waited on
   const following = Object.values(follows).some((f) => f.running || f.drafts.some((d) => d.status === "queued" || d.status === "sending"));
   const working = !!messages?.some((m) => m.actions.some((a) => a.status === "done" && /Rewriting/.test(a.result ?? "")));
+  // A different conversation (another project, email or chat) starts from "Loading…"; picking another person in the same one doesn't.
+  const resetKey = `${where}|${past}|${find}`;
+  const lastReset = useRef("");
   useEffect(() => {
-    setMessages(null);
+    if (lastReset.current !== resetKey) { lastReset.current = resetKey; setMessages(null); }
     const ac = new AbortController();
     void load(ac.signal);
     return () => ac.abort();
-  }, [load]);
+  }, [load, resetKey]);
   // Something was just asked from elsewhere (the Home box) while the panel was already open: show it and wait for the answer.
   useEffect(() => {
     const again = () => void load();
@@ -238,6 +248,15 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
     if (r.error) setError(r.error);
     await load();
     router.refresh();
+  }
+
+  const named = looking?.key === lookKey ? looking.text : null;
+  const label = [project?.title, named ?? thing].filter(Boolean).join(" · ") || "Everything in Atlas";
+
+  async function stop(m: Message) {
+    const r = await stopAtlasAction(m.id);
+    if (r.error) setError(r.error);
+    await load();
   }
 
   const ideas = thing === "this email" || thing === "this person and their email" ? ["make this shorter n less formal", "why this person?", "dont mention my gpa"]
@@ -310,6 +329,10 @@ export function AskAtlas({ projects, onClose, prefill }: { projects: Project[]; 
             <p className="whitespace-pre-wrap break-words">{m.role === "agent" ? rich(m.content) : m.content}</p>
             {m.role === "user" && (pending(m) && !stuck(m) && !past ? aiReady && macOnline && <Steps live steps={m.steps ?? []} className="mt-2 -mx-3 -mb-2 border-t border-line/60 px-3 py-2" />
               : !!m.steps?.length && <Steps live={false} steps={m.steps} className="mt-2 -mx-3 -mb-2 border-t border-line/60 px-3 py-2" />)}
+            {m.role === "user" && !past && pending(m) && !stuck(m) && (
+              <button type="button" onClick={() => stop(m)} className="mt-1 inline-flex items-center gap-1 text-xs text-muted hover:text-fg"><Square size={11} /> Stop</button>
+            )}
+            {m.role === "user" && m.stopped && <p className="mt-1 text-xs text-muted">Stopped. Atlas did nothing for this.</p>}
             {m.role === "user" && !past && (m.status === "failed" || stuck(m)) && (
               <button type="button" onClick={async () => { await retryAtlasAction(m.id); await load(); }} className="mt-1 inline-flex items-center gap-1 text-xs text-accent"><RotateCcw size={12} /> Ask again</button>
             )}

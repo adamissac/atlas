@@ -262,11 +262,18 @@ export async function retryAtlasAction(messageId: string): Promise<{ error?: str
   const ctx = await requireSession();
   // Failed, or stuck: marked as waiting while no job is queued or running for it (the worker died mid-answer). A question that
   // is being answered right now is left alone, so a second click cannot produce a second answer.
-  const [m] = await db()`update agent_messages g set status = 'new' where g.id = ${messageId} and g.workspace_id = ${ctx.workspaceId} and g.role = 'user'
+  const [m] = await db()`update agent_messages g set status = 'new', context = g.context - 'stopped' where g.id = ${messageId} and g.workspace_id = ${ctx.workspaceId} and g.role = 'user'
     and (g.status = 'failed' or (g.status in ('new', 'pending_answer') and not exists (select 1 from workflow_jobs j where j.type = 'agent.chat'
       and j.payload->>'messageId' = g.id::text and j.status in ('queued', 'running')))) returning id, project_id`;
   if (!m) return { error: "Nothing to retry." };
   await core.enqueue(db(), { workspaceId: ctx.workspaceId, projectId: m.project_id, type: "agent.chat", payload: { messageId: m.id }, priority: 5, maxAttempts: 3 });
+  return {};
+}
+
+/** F13: stop an answer that is still on its way (before Atlas has replied). */
+export async function stopAtlasAction(messageId: string): Promise<{ error?: string }> {
+  const ctx = await requireSession();
+  if (!(await core.stopAssistantMessage(db(), ctx.workspaceId, messageId))) return { error: "Atlas has already answered that." };
   return {};
 }
 

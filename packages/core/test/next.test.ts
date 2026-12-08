@@ -550,3 +550,69 @@ describe("B01 who the emails are for, how the user knows them, and a softer ask"
     expect(EmailConfigSchema.parse({ relationship: "nonsense" }).relationship).toBe("");
   });
 });
+
+describe("F13 Ask Atlas: Stop, and what 'Looking at' names", () => {
+  const memories = (text: string) => sql`select 1 from profile_facts where workspace_id = ${ws} and value ilike ${"%" + text + "%"}`;
+  it("Stop before the answer: the queued job is cancelled, nothing is done, and Ask again works", async () => {
+    const { stopAssistantMessage } = await import("../src/workflow/assistant");
+    const id = await postAssistantMessage(sql, ws, "remember that I like genmaicha");
+    expect(await stopAssistantMessage(sql, ws, id)).toBe(true);
+    expect((await sql`select status from workflow_jobs where payload->>'messageId' = ${id}`).map((j) => j.status)).toEqual(["cancelled"]);
+    await answerAssistant(sql, ws, id, { provider: new SimulatedProvider() }); // a worker that picks it up anyway does nothing
+    expect((await memories("genmaicha")).length).toBe(0);
+    const [m] = await sql`select status, context ? 'stopped' as stopped from agent_messages where id = ${id}`;
+    expect(m).toMatchObject({ status: "failed", stopped: true });
+    // a later question doesn't see the stopped one as something still to answer
+    const later = await postAssistantMessage(sql, ws, "what needs me today?");
+    await clearJobs();
+    const thread = await (await import("../src/workflow/assistant")).assistantThread(sql, ws, null);
+    expect(thread.find((x) => x.id === id)?.stopped).toBe(true);
+    expect(thread.find((x) => x.id === later)?.stopped).toBe(false);
+    // Ask again: the mark goes, and the answer runs
+    await sql`update agent_messages set status = 'new', context = context - 'stopped' where id = ${id}`;
+    await answerAssistant(sql, ws, id, { provider: new SimulatedProvider() });
+    expect((await memories("genmaicha")).length).toBe(1);
+  });
+
+  it("Stop while the model is thinking: its reply is thrown away and none of its actions run", async () => {
+    const { stopAssistantMessage } = await import("../src/workflow/assistant");
+    const id = await postAssistantMessage(sql, ws, "remember that I like hojicha");
+    await clearJobs();
+    const sim = new SimulatedProvider();
+    const slow = new Proxy(sim, {
+      get(t, k) {
+        const v = Reflect.get(t, k);
+        // The user presses Stop while the model is answering.
+        return k === "execute" ? async (...a: unknown[]) => { expect(await stopAssistantMessage(sql, ws, id)).toBe(true); return (v as (...x: unknown[]) => unknown).apply(t, a); } : typeof v === "function" ? v.bind(t) : v;
+      },
+    }) as unknown as AIProvider;
+    await answerAssistant(sql, ws, id, { provider: slow });
+    expect((await memories("hojicha")).length).toBe(0);
+    expect((await sql`select 1 from agent_messages where context->>'reply_to' = ${id}`).length).toBe(0);
+    expect((await sql`select status from agent_messages where id = ${id}`)[0].status).toBe("failed");
+  });
+
+  it("Stop after Atlas answered changes nothing", async () => {
+    const { stopAssistantMessage } = await import("../src/workflow/assistant");
+    const id = await postAssistantMessage(sql, ws, "remember that I like sencha");
+    await clearJobs();
+    await answerAssistant(sql, ws, id, { provider: new SimulatedProvider() });
+    expect(await stopAssistantMessage(sql, ws, id)).toBe(false);
+    expect((await memories("sencha")).length).toBe(1);
+  });
+
+  it("names the exact email and version, the person, or the conversation", async () => {
+    const { describeContext } = await import("../src/workflow/assistant");
+    const p = await createProjectFromBrief(sql, ws, user, "email robotics profs about f13");
+    await clearJobs();
+    const { contactId } = await upsertContact(sql, ws, { fullName: "Rae Fictional", organization: "Fictional University", email: "rae@fictional.test", emailVerified: true } as never);
+    await linkProjectContact(sql, p, contactId, { status: "qualified" });
+    const ok: Validation = { passed: true, checks: [], validated_at: new Date().toISOString() };
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: p, contactId, kind: "initial", to: "rae@fictional.test", subject: "Hello", body: "A fictional body.", attachments: [], validation: ok, generatedBy: "ai" });
+    await addDraftVersion(sql, ws, draftId, { subject: "Hello", body: "A fictional body, edited.", generatedBy: "user", validation: ok });
+    expect(await describeContext(sql, ws, { draftId })).toBe("Email to Rae Fictional, version 2");
+    expect(await describeContext(sql, ws, { contactId })).toBe("Rae Fictional");
+    expect(await describeContext(sql, ws, {})).toBeNull();
+    expect(await describeContext(sql, ws, { draftId: "00000000-0000-0000-0000-000000000000" })).toBeNull();
+  });
+});
