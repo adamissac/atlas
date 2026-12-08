@@ -123,7 +123,7 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
           <details className="rounded-lg border border-line bg-panel px-4 py-3 text-xs text-muted">
             <summary className="cursor-pointer text-[13px] font-medium text-fg">Details</summary>
             <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-              <dt>Model</dt><dd>{t.model ?? "Not run yet"}</dd>
+              <dt>Model that ran</dt><dd>{t.model ?? `Not run yet${t.spec.model.model ? ` (chosen: ${t.spec.model.model})` : ""}`}</dd>
               <dt>Site</dt><dd>{t.spec.allowedDomains.join(", ")}</dd>
               <dt>May do by itself</dt><dd>{t.spec.allow.includes("external_write") ? "Read, fill in, save" : "Read and fill in only"}</dd>
               <dt>Limits</dt><dd>{t.steps_used} of {t.spec.budget.maxSteps} steps · {t.spec.budget.maxMinutes} min</dd>

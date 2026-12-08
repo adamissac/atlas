@@ -21,3 +21,7 @@ apps/web/AGENTS.md
 .demo-project
 .venv/
 __pycache__/
+
+# Atlas 2: generated training data and adapters (rebuild with pnpm tasks:dataset)
+ml/train/data/
+ml/train/adapters/

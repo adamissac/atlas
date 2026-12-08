@@ -67,4 +67,9 @@ export const config = {
   get atlasInferenceUrl() { return env("ATLAS_INFERENCE_URL") || "http://127.0.0.1:8484/v1"; },
   get atlasInferenceKey() { return env("ATLAS_INFERENCE_KEY"); },
   get workerToken() { return env("ATLAS_WORKER_ID"); },
+  /** Web search for Atlas's built-in models, off unless set: "academic" (OpenAlex + Crossref, no key) or "brave" (needs searchApiKey). */
+  get searchProvider() { return env("ATLAS_SEARCH_PROVIDER").toLowerCase(); },
+  get searchApiKey() { return env("ATLAS_SEARCH_API_KEY"); },
+  /** Optional free OpenAlex key of the owner's; without it searches share a small daily allowance per IP address. */
+  get openAlexApiKey() { return env("ATLAS_OPENALEX_API_KEY"); },
 };

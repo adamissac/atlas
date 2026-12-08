@@ -6,9 +6,10 @@ import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Badge, Card, CardHeader, cn, Dot, Field, Input, Notice, PageHeader, SectionTabs, Table, td, th } from "@/components/ui";
 import { ago, usd } from "@/lib/format";
 import { requireSession } from "@/lib/session";
+import { Intelligence } from "./intelligence";
 
 export const metadata = { title: "Settings" };
-const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", chatgpt: "ChatGPT", openai_api: "OpenAI API", simulated: "Test mode" };
+const AI_NAME: Record<string, string> = { atlas: "Atlas (built-in)", codex_local: "ChatGPT (Codex)", chatgpt: "ChatGPT", openai_api: "OpenAI API", simulated: "Test mode" };
 
 /** Everything that isn't day-to-day work: setup status, the global stop, workspace limits, and (folded) diagnostics. */
 export default async function Settings() {
@@ -94,6 +95,8 @@ export default async function Settings() {
           )}
         </Card>
 
+        <Intelligence workspaceId={s.workspaceId} chatgptConnected={chatgpt.status === "connected"} />
+
         <Card>
           <CardHeader title="General" />
           <ActionForm action={workspaceSettingsAction} className="space-y-3 p-4">
@@ -155,7 +158,7 @@ export default async function Settings() {
               <CardHeader title="AI usage, last 30 days" />
               {!usage.length ? <p className="px-4 py-3 text-xs text-muted">No AI calls yet.</p> : (
                 <Table className="text-xs"><thead><tr>{["AI", "Calls", "Tokens", "Cost"].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
-                  <tbody>{usage.map((u, i) => <tr key={i} className="tabular-nums"><td className={td}>{AI_NAME[u.provider] ?? u.provider}</td><td className={td}>{u.calls}</td><td className={td}>{(Number(u.input) + Number(u.output)).toLocaleString()}{u.partial ? " (some calls didn't report usage)" : ""}</td><td className={td}>{u.provider === "openai_api" ? `${usd(u.cost)} est.` : u.provider === "codex_local" ? "Part of your ChatGPT plan" : "—"}</td></tr>)}</tbody>
+                  <tbody>{usage.map((u, i) => <tr key={i} className="tabular-nums"><td className={td}>{AI_NAME[u.provider] ?? u.provider}</td><td className={td}>{u.calls}</td><td className={td}>{(Number(u.input) + Number(u.output)).toLocaleString()}{u.partial ? " (some calls didn't report usage)" : ""}</td><td className={td}>{u.provider === "openai_api" ? `${usd(u.cost)} est.` : u.provider === "codex_local" ? "Part of your ChatGPT plan" : u.provider === "atlas" ? "Runs on Atlas's own service" : "—"}</td></tr>)}</tbody>
                 </Table>
               )}
               <p className="px-4 pb-3 text-xs text-muted">Atlas doesn&apos;t know your ChatGPT plan&apos;s remaining limits, so it doesn&apos;t show them.</p>

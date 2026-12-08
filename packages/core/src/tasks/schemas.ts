@@ -65,6 +65,8 @@ const ref = z.string().regex(/^e\d+$/);
 export const ActionZ = z.discriminatedUnion("action", [
   z.object({ action: z.literal("open_url"), url: z.string().url() }),
   z.object({ action: z.literal("click"), ref }),
+  /** Put the cursor in a field without activating anything. Screenshot-driven models click a field before typing. */
+  z.object({ action: z.literal("focus"), ref }),
   z.object({ action: z.literal("fill"), ref, text: z.string().max(4000) }),
   z.object({ action: z.literal("select"), ref, option: z.string().max(300) }),
   z.object({ action: z.literal("check"), ref, checked: z.boolean() }),

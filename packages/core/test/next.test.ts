@@ -428,6 +428,11 @@ describe("P1 the Home box sends one-off requests to Ask Atlas, not into a new pr
       "email my ta sam.rivera@example.edu a thank you", "send her a quick note saying i'll be late", "write my prof asking for a 2 day extension"]) {
       expect([t, routeRequest(t)]).toEqual([t, "ask"]);
     }
+    // Atlas 2: browser work goes to Tasks; anything about emailing people never does.
+    const { routeTask } = await import("../src/domain/route");
+    expect(routeTask("fill out this internship application with my details https://jobs.example.com/apply/42.")).toEqual({ link: "https://jobs.example.com/apply/42" });
+    for (const t of ["complete the vendor registration form for my company", "download the March invoice from the billing portal", "update the CRM record for Dana Lee with her new phone", "apply to this job online"]) expect([t, routeTask(t)]).toEqual([t, { link: "" }]);
+    for (const t of ["find 20 profs like before and attach my resume", "email profs at ucsd doing robotics", "what did Ada say about the call?", "remember i like short emails", "apply what you learned to the next email", "summer internships in robotics with deadlines"]) expect([t, routeTask(t)]).toEqual([t, null]);
   });
 });
 

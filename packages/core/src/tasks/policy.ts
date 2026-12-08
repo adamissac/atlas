@@ -17,6 +17,10 @@ export type Decision =
 const CONSEQUENTIAL = /\b(submit|apply( now)?|send|pay|purchase|buy|place order|checkout|delete|remove|confirm|sign|finish|complete|publish|share|transfer|withdraw|accept|agree|certify|register)\b/i;
 /** Words that mean the click sends what is on the page to the site, without finishing. */
 const WRITES = /\b(save|next|continue|proceed|update|upload|add|create|post|review)\b/i;
+/** Words on a button that only look something up. Nothing the owner entered is kept by the site. */
+const LOOKS_UP = /^\s*(search|find|filter|look ?up|show|view)\b/i;
+/** Words too common to show that a question is about something the goal names. */
+const GENERIC = new Set("what which when where your their this that with from have will would should could please application form fill fills filled submit apply details information record page site website field fields value answer answers enter update number name need needs want like does about into them they there here also just make sure using used mine".split(" "));
 const CREDENTIAL = /\b(password|passcode|one[- ]time|otp|verification code|security code|2fa|mfa|captcha|i'?m not a robot|ssn|social security|card number|cvv|cvc|signature)\b/i;
 
 export function hostAllowed(host: string, allowed: string[]) {
@@ -54,10 +58,24 @@ export function requiredEmpty(obs: Observation): PageElement[] {
 }
 
 /** Is this value one of the owner's confirmed facts? Returns the fact's key, or "drafted". */
+const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** The numbers a date is made of, month names counted as their number: "28 January 2027" and "2027-01-28" both give 1,28,2027. */
+const dateParts = (s: string) => (s.toLowerCase().match(/\d+|[a-z]{3,}/g) ?? []).map((w) => (/^\d+$/.test(w) ? Number(w) : MONTHS.indexOf(w.slice(0, 3)) + 1)).sort((a, b) => a - b).join(",");
+/**
+ * Is this the same value as the fact, only written the way the field wants it? Same letters and digits with other
+ * punctuation ("(555) 555-0121" / "555-555-0121", "$16,750" / "16750"), or the same date in another order or with the
+ * month as a number. A date with a day added or changed is a different value.
+ */
+function sameValue(text: string, fact: string) {
+  const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (bare(text) && bare(text) === bare(fact)) return true;
+  const year = /\b(19|20)\d\d\b/;
+  return year.test(text) && year.test(fact) && !dateParts(fact).split(",").includes("0") && dateParts(text) === dateParts(fact);
+}
 export function factSource(text: string, spec: Pick<TaskSpec, "facts">): string {
-  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
   const t = norm(text);
-  return spec.facts.find((f) => norm(f.value) === t)?.key ?? "drafted";
+  return (spec.facts.find((f) => norm(f.value) === t) ?? spec.facts.find((f) => sameValue(text, f.value)))?.key ?? "drafted";
 }
 
 /** Decide one proposed action against the page it was proposed for. */
@@ -73,7 +91,10 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
       // The owner is only interrupted for something the form actually requires. Optional fields without a fact stay empty,
       // and nothing a page says can turn into a question to the owner.
       const missing = requiredEmpty(obs);
-      if (obs.elements.length > 0 && missing.length === 0) return { decision: "deny", risk: "read", reason: "No required field is empty, so there is nothing to ask. Optional fields with no fact stay empty." };
+      // ...unless the owner's own goal brings the subject up ("their phone number changed too"): then the question is theirs to get.
+      const about = (s: string) => new Set((s.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !GENERIC.has(w)));
+      const goal = about(spec.goal);
+      if (obs.elements.length > 0 && missing.length === 0 && ![...about(a.question)].some((w) => goal.has(w))) return { decision: "deny", risk: "read", reason: "No required field is empty, so there is nothing to ask. Optional fields with no fact stay empty." };
       return { decision: "pause", risk: "read", reason: a.question, status: "waiting_for_input" };
     }
     case "request_login": return { decision: "pause", risk: "credential", reason: a.reason || "This site needs you to sign in.", status: "waiting_for_login" };
@@ -94,7 +115,14 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
     case "select":
       if (el.options && !el.options.includes(a.option)) return { decision: "deny", risk: "prepare", reason: `"${a.option}" is not one of the choices for "${el.name}": ${el.options.slice(0, 12).join(" | ")}` };
       return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
-    case "fill": case "check":
+    case "focus": return { decision: "allow", risk: "read", reason: "Puts the cursor in a field. Nothing is typed, pressed or sent." };
+    case "fill":
+      // A short field takes a fact exactly as the owner confirmed it (or words from the goal itself). A value the model
+      // made up or reformatted is refused: the model can ask the owner or leave the field empty. Long text may be drafted.
+      if (el.tag !== "textarea" && a.text.trim() && factSource(a.text, spec) === "drafted" && !norm(spec.goal).includes(norm(a.text)))
+        return { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is not one of the owner's facts as written. Use a fact exactly, ask the owner, or leave "${el.name}" empty.` };
+      return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
+    case "check":
       return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
     case "upload": {
       if (!spec.uploads.some((u) => u.handle === a.handle)) return { decision: "deny", risk: "external_write", reason: "That file was not approved for this task." };
@@ -107,9 +135,11 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
         return CONSEQUENTIAL.test(el.name) ? { decision: "needs_approval", risk: "consequential", reason: `"${el.name}" may finish something that can't be undone.` } : { decision: "allow", risk: "read", reason: "A link to a page this task may use." };
       }
       // Consequential actions always wait for the owner, whatever the task allows.
+      if (!CONSEQUENTIAL.test(el.name) && !WRITES.test(el.name) && LOOKS_UP.test(el.name)) return { decision: "allow", risk: "read", reason: "Looks something up. Nothing is saved." };
       if (CONSEQUENTIAL.test(el.name) || (el.type === "submit" && !WRITES.test(el.name)))
         return { decision: "needs_approval", risk: "consequential", reason: `"${el.name || "This button"}" sends this to ${new URL(obs.url).hostname} and may not be undoable.` };
-      if (WRITES.test(el.name) || el.inForm) return allowed("external_write", `"${el.name}" sends what is on the page to ${new URL(obs.url).hostname}.`);
+      // A plain button or a choice in a list does not send the form by itself.
+      if (WRITES.test(el.name) || (el.inForm && el.type !== "button" && !["option", "combobox", "radio", "checkbox"].includes(el.role))) return allowed("external_write", `"${el.name}" sends what is on the page to ${new URL(obs.url).hostname}.`);
       return { decision: "allow", risk: "read", reason: "Opens or shows something on the page." };
     }
   }

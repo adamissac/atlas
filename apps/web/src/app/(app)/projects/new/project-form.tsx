@@ -13,6 +13,8 @@ type Usage = "context" | "required_attachment" | "optional_attachment" | "intern
 type Props = {
   templates: ProjectTemplate[]; savedPrompts: { id: string; name: string; content: string }[]; documents: Doc[];
   accounts: { id: string; email: string }[]; providers: Record<string, string>; openaiModels: string[];
+  /** The owner's choice in Settings › Intelligence, if any, and whether Atlas's own models can search the web right now. */
+  chosen: { provider: string; model: string } | null; atlasWebSearch: boolean;
   profile: { name: string; signature: string; facts: number; links: number; hasResume: boolean }; workerOnline: boolean;
   /** Unsaved entries are kept in this browser under a key that belongs to this workspace only. */
   storageKey: string;
@@ -48,7 +50,7 @@ const MORE_TARGETS: [string, string][] = [
 const PERSONAL: [string, string][] = [["academic_standing", "Your year or status"], ["background", "Your background"]];
 const ABOUT_YOU: [string, string, string][] = [["accomplishments", "Mention this in these emails", "e.g. my optimizer benchmark project"], ["exclude", "Never mention", "e.g. my GPA"]];
 const USAGE: [string, string][] = [["required_attachment", "Attach to every email"], ["context", "AI reads it, no attachment"]];
-const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["simulated", "Test mode", "Fictional data"]] as const;
+const AIS = [["codex_local", "ChatGPT (Codex)", "Uses your ChatGPT plan"], ["atlas", "Atlas (built-in)", "Atlas's own models, no other AI account"], ["simulated", "Test mode", "Fictional data"]] as const;
 
 function Section({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
@@ -225,7 +227,7 @@ export function ProjectForm(props: Props) {
         <Section title={outreach ? "AI and sending" : "AI"}>
           <div className="grid gap-2 sm:grid-cols-3">
             {AIS.filter(([k]) => k !== "simulated" || props.providers.simulated !== "disabled").map(([k, n, d]) => (
-              <button key={k} type="button" onClick={() => set({ provider: k })} aria-pressed={f.provider === k} className={cn("rounded-md border p-3 text-left", f.provider === k ? "border-accent bg-panel" : "border-line hover:border-muted/50")}>
+              <button key={k} type="button" onClick={() => set({ provider: k, model: "" })} aria-pressed={f.provider === k} className={cn("rounded-md border p-3 text-left", f.provider === k ? "border-accent bg-panel" : "border-line hover:border-muted/50")}>
                 <div className="text-[13px] font-medium">{n}</div>
                 <div className="text-xs text-muted">{d} · {props.providers[k] === "connected" ? "ready" : "not set up"}</div>
               </button>
@@ -307,8 +309,8 @@ function initial(p: Props) {
     docUsage: Object.fromEntries(p.documents.filter((d) => d.isDefaultResume).map((d) => [d.id, "required_attachment"])) as Record<string, string>,
     master_prompt: "", account_id: p.accounts[0]?.id ?? "", sender_name: p.profile.name, signature: p.profile.signature, tone: "warm, concise, professional", target_length: "150-220 words",
     follow_up_days: 12, daily_send_limit: 10, history_query: "", allowed_domains: "",
-    provider: p.providers.codex_local === "connected" ? "codex_local" : p.providers.simulated === "connected" ? "simulated" : "codex_local",
-    model: "", reasoning: "medium", mode: "research_and_drafts", max_runtime: 60, max_steps: 20, max_qualified: 25, budget_usd: 0,
+    provider: p.chosen?.provider ?? (p.providers.codex_local === "connected" ? "codex_local" : p.providers.simulated === "connected" ? "simulated" : "codex_local"),
+    model: p.chosen?.model ?? "", reasoning: "medium", mode: "research_and_drafts", max_runtime: 60, max_steps: 20, max_qualified: 25, budget_usd: 0,
   };
 }
 
@@ -318,6 +320,7 @@ function validate(f: Form, p: Props, drafts: boolean) {
   const out: { level: "warn" | "error"; text: string }[] = [];
   if (!f.objective.trim() && !f.master_prompt.trim()) out.push({ level: "error", text: "Describe what you want to do before starting. You can save an unfinished project." });
   if (drafts && !p.accounts.some((a) => a.id === f.account_id)) out.push({ level: "error", text: "Connect and pick an email account." });
+  if (f.provider === "atlas" && !p.atlasWebSearch) out.push({ level: "warn", text: "Atlas's own models can't search the web yet, so this project's research will stop with a message. Writing works. Nothing switches to another AI by itself." });
   if (p.providers[f.provider] !== "connected") out.push({ level: "warn", text: "This AI isn't ready yet. The project will wait until it's connected in Settings, Connections." });
   if (!p.workerOnline) out.push({ level: "warn", text: "Atlas isn't running on your Mac right now, so research starts when it is." });
   return out;

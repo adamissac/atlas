@@ -25,7 +25,10 @@ export async function createTaskAction(_: ActionState, fd: FormData): Promise<Ac
   const facts = memory.facts.filter((f) => f.kind === "fact" && f.value.length <= 300).map((f) => ({ key: f.id, label: f.label || f.section, value: f.value, source: "Library" }));
   let id: string;
   try {
-    id = await core.createTask(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, spec: { goal, startUrl: url.toString(), allowedDomains: [url.hostname], allowLoopback: loopback && !core.config.isHosted, facts } });
+    // The model picked on the form, else the browser model from Settings › Intelligence. Neither set: as before (the task's own default).
+    const pick = s(fd, "model") || (await core.getIntelligence(sql, ctx.workspaceId))?.browser;
+    const model = pick ? { model: { provider: "atlas", model: core.atlasPick(pick).id } } : {};
+    id = await core.createTask(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, spec: { goal, startUrl: url.toString(), allowedDomains: [url.hostname], allowLoopback: loopback && !core.config.isHosted, facts, ...model } });
   } catch (e) { return fail((e as Error).message); }
   revalidatePath("/tasks", "layout");
   redirect(`/tasks/${id}`);

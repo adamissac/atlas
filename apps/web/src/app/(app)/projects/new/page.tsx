@@ -1,4 +1,4 @@
-import { chatGPTStatus, config, db, getProfile, listAIConnections, listDocuments, listEmailAccounts, TEMPLATES, workerStatus } from "@atlas/core";
+import { AtlasProvider, atlasModelsOnline, chatGPTStatus, config, db, getProfile, listAIConnections, listDocuments, listEmailAccounts, newProjectAI, TEMPLATES, workerStatus } from "@atlas/core";
 import Link from "next/link";
 import { Composer } from "@/components/composer";
 import { PageHeader } from "@/components/ui";
@@ -19,9 +19,10 @@ export default async function NewProject({ searchParams }: { searchParams: Promi
     );
   }
   const sql = db();
-  const [docs, accounts, conns, profile, worker, templates] = await Promise.all([
+  const [docs, accounts, conns, profile, worker, templates, atlasOn, chosen] = await Promise.all([
     listDocuments(sql, s.workspaceId), listEmailAccounts(sql, s.workspaceId), listAIConnections(sql, s.workspaceId), getProfile(sql, s.workspaceId), workerStatus(sql),
     sql`select id, name, content from prompt_templates where workspace_id = ${s.workspaceId} order by created_at desc`,
+    atlasModelsOnline(), newProjectAI(sql, s.workspaceId),
   ]);
   return (
     <>
@@ -32,7 +33,9 @@ export default async function NewProject({ searchParams }: { searchParams: Promi
         savedPrompts={templates.map((t) => ({ id: t.id, name: t.name, content: t.content }))}
         documents={docs.map((d) => ({ id: d.id, title: d.title, filename: d.filename, category: d.category, isDefaultResume: d.is_default_resume }))}
         accounts={accounts.filter((a) => a.status === "connected").map((a) => ({ id: a.id, email: a.email }))}
+        chosen={chosen} atlasWebSearch={new AtlasProvider().getCapabilities().webSearch}
         providers={{
+          atlas: atlasOn ? "connected" : "disconnected",
           codex_local: chatGPTStatus(conns).status,
           openai_api: conns.find((c) => c.provider === "openai_api")?.status ?? "disconnected",
           simulated: config.simulatedProviders ? "connected" : "disabled",

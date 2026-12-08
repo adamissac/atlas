@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
+import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Download, type Page } from "playwright-core";
 import { config } from "../config";
 import { isPrivateAddress } from "../research/verify";
 import { checkUrl, factSource } from "./policy";
@@ -30,13 +31,13 @@ function scanPage(): { elements: unknown[]; text: string } {
     const labelled = by ? by.split(/\s+/).map((id) => (el.getRootNode() as Document | ShadowRoot).getElementById?.(id)?.textContent ?? "").join(" ") : "";
     const group = el.matches("input[type=radio],input[type=checkbox]") ? clean(el.closest("fieldset")?.querySelector("legend")?.textContent) : "";
     const own = clean(el.getAttribute("aria-label")) || clean(labelled) || clean(h.labels?.[0]?.textContent) || clean(el.getAttribute("placeholder"))
-      || (el.matches("input[type=submit],input[type=button]") ? clean(h.value) : "") || (el.matches("button,a,[role=button],summary") ? clean(el.textContent) : "") || clean(el.getAttribute("title")) || clean(el.getAttribute("name"));
+      || (el.matches("input[type=submit],input[type=button]") ? clean(h.value) : "") || (el.matches("button,a,[role=button],[role=option],[role=radio],summary") ? clean(el.textContent) : "") || clean(el.getAttribute("title")) || clean(el.getAttribute("name"));
     return group && own ? `${group}: ${own}` : own;
   };
   const walk = (root: Document | ShadowRoot) => {
     for (const el of Array.from(root.querySelectorAll("*"))) {
       if (el.shadowRoot) walk(el.shadowRoot);
-      if (!el.matches("input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=checkbox],[role=combobox],[role=textbox],[contenteditable=true],summary")) continue;
+      if (!el.matches("input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=checkbox],[role=radio],[role=option],[role=combobox],[role=textbox],[contenteditable=true],summary")) continue;
       if (!visible(el)) { el.removeAttribute("data-atlas-ref"); continue; }
       const h = el as HTMLInputElement;
       const tag = el.tagName.toLowerCase();
@@ -80,18 +81,23 @@ function scanPage(): { elements: unknown[]; text: string } {
 }
 
 export interface SessionEvent { kind: "blocked_request" | "popup_closed" | "dialog_dismissed" | "download_refused"; detail: string }
+/** A file the site sent. Kept as bytes only: Atlas never opens, runs or previews it. */
+export interface SessionDownload { name: string; bytes: Buffer; from: string }
+const MAX_DOWNLOAD = 25 * 1024 * 1024;
 
 export class BrowserSession {
   private rev = 0;
   readonly events: SessionEvent[] = [];
+  /** Files received since the engine last collected them. */
+  downloads: SessionDownload[] = [];
   private dnsOk = new Map<string, boolean>();
   private constructor(private browser: Browser, private context: BrowserContext, public page: Page, private spec: TaskSpec) {}
 
-  static async open(spec: TaskSpec, o: { headless?: boolean } = {}): Promise<BrowserSession> {
+  static async open(spec: TaskSpec, o: { headless?: boolean; viewport?: { width: number; height: number } } = {}): Promise<BrowserSession> {
     const channel = process.env.ATLAS_BROWSER_CHANNEL ?? "chrome";
-    const browser = await chromium.launch({ headless: o.headless ?? true, ...(channel === "bundled" ? {} : { channel }) });
-    // A fresh context: no saved cookies or storage, downloads refused, no permissions granted.
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false, permissions: [], serviceWorkers: "block" });
+    const browser = await chromium.launch({ headless: o.headless ?? true, chromiumSandbox: true, ...(channel === "bundled" ? {} : { channel }) });
+    // A fresh context: no saved cookies or storage, no permissions granted. A download is kept as bytes, never opened.
+    const context = await browser.newContext({ viewport: o.viewport ?? { width: 1280, height: 800 }, acceptDownloads: true, permissions: [], serviceWorkers: "block" });
     // Some TypeScript runners wrap inner functions in a "__name" helper; scanPage runs in the page, where it must exist.
     await context.addInitScript("globalThis.__name = (f) => f;");
     const s = new BrowserSession(browser, context, await context.newPage(), spec);
@@ -99,13 +105,58 @@ export class BrowserSession {
       const req = route.request();
       const why = await s.refuse(req.url(), req.isNavigationRequest() && req.frame() === s.page.mainFrame());
       if (why) { s.events.push({ kind: "blocked_request", detail: `${new URL(req.url()).host}: ${why}` }); return route.abort("blockedbyclient"); }
-      return route.continue();
+      // A redirect is a new address: each hop is checked before the browser is allowed to follow it.
+      const top = req.isNavigationRequest() && req.frame() === s.page.mainFrame();
+      // shortcut: a form post that carries a file goes straight through, because the browser does not hand the file's bytes to
+      // this check; a redirect answering it is not checked here. Hosted runners must also block private addresses at the network.
+      if (/^multipart\/form-data/i.test(req.headers()["content-type"] ?? "")) return route.continue();
+      try {
+        let res = await route.fetch({ maxRedirects: 0 });
+        for (let hops = 0; res.status() >= 300 && res.status() < 400 && res.headers()["location"]; hops++) {
+          const to = res.headers()["location"];
+          const next = (() => { try { return new URL(to, res.url()).toString(); } catch { return ""; } })();
+          const bad = hops >= 8 ? "too many redirects" : next ? await s.refuse(next, top) : "not a web address";
+          if (bad) { s.events.push({ kind: "blocked_request", detail: `redirect to ${next ? new URL(next).host : to.slice(0, 80)}: ${bad}` }); return route.abort("blockedbyclient"); }
+          if (req.isNavigationRequest()) {
+            // The browser goes to the checked address itself (so its address bar and cookies are right) and is checked again there.
+            // shortcut: a 307/308 that repeats a POST arrives as a GET, upgrade if a site needs it.
+            if (top) s.hopping = true;
+            const { location: _l, "content-length": _c, "content-encoding": _e, ...headers } = res.headers();
+            return route.fulfill({ status: 200, headers: { ...headers, "content-type": "text/html" }, body: `<meta http-equiv="refresh" content="0;url=${next.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`)}">` });
+          }
+          res = await route.fetch({ url: next, method: "GET", postData: undefined, maxRedirects: 0 });
+        }
+        if (top) s.hopping = false;
+        return route.fulfill({ response: res });
+      } catch { if (top) s.hopping = false; return route.abort("failed"); }
     });
     // New windows are not followed: a page cannot move the task somewhere else.
     context.on("page", (p) => { if (p !== s.page) { s.events.push({ kind: "popup_closed", detail: p.url() }); void p.close().catch(() => {}); } });
     s.page.on("dialog", (d) => { s.events.push({ kind: "dialog_dismissed", detail: d.message().slice(0, 200) }); void d.dismiss().catch(() => {}); });
-    s.page.on("download", (d) => { s.events.push({ kind: "download_refused", detail: d.suggestedFilename() }); void d.cancel().catch(() => {}); });
+    s.page.on("download", (d) => { s.pending.push(s.keep(d)); });
     return s;
+  }
+
+  /** True while the main page is between a checked redirect and the page it leads to. */
+  private hopping = false;
+  private async settle() {
+    for (let i = 0; this.hopping && i < 100; i++) await this.page.waitForTimeout(100);
+    await this.page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {});
+  }
+  private pending: Promise<void>[] = [];
+  private async keep(d: Download) {
+    const name = d.suggestedFilename().replace(/[^\w. ()-]+/g, "_").slice(0, 120) || "download";
+    try {
+      const path = await d.path();
+      if ((await stat(path)).size > MAX_DOWNLOAD) throw new Error("larger than 25 MB");
+      this.downloads.push({ name, bytes: await readFile(path), from: d.url() });
+    } catch (e) { this.events.push({ kind: "download_refused", detail: `${name}: ${(e as Error).message.split("\n")[0].slice(0, 80)}` }); }
+    await d.delete().catch(() => {});
+  }
+  /** Files that finished arriving. Waits for any still on their way. */
+  async takeDownloads(): Promise<SessionDownload[]> {
+    await Promise.all(this.pending.splice(0));
+    return this.downloads.splice(0);
   }
 
   /** Why a request must not leave, or null. Top-level navigations must stay on the task's sites; nothing may reach private addresses. */
@@ -129,11 +180,37 @@ export class BrowserSession {
   }
 
   async observe(o: { screenshot?: boolean } = {}): Promise<Observation> {
-    await this.page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {});
+    await this.settle();
     const scan = (await this.page.evaluate(scanPage)) as { elements: PageElement[]; text: string };
     const screenshot = o.screenshot === false ? undefined
       : await this.page.screenshot({ type: "jpeg", quality: 60, mask: [this.page.locator("input[type=password]")], timeout: 10_000 }).catch(() => undefined);
     return { rev: ++this.rev, url: this.page.url(), title: await this.page.title().catch(() => ""), elements: scan.elements, text: scan.text, screenshot, at: new Date().toISOString() };
+  }
+
+  /** The page as a person sees it, losslessly, for a model that works from the picture. Password fields are covered. */
+  async png(): Promise<Buffer> {
+    return this.page.screenshot({ type: "png", mask: [this.page.locator("input[type=password]")], timeout: 10_000 });
+  }
+
+  /**
+   * The ref of the listed element a person would hit at this point of the viewport (or, with no point, the element that
+   * holds the cursor), from the last observation. Looks through open shadow roots and from a label to its field; over one
+   * choice of an open list it also says which choice. Null when the point is over nothing Atlas listed.
+   * Fixed code; it reads the page and changes nothing.
+   */
+  async refAt(point?: { x: number; y: number }): Promise<{ ref: string; option?: string } | null> {
+    return this.page.evaluate((p) => {
+      let el: Element | null = p ? document.elementFromPoint(p.x, p.y) : document.activeElement;
+      for (let inner; el?.shadowRoot && (inner = p ? el.shadowRoot.elementFromPoint(p.x, p.y) : el.shadowRoot.activeElement) && inner !== el;) el = inner;
+      // On the edge of an open list (its border or padding) the choice is the row at that height, as in a browser's own list.
+      const row = p && el instanceof HTMLSelectElement && el.dataset.atlasList ? Array.from(el.options).find((o) => { const r = o.getBoundingClientRect(); return p.y >= r.top && p.y < r.bottom; }) : null;
+      const option = (el instanceof HTMLOptionElement ? el : row)?.textContent?.replace(/\s+/g, " ").trim().slice(0, 160);
+      for (; el; el = el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null) {
+        const ref = (el instanceof HTMLLabelElement ? el.control : el)?.getAttribute("data-atlas-ref");
+        if (ref) return { ref, option };
+      }
+      return null;
+    }, point ?? null);
   }
 
   /** Do one action that the policy already allowed. Returns what was actually seen afterwards. */
@@ -142,13 +219,21 @@ export class BrowserSession {
     const T = { timeout: 8_000 };
     try {
       switch (a.action) {
-        case "open_url": await this.page.goto(a.url, { waitUntil: "domcontentloaded", timeout: 20_000 }); return { ok: true, observed: `Opened ${this.page.url()}`, urlAfter: this.page.url() };
+        case "open_url": await this.page.goto(a.url, { waitUntil: "domcontentloaded", timeout: 20_000 }); await this.settle(); return { ok: true, observed: `Opened ${this.page.url()}`, urlAfter: this.page.url() };
         case "click": {
           const before = this.page.url();
           await el(a.ref).click(T);
           await this.page.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
           await this.page.waitForTimeout(300);
+          await this.settle();
           return { ok: true, observed: this.page.url() === before ? "Clicked; same page." : `Clicked; now on ${this.page.url()}`, urlAfter: this.page.url() };
+        }
+        case "focus": {
+          await el(a.ref).focus(T);
+          // A drop-down's choices are drawn by the browser outside the page, so no screenshot ever shows them. For a model
+          // that works from the picture, the same choices are shown in the page until one is picked.
+          const list = await el(a.ref).evaluate((s) => s instanceof HTMLSelectElement && !s.multiple && s.size <= 1 && s.options.length > 0 && !!(s.size = Math.min(s.options.length, 10)) && !!(s.dataset.atlasList = "1"));
+          return { ok: true, observed: list ? "The list of choices is showing." : "The cursor is in the field." };
         }
         case "fill": {
           await el(a.ref).fill(a.text, T);
@@ -157,6 +242,7 @@ export class BrowserSession {
         }
         case "select": {
           await el(a.ref).selectOption({ label: a.option }, T);
+          await el(a.ref).evaluate((s) => { if (s.dataset.atlasList) { s.removeAttribute("size"); delete s.dataset.atlasList; } });
           const valueAfter = await el(a.ref).evaluate((s) => (s as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? "");
           return { ok: valueAfter === a.option, observed: `Selected "${valueAfter}".`, valueAfter, source: factSource(a.option, this.spec) };
         }

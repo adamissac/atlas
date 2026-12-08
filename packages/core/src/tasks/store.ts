@@ -10,7 +10,7 @@ export interface TaskRow {
   control: "run" | "pause" | "cancel" | "takeover"; owner_input: { answer?: string } | null; provider: string | null; model: string | null;
   result: TaskResult | null; steps_used: number; lease_token: string; created_at: Date; updated_at: Date; finished_at: Date | null;
 }
-export interface TaskResult { summary?: string; verification?: TaskVerification; question?: string; receipt?: string; blocked?: string[]; submitted?: boolean }
+export interface TaskResult { summary?: string; verification?: TaskVerification; question?: string; receipt?: string; blocked?: string[]; submitted?: boolean; downloads?: { name: string; size: number; sha256: string }[] }
 
 export async function createTask(sql: Sql, t: { workspaceId: string; userId?: string | null; parentId?: string | null; spec: unknown }) {
   const spec = TaskSpecZ.parse(t.spec);

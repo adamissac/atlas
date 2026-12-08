@@ -1,5 +1,8 @@
 import { config } from "../config";
 import { redact } from "../security/crypto";
+import { runResearch } from "../research/research-loop";
+import { defaultSearchProviders, type SearchProvider } from "../research/search";
+import type { fetchPublicPage } from "../research/verify";
 import { AIProviderError, type AIProvider, type Capabilities, type ConnectionCheck, type ExecuteRequest, type ExecuteResult } from "./types";
 
 /**
@@ -68,7 +71,9 @@ export type AtlasImage = { mime: "image/png" | "image/jpeg"; base64: string };
 
 export class AtlasProvider implements AIProvider {
   readonly id = "atlas" as const;
-  constructor(private o: { baseUrl?: string; apiKey?: string; timeoutMs?: number } = {}) {}
+  /** `search`: the search services research may use (default: what the owner configured; none means no research). */
+  constructor(private o: { baseUrl?: string; apiKey?: string; timeoutMs?: number; search?: SearchProvider[]; fetchPage?: typeof fetchPublicPage } = {}) {}
+  private get search() { return this.o.search ?? defaultSearchProviders(); }
 
   private get baseUrl() { return (this.o.baseUrl ?? config.atlasInferenceUrl).replace(/\/$/, ""); }
   private headers() {
@@ -77,10 +82,12 @@ export class AtlasProvider implements AIProvider {
   }
 
   getCapabilities(): Capabilities {
+    // True only when a search service is set up: the model cannot read the live internet by itself.
+    const webSearch = this.search.length > 0;
     return {
-      persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch: false, interrupt: true,
+      persistentSessions: false, resumeSessions: false, streamingEvents: false, structuredOutput: true, webSearch, interrupt: true,
       usageReporting: "provider_reported_tokens", costReporting: "none", subscriptionBased: false,
-      unsupported: ["Web search: a model cannot read the live internet by itself. Research needs a separate search service."],
+      unsupported: webSearch ? [] : ["Web search: a model cannot read the live internet by itself. Research needs a separate search service."],
     };
   }
 
@@ -95,8 +102,15 @@ export class AtlasProvider implements AIProvider {
   }
 
   async execute(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number; temperature?: number }): Promise<ExecuteResult> {
+    if (!req.webSearch) return this.chat(req);
     // Never research blind: a caller that needs the web must use a search service, not hope the model knows.
-    if (req.webSearch) throw new AIProviderError("Atlas's built-in models can't search the web by themselves. This step needs web search.", "unavailable");
+    const providers = this.search;
+    if (!providers.length) throw new AIProviderError("Atlas's built-in models can't search the web by themselves. This step needs web search.", "unavailable");
+    return runResearch(req, { providers, fetchPage: this.o.fetchPage, ask: (o) => this.chat({ ...o, model: req.model, signal: req.signal, webSearch: false }) });
+  }
+
+  /** One model turn: no network beyond Atlas's own model service. */
+  private async chat(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number; temperature?: number }): Promise<ExecuteResult> {
     const model = atlasModel(req.model);
     const started = Date.now();
     const user = req.images?.length
@@ -118,11 +132,16 @@ export class AtlasProvider implements AIProvider {
       throw new AIProviderError(`Atlas's model service did not answer (${redact((e as Error).message)}). Is it running? ./atlas models`, "unavailable");
     }
     if (!res.ok) throw new AIProviderError(`Atlas's model service answered ${res.status}: ${redact((await res.text()).slice(0, 300))}`, res.status === 429 ? "rate_limit" : "unavailable");
-    const body = (await res.json()) as { model?: string; choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number } };
+    const body = (await res.json()) as { model?: string; choices?: { finish_reason?: string; message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number } };
     const rawText = body.choices?.[0]?.message?.content ?? "";
     const u = body.usage;
+    let output: unknown;
+    try { output = extractJson(rawText); } catch (e) {
+      if (body.choices?.[0]?.finish_reason === "length") throw new AIProviderError("The model's answer was cut off before it finished.", "bad_output");
+      throw e;
+    }
     return {
-      output: extractJson(rawText), rawText, sessionId: null,
+      output, rawText, sessionId: null,
       // The pinned revision is part of the name, so a run's record says exactly which weights answered.
       model: `${model.id} (${model.repo}@${model.revision.slice(0, 8)})`,
       usage: u ? { input_tokens: u.prompt_tokens ?? u.input_tokens ?? null, output_tokens: u.completion_tokens ?? u.output_tokens ?? null, cached_tokens: null, reasoning_tokens: null } : null,

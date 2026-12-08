@@ -644,7 +644,8 @@ export async function answerAssistant(sql: Sql, workspaceId: string, messageId: 
       const r = await runAI(sql, provider, scope, {
         instructions: INSTRUCTIONS, input: text, schema: AssistantSchemaJson, schemaName: "assistant_turn", model: project?.execution_config.model || undefined, reasoningEffort: "low",
         // No web access in a turn that also holds mail or a file someone else wrote: that text could ask the model to look up an address that leaks the user's records.
-        webSearch: !outsideText, workdirKey: project?.id ?? "assistant",
+        // An Atlas model searches only when a search service is switched on; without one it answers from the records it was given.
+        webSearch: !outsideText && (providerId !== "atlas" || provider.getCapabilities().webSearch), workdirKey: project?.id ?? "assistant",
         // What the model is really doing right now (e.g. a web search), shown under the question while it waits. Not typing theatre.
         onEvent: async (e) => {
           if (e.type === "tool.web_search") {

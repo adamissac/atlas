@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { askAtlasAction, createFromBriefAction } from "@/app/actions";
-import { routeRequest } from "@atlas/core/domain/route";
+import { routeRequest, routeTask } from "@atlas/core/domain/route";
 import { followUpQuestions, withAnswers, type FollowUpQuestion } from "@atlas/core/domain/ask-first";
 import { Button } from "./ui";
 
@@ -40,6 +40,9 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   }
   async function go(skip = false) {
     if (!text.trim() || busy) return;
+    // Work in a browser (a form, an application, a portal) goes to Tasks, filled in and ready to start: the owner checks the link first.
+    const task = files.length ? null : routeTask(text);
+    if (task) return router.push(`/tasks?goal=${encodeURIComponent(text.trim().slice(0, 1500))}&link=${encodeURIComponent(task.link)}`);
     // A question, one email or "remember…" goes to Ask Atlas; only ongoing work over many people or results becomes a project.
     const route = routeRequest(text) === "ask" && !files.length ? "ask" : "project";
     if (questions === null) {

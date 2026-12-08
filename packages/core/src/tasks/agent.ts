@@ -7,6 +7,7 @@ import { storage } from "../storage";
 import { AtlasProvider, type AtlasImage } from "../ai/atlas";
 import { AIProviderError, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { BrowserSession } from "./browser";
+import { FARA, FaraTaskModel } from "./visual";
 import { actionHash, decide, loopKey, requiredEmpty } from "./policy";
 import type { TaskResult, TaskRow } from "./store";
 import { PROPOSAL_JSON_SCHEMA, ProposalZ, TASK_FINAL, TaskSpecZ, type Action, type FieldCheck, type Observation, type Receipt, type TaskSpec, type TaskStatus, type TaskVerification } from "./schemas";
@@ -14,7 +15,22 @@ import { PROPOSAL_JSON_SCHEMA, ProposalZ, TASK_FINAL, TaskSpecZ, type Action, ty
 /** Anything that can answer one structured request: Atlas's own models, or a scripted stand-in in tests. */
 export interface TaskModel {
   readonly id: string;
-  execute(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number }): Promise<ExecuteResult>;
+  /** hybrid (default): the model reads Atlas's list of elements. visual: it reads the screenshot only and answers with a point. */
+  readonly mode?: "hybrid" | "visual";
+  /** The window size a visual model was trained on. */
+  readonly viewport?: { width: number; height: number };
+  execute(req: ExecuteRequest & { images?: AtlasImage[]; maxTokens?: number; page?: VisualPage }): Promise<ExecuteResult>;
+}
+
+/** What a visual model gets besides the screenshot: the task, a way to ask which element is under a point, and what Atlas has to tell it. */
+export interface VisualPage {
+  spec: TaskSpec;
+  obs: Observation;
+  refAt(point?: { x: number; y: number }): Promise<{ ref: string; option?: string } | null>;
+  /** Steps that were refused or failed since its last turn, one line each. */
+  notes: string[];
+  /** The owner's reply to its question, when there is one. */
+  answer?: string;
 }
 
 export * from "./store";
@@ -78,7 +94,7 @@ export function verifyFields(entered: Map<string, { value: string; source: strin
 
 /** A page that says the site received something, with the sentence it said it in. Only this counts as a receipt. */
 export function findReceipt(obs: Observation): string | null {
-  const m = obs.text.match(/[^.\n]*\b(application (was |has been )?(received|submitted)|thank you for (applying|your (application|submission))|submission (received|confirmed)|confirmation (number|id|code)|reference (number|id))\b[^.\n]*/i);
+  const m = obs.text.match(/[^.\n]*\b((was|were|has been|have been) (successfully )?(received|submitted|saved|updated|logged|sent|recorded|registered)|(request|application|submission|registration|payment|order|contact|record|draft) (received|submitted|confirmed|saved|updated)|thank you for (applying|your (application|submission|request|order))|confirmation (number|id|code)|reference(:| number| id))\b[^.\n]*/i);
   return m ? m[0].trim().slice(0, 300) : null;
 }
 
@@ -91,12 +107,14 @@ export interface RunDeps { model?: TaskModel; headless?: boolean; pollMs?: numbe
 export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Promise<TaskStatus> {
   const spec = TaskSpecZ.parse(task.spec);
   if (spec.model.provider !== "atlas" && !deps.model) return finish(sql, task, "blocked", `Tasks run on Atlas's own models for now; "${spec.model.provider}" can't drive the browser.`);
-  const model: TaskModel = deps.model ?? new AtlasProvider();
+  const model: TaskModel = deps.model ?? (spec.model.model === FARA.id ? new FaraTaskModel() : new AtlasProvider());
+  const visual = model.mode === "visual";
   const deadline = Date.now() + spec.budget.maxMinutes * 60_000;
   const history: string[] = [];
   const entered = new Map<string, { value: string; source: string }>();
   const seen = new Map<string, number>();
-  let seq = task.steps_used, bad = 0, submitted = false, doubted = false, modelName: string | null = null;
+  const got: { name: string; size: number; sha256: string }[] = [];
+  let seq = task.steps_used, bad = 0, submitted = false, doubted = false, pressed = false, asked = false, modelName: string | null = null, told = 0, answer: string | undefined;
   let session: BrowserSession | null = null;
 
   /** The kill switch and the lease, read from the database before anything is done. */
@@ -124,6 +142,18 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       on conflict do nothing`;
     await sql`update tasks set steps_used = ${seq}, updated_at = now() where id = ${task.id} and lease_token = ${task.lease_token}`;
   };
+  /** Files the site sent are stored with the task as bytes (never opened or run) and listed with their fingerprint. */
+  const collect = async () => {
+    const files = await session!.takeDownloads();
+    for (const f of files) {
+      const hash = sha256(f.bytes), key = `tasks/${task.workspace_id}/${task.id}/download-${hash.slice(0, 16)}`;
+      await storage().put(key, f.bytes, "application/octet-stream");
+      await sql`insert into task_artifacts (workspace_id, task_id, kind, name, mime, size_bytes, sha256, storage_key)
+        values (${task.workspace_id}, ${task.id}, 'download', ${f.name}, 'application/octet-stream', ${f.bytes.length}, ${hash}, ${key})`;
+      got.push({ name: f.name, size: f.bytes.length, sha256: hash });
+    }
+    return files.map((f) => ({ name: f.name, size: f.bytes.length }));
+  };
   /** Wait for the owner (an answer, a sign-in, an approval) while keeping the browser open. Ends on cancel or timeout. */
   const waitFor = async <T>(check: () => Promise<T | null>): Promise<T | "cancel" | "timeout" | "lost"> => {
     while (Date.now() < deadline) {
@@ -137,7 +167,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   };
 
   try {
-    session = await BrowserSession.open(spec, { headless: deps.headless });
+    session = await BrowserSession.open(spec, { headless: deps.headless, viewport: model.viewport });
     await setStatus("running", null);
     const opened = await session.execute({ action: "open_url", url: spec.startUrl });
     if (!opened.ok) return await finish(sql, task, "failed", `The page did not open: ${opened.error ?? opened.observed}`, { summary: opened.observed }, seq);
@@ -158,13 +188,27 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       const obs = await session.observe();
       let ai: ExecuteResult;
       try {
-        ai = await model.execute({ instructions: SYSTEM, input: buildInput(spec, obs, history), schema: PROPOSAL_JSON_SCHEMA, schemaName: "browser_action", model: spec.model.model, webSearch: false, maxTokens: 300 });
+        // A visual model gets the picture, the task and what Atlas refused; it is never given the element list.
+        ai = visual ? await model.execute({ instructions: "", input: "", schema: {}, schemaName: "browser_action", model: spec.model.model, webSearch: false,
+            images: [{ mime: "image/png", base64: (await session.png()).toString("base64") }],
+            page: { spec, obs, refAt: (p) => session!.refAt(p), notes: history.slice(told).filter((l) => !/^(Done|The owner answered)/.test(l)), answer } })
+          : await model.execute({ instructions: SYSTEM, input: buildInput(spec, obs, history), schema: PROPOSAL_JSON_SCHEMA, schemaName: "browser_action", model: spec.model.model, webSearch: false, maxTokens: 300 });
+        told = history.length; answer = undefined;
       } catch (e) {
         const msg = e instanceof AIProviderError ? e.message : (e as Error).message;
         if (e instanceof AIProviderError && e.kind === "bad_output" && ++bad < 3) { await record(obs, { decision: "invalid", reason: msg }); history.push("Your last answer was not valid JSON. Answer with one action."); continue; }
         return await finish(sql, task, "failed", msg, undefined, seq);
       }
+      ai = { ...ai, model: ai.model && `${ai.model} · ${model.mode ?? "hybrid"}` };
       modelName = ai.model;
+      const native = visual ? (ai.output as { native?: unknown; refused?: string } | null) : null;
+      if (native?.refused) {
+        // The model asked for something that has no typed action (a key press, a point over nothing). Nothing was done.
+        await record(obs, { proposal: ai.output, risk: "read", decision: "deny", reason: native.refused, ai });
+        history.push(`Refused: ${native.refused}`);
+        if (++bad >= 4) return await conclude("blocked", `Atlas refused several steps in a row. Last: ${native.refused}`);
+        continue;
+      }
       const parsed = ProposalZ.safeParse(ai.output);
       if (!parsed.success) {
         await record(obs, { proposal: ai.output, decision: "invalid", reason: "Not one of the actions Atlas allows.", ai });
@@ -175,7 +219,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       let a: Action = parsed.data.step;
       // Models often say "fill" for a drop-down. It means "choose that option", so it is treated as one.
       if (a.action === "fill" && obs.elements.find((e) => e.ref === (a as { ref: string }).ref)?.tag === "select") a = { action: "select", ref: a.ref, option: a.text };
-      const label = "ref" in a ? obs.elements.find((e) => e.ref === a.ref)?.name ?? a.ref : "";
+      let label = "ref" in a ? obs.elements.find((e) => e.ref === a.ref)?.name ?? a.ref : "";
 
       if (a.action === "done" && !doubted && !submitted && obs.elements.some((e) => e.inForm && e.role === "button" && !e.disabled)) {
         // A model's "done" is a claim, not a fact. If the form is still there and nothing was sent, say so once and let it decide again.
@@ -183,6 +227,16 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: "The form is still open and nothing has been sent.", ai });
         history.push("Not finished: the form is still on the page and NOTHING has been sent or submitted. If the goal includes submitting, press the form's button now (Atlas asks the owner first). If the goal is only to prepare, answer done again.");
         continue;
+      }
+      // The model stopped a second time with the form complete, never having pressed the button, and the goal says to send it. Atlas does not send it and
+      // does not give up either: it puts the form's one sending button to the owner, who decides.
+      const send = a.action === "done" && doubted && !submitted && !pressed && !asked && /\b(submit|apply|send|file|register|sign up)\b/i.test(spec.goal) && requiredEmpty(obs).length === 0
+        ? obs.elements.filter((e) => e.inForm && e.role === "button" && !e.disabled && decide({ action: "click", ref: e.ref }, obs, spec, { hosted: config.isHosted }).risk === "consequential") : [];
+      if (send.length === 1) {
+        pressed = true;
+        parsed.data.why = "The form is complete and the goal says to send it. Atlas asks the owner before pressing.";
+        a = { action: "click", ref: send[0].ref };
+        label = send[0].name;
       }
       if (a.action === "done") {
         await record(obs, { proposal: parsed.data, risk: "read", decision: "allow", reason: a.summary, ai });
@@ -194,13 +248,13 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
 
       const d = decide(a, obs, spec, { hosted: config.isHosted });
       if (d.decision === "deny") {
-        await record(obs, { proposal: { why: parsed.data.why, step: a }, risk: d.risk, decision: "deny", reason: d.reason, ai });
+        await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "deny", reason: d.reason, ai });
         history.push(`Refused: ${a.action} ${label} — ${d.reason}`);
         if (++bad >= 4) return await conclude("blocked", `Atlas refused several steps in a row. Last: ${d.reason}`);
         continue;
       }
       if (d.decision === "pause") {
-        await record(obs, { proposal: { why: parsed.data.why, step: a }, risk: d.risk, decision: "pause", reason: d.reason, ai });
+        await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "pause", reason: d.reason, ai });
         await setStatus(d.status, d.reason, { question: d.reason });
         await emitEvent(sql, { workspaceId: task.workspace_id, type: "task.needs_you", severity: "warning", message: `A task needs you: ${d.reason}`, metadata: { taskId: task.id } });
         if (d.status === "waiting_for_login") {
@@ -220,17 +274,19 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           if (w === "timeout" || w === "lost") return await conclude("partial", `Atlas needs an answer from you: ${d.reason}`, { question: d.reason });
           spec.facts.push({ key: `answer_${spec.facts.length + 1}`, label: d.reason, value: w, source: "owner (answered in this task)" });
           history.push(`The owner answered "${d.reason}": ${w}`);
+          answer = w;
         }
         await setStatus("running", null);
         continue;
       }
       if (d.decision === "needs_approval") {
+        if (d.risk === "consequential") asked = true;
         const hash = actionHash(task.id, a, obs);
         const summary = { action: a.action, target: label, site: new URL(obs.url).host, url: obs.url, risk: d.risk, why: d.reason,
           payload: obs.elements.filter((e) => e.value || e.checked).map((e) => ({ field: e.name, value: e.value ?? "ticked" })) };
         const [ap] = await sql<{ id: string }[]>`insert into task_approvals (workspace_id, task_id, step_seq, action_hash, summary, expires_at)
           values (${task.workspace_id}, ${task.id}, ${seq + 1}, ${hash}, ${sql.json(summary as never)}, now() + interval '15 minutes') returning id`;
-        await record(obs, { proposal: { why: parsed.data.why, step: a }, risk: d.risk, decision: "needs_approval", reason: d.reason, ai });
+        await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "needs_approval", reason: d.reason, ai });
         const check = verifyFields(entered, obs);
         await setStatus("waiting_for_approval", d.reason, { verification: check });
         await emitEvent(sql, { workspaceId: task.workspace_id, type: "task.needs_you", severity: "warning", message: `A task is waiting for your OK: ${d.reason}`, metadata: { taskId: task.id, approvalId: ap.id } });
@@ -259,22 +315,34 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         if (!used) { history.push("The approval could not be used."); await setStatus("running", null); continue; }
         await setStatus("running", null);
         const receipt = { ...(await session.execute(same, deps.uploads)), target: label || undefined };
+        await collect();
         const after = await session.observe();
         await record(after, { proposal: { why: "Approved by the owner.", step: same }, risk: d.risk, decision: "allow", reason: "Approved by the owner for exactly this.", receipt });
         if (d.risk === "consequential") {
           submitted = true;
           const proof = findReceipt(after);
           // An irreversible step is never tried twice. Without the site's confirmation the honest answer is "not sure".
-          return proof ? await finish(sql, task, "completed", "The site confirmed it.", { receipt: proof, submitted: true, verification: check, summary: proof }, seq)
-            : await finish(sql, task, "uncertain", "Atlas pressed the approved button but the site showed no confirmation. Check the site before trying again; Atlas will not retry by itself.", { submitted: true, verification: check }, seq);
+          if (proof) return await finish(sql, task, "completed", "The site confirmed it.", { receipt: proof, submitted: true, verification: check, summary: proof }, seq);
+          // No confirmation yet, and the site shows a different step (a review or "confirm" page): carry on. The next
+          // irreversible button needs its own OK. The same button over the same form is never pressed twice.
+          const again = after.elements.find((e) => e.name === label && e.role === "button");
+          const repeat = again && actionHash(task.id, { action: "click", ref: again.ref }, after) === hash;
+          // A button that was not there before the press (a "confirm" box) is a further step too.
+          const fresh = after.elements.some((e) => e.role === "button" && !e.disabled && !now.elements.some((x) => x.name === e.name));
+          if (fresh || (!repeat && after.elements.some((e) => e.inForm && e.role === "button" && !e.disabled))) {
+            history.push(`Done (approved): click ${label} — ${receipt.observed} The site has not confirmed anything yet; the page shows a further step.`);
+            continue;
+          }
+          return await finish(sql, task, "uncertain", "Atlas pressed the approved button but the site showed no confirmation. Check the site before trying again; Atlas will not retry by itself.", { submitted: true, verification: check }, seq);
         }
         history.push(`Done (approved): ${a.action} ${label} — ${receipt.observed}`);
         continue;
       }
 
       const receipt = { ...(await session.execute(a, deps.uploads)), target: label || undefined };
+      for (const f of await collect()) history.push(`Downloaded: ${f.name} (${f.size} bytes). Atlas keeps it with this task and did not open it.`);
       if (receipt.ok && (a.action === "fill" || a.action === "select" || a.action === "check")) entered.set(label, { value: receipt.valueAfter ?? "", source: receipt.source ?? "drafted" });
-      await record(obs, { proposal: { why: parsed.data.why, step: a }, risk: d.risk, decision: "allow", reason: d.reason, receipt, ai });
+      await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "allow", reason: d.reason, receipt, ai });
       history.push(`${receipt.ok ? "Done" : "Failed"}: ${a.action} ${label}${"text" in a ? ` = ${JSON.stringify(a.text)}` : "option" in a ? ` = ${JSON.stringify(a.option)}` : ""} — ${receipt.observed}${receipt.error ? ` (${receipt.error})` : ""}`);
       if (receipt.ok) bad = 0;
     }
@@ -286,6 +354,16 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       const verification = verifyFields(entered, obs);
       await record(obs, { decision: "allow", risk: "read", reason: "Checked the page against what was entered." });
       const blocked = session!.events.map((e) => `${e.kind.replace(/_/g, " ")}: ${e.detail}`).slice(0, 20);
+      await collect();
+      // An approved irreversible button was pressed earlier in a several-step ending: only the site's confirmation makes it done.
+      if (!force && submitted) {
+        const proof = findReceipt(obs);
+        return proof ? finish(sql, task, "completed", "The site confirmed it.", { receipt: proof, submitted, verification, summary: proof, blocked, ...extra }, seq)
+          : finish(sql, task, "uncertain", "Atlas pressed the approved button but the site showed no confirmation. Check the site before trying again; Atlas will not retry by itself.", { submitted, verification, summary, blocked, ...extra }, seq);
+      }
+      // A file that arrived is an outcome Atlas can see for itself, like a site's confirmation.
+      if (!force && got.length && verification.outcome !== "partial")
+        return finish(sql, task, "completed", `Downloaded ${got.map((f) => f.name).join(", ")}. Kept with this task; Atlas did not open ${got.length > 1 ? "them" : "it"}.`, { summary, verification, blocked, submitted, downloads: got, ...extra }, seq);
       const status: TaskStatus = force ?? (verification.outcome === "verified" ? "prepared" : verification.outcome === "partial" ? "partial" : "uncertain");
       const reason = force ? summary : verification.outcome === "verified" ? "Everything Atlas entered is on the page as intended. Nothing was submitted." : verification.outcome === "partial" ? "Some of it is in place; see what is missing." : "Atlas could not confirm anything on the page.";
       return finish(sql, task, status, reason, { summary, verification, blocked, submitted, ...extra }, seq);

@@ -3,7 +3,7 @@ import { ListChecks } from "lucide-react";
 import * as core from "@atlas/core";
 import { createTaskAction } from "@/app/task-actions";
 import { ActionForm, Submit } from "@/components/action-form";
-import { Badge, Card, CardHeader, Empty, Field, Input, Notice, PageHeader, Textarea } from "@/components/ui";
+import { Badge, Card, CardHeader, Empty, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
 import { ago, host } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 import { TASK_STATE } from "@/lib/tasks";
@@ -12,15 +12,17 @@ export const metadata = { title: "Tasks" };
 
 type Row = Pick<core.TaskRow, "id" | "goal" | "status" | "status_reason" | "updated_at"> & { start_url: string; last: string | null };
 
-export default async function Tasks() {
+export default async function Tasks({ searchParams }: { searchParams: Promise<{ goal?: string; link?: string }> }) {
+  const pre = await searchParams;
   const s = await requireSession();
   const sql = core.db();
-  const [rows, runner, models] = await Promise.all([
+  const [rows, runner, models, browser] = await Promise.all([
     sql<Row[]>`select t.id, t.goal, t.status, t.status_reason, t.updated_at, t.spec->>'startUrl' as start_url,
         (select st.decision_reason from task_steps st where st.task_id = t.id order by st.seq desc limit 1) as last
       from tasks t where t.workspace_id = ${s.workspaceId} and t.parent_id is null order by t.created_at desc limit 100`,
     core.tasksRunnerOnline(sql),
     new core.AtlasProvider().validateConnection(),
+    core.getIntelligence(sql, s.workspaceId).then((c) => c?.browser),
   ]);
   const groups = [
     { key: "needs", title: "Needs you" }, { key: "active", title: "In progress" }, { key: "done", title: "Finished" },
@@ -37,11 +39,20 @@ export default async function Tasks() {
         <Card>
           <ActionForm action={createTaskAction} className="grid gap-3 p-4">
             <Field label="What would you like Atlas to do?">
-              <Textarea name="goal" rows={2} required minLength={5} maxLength={4000} placeholder="Fill in this internship application with my details" />
+              <Textarea name="goal" rows={2} required defaultValue={pre.goal ?? ""} minLength={5} maxLength={4000} placeholder="Fill in this internship application with my details" />
             </Field>
             <Field label="Link to start from" hint="Atlas stays on this site. It uses only the facts you confirmed in Library, and asks when something required is missing.">
-              <Input name="link" type="url" required placeholder="https://" />
+              <Input name="link" type="url" required defaultValue={pre.link ?? ""} autoFocus={!!pre.goal && !pre.link} placeholder="https://" />
             </Field>
+            <details className="text-xs text-muted">
+              <summary className="cursor-pointer hover:text-fg">Advanced</summary>
+              <Field label="Model" hint="Tasks run on Atlas's own models, which can see the page. The task page shows the model that actually ran." className="mt-2 max-w-sm">
+                <Select name="model" defaultValue="">
+                  <option value="">{browser ? `As in Settings (${browser === "auto" ? "Auto" : core.atlasModel(browser).label})` : "Auto"}</option>
+                  {core.ATLAS_MODELS.map((m) => <option key={m.id} value={m.id} disabled={m.status !== "serving"}>{m.label}{m.status !== "serving" ? " (Not installed yet)" : ""}</option>)}
+                </Select>
+              </Field>
+            </details>
             <div><Submit>Start task</Submit></div>
           </ActionForm>
         </Card>

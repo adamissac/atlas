@@ -21,7 +21,7 @@ const OLD: Record<string, string> = {
   emails: "results", people: "results", contacts: "results", tracker: "results", replies: "results", inbox: "results", research: "results",
   chat: "overview", agent: "overview", setup: "instructions", prompt: "instructions", files: "instructions", settings: "instructions",
 };
-const AI_NAME: Record<string, string> = { codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
+const AI_NAME: Record<string, string> = { atlas: "Atlas (built-in)", codex_local: "ChatGPT (Codex)", openai_api: "OpenAI API", simulated: "Test mode" };
 
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; draft?: string; item?: string; show?: string; q?: string; sort?: string; n?: string }> }) {
   const s = await requireSession();
@@ -115,7 +115,7 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
   const outreach = p.workflow === "outreach";
   const reading = !!u && u.by === "rules" && !u.note && Date.now() - Date.parse(u.at || "") < 180_000;
   const drafts = outreach && p.execution_config.mode !== "research_only";
-  const aiOk = p.execution_config.provider === "simulated" || (p.execution_config.provider === "codex_local" ? core.chatGPTStatus(conns).status === "connected" : conns.some((c) => c.provider === "openai_api" && c.status === "connected"));
+  const aiOk = p.execution_config.provider === "simulated" || (p.execution_config.provider === "atlas" ? await core.atlasModelsOnline() : p.execution_config.provider === "codex_local" ? core.chatGPTStatus(conns).status === "connected" : conns.some((c) => c.provider === "openai_api" && c.status === "connected"));
   const mailbox = accounts.find((a) => a.id === p.email_config.account_id && a.status === "connected");
   const running = run && ["queued", "running"].includes(run.status);
   // The one next thing, most blocking first.
@@ -606,7 +606,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
   ]);
   const cur = versions[0] ?? { version: 0, content: "" };
   // The paid OpenAI API is not offered any more; a project already set to it keeps showing it so it can be switched off.
-  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, ...(p.execution_config.provider === "openai_api" ? [{ id: "openai_api", label: "OpenAI API (paid)" }] : []),
+  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, { id: "atlas", label: "Atlas (built-in, no other AI account needed)" }, ...(p.execution_config.provider === "openai_api" ? [{ id: "openai_api", label: "OpenAI API (paid)" }] : []),
     ...(core.config.simulatedProviders ? [{ id: "simulated", label: "Test mode" }] : [])];
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -648,7 +648,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
       )}
       <Card className="p-5">
         <h2 className="mb-3 text-sm font-semibold">Basics</h2>
-        <ProjectSettings projectId={p.id} accounts={accounts.map((a) => ({ id: a.id, email: a.email, provider: a.provider }))} providers={providers}
+        <ProjectSettings projectId={p.id} atlasWebSearch={new core.AtlasProvider().getCapabilities().webSearch} accounts={accounts.map((a) => ({ id: a.id, email: a.email, provider: a.provider }))} providers={providers}
           project={{ workflow: p.workflow, title: p.title, description: p.description, objective: p.objective, success_criteria: p.success_criteria, priority: p.priority, targets: p.targets, email: p.email_config as never, exec: p.execution_config as never }} />
       </Card>
       <Card className="p-5">

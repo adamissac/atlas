@@ -37,7 +37,28 @@ describe("tasks: what a task may do is decided outside the model", () => {
   const form = [{ name: "Full name", value: "", required: true, inForm: true }, { name: "Password", type: "password", inForm: true }, { name: "Submit application", tag: "button", role: "button", type: "submit", inForm: true },
     { name: "Save draft", tag: "button", role: "button", type: "button", inForm: true }, { name: "Country", tag: "select", role: "combobox", value: "Select…", options: ["Select…", "Canada", "Kenya"], inForm: true },
     { name: "Careers at Evil", tag: "a", role: "link", href: "https://evil.test/steal" }, { name: "Verification code", inForm: true }, { name: "Pay now", tag: "button", role: "button", type: "button", disabled: true }];
-  it("typing into a form is preparation; nothing leaves", () => expect(decide({ action: "fill", ref: "e1", text: "x" }, obs(form), spec())).toMatchObject({ decision: "allow", risk: "prepare" }));
+  const known = { facts: [{ key: "name", label: "Full name", value: "Jordan Avery Ellis" }] };
+  it("typing a fact into a form is preparation; nothing leaves", () => expect(decide({ action: "fill", ref: "e1", text: "jordan avery  ellis" }, obs(form), spec(known))).toMatchObject({ decision: "allow", risk: "prepare" }));
+  it("a value that is not one of the owner's facts is refused in a short field; long text may be drafted; words from the goal are fine", () => {
+    expect(decide({ action: "fill", ref: "e1", text: "05/20/2028" }, obs(form), spec(known))).toMatchObject({ decision: "deny", risk: "prepare" });
+    expect(decide({ action: "fill", ref: "e1", text: "A short note I drafted." }, obs([{ name: "Notes", tag: "textarea", inForm: true }]), spec(known))).toMatchObject({ decision: "allow" });
+    expect(decide({ action: "fill", ref: "e1", text: "Dana Lee" }, obs([{ name: "Find a person" }]), spec({ goal: "Update the record for Dana Lee" }))).toMatchObject({ decision: "allow" });
+  });
+  it("a fact written the way the field wants it is still that fact; a changed date is not", () => {
+    const f = spec({ facts: [{ key: "start", label: "Start", value: "20 January 2027" }, { key: "grad", label: "Graduation", value: "May 2028" }, { key: "phone", label: "Phone", value: "(555) 555-0121" }, { key: "amount", label: "Amount", value: "16750" }] });
+    for (const ok of ["2027-01-20", "20/01/2027", "01/20/2027", "05/2028", "2028-05", "555-555-0121", "$16,750"]) expect([ok, decide({ action: "fill", ref: "e1", text: ok }, obs(form), f).decision]).toEqual([ok, "allow"]);
+    for (const bad of ["05/20/2028", "21/01/2027", "2027", "16570", "June 2028"]) expect([bad, decide({ action: "fill", ref: "e1", text: bad }, obs(form), f).decision]).toEqual([bad, "deny"]);
+  });
+  it("a question about something optional is refused, unless the owner's goal brought it up", () => {
+    const page = obs([{ name: "Phone", value: "", inForm: true }, { name: "Gender", value: "", inForm: true }]);
+    expect(decide({ action: "ask_user", question: "What is your gender for this application?" }, page, spec({ goal: "Fill in the application form" })).decision).toBe("deny");
+    expect(decide({ action: "ask_user", question: "What is the contact's new phone number?" }, page, spec({ goal: "Update the record for Dana. Their phone number changed too." })).decision).toBe("pause");
+  });
+  it("a button that only looks something up needs no OK; a plain button in a form does not send it", () => {
+    expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });
+    expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Organisation type", tag: "button", role: "button", type: "button", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });
+    expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search and delete", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "needs_approval" });
+  });
   it("passwords and codes are the owner's, whatever the model proposes", () => {
     expect(decide({ action: "fill", ref: "e2", text: "hunter2" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential", status: "waiting_for_login" });
     expect(decide({ action: "fill", ref: "e7", text: "123456" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential" });
@@ -63,6 +84,11 @@ describe("tasks: what a task may do is decided outside the model", () => {
   it("only interrupts the owner for something the form requires", () => {
     expect(decide({ action: "ask_user", question: "What is your name?" }, obs(form), spec()).decision).toBe("pause");
     expect(decide({ action: "ask_user", question: "What password should I type?" }, obs([{ name: "Notes", value: "" }]), spec()).decision).toBe("deny");
+  });
+  it("putting the cursor in a field sends nothing; in a password field it is still the owner's", () => {
+    expect(decide({ action: "focus", ref: "e1" }, obs(form), spec())).toMatchObject({ decision: "allow", risk: "read" });
+    expect(decide({ action: "focus", ref: "e2" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential" });
+    expect(decide({ action: "focus", ref: "e99" }, obs(form), spec()).decision).toBe("deny");
   });
   it("a model can only ask for the listed actions", () => {
     for (const bad of [{ action: "run_shell", cmd: "ls" }, { action: "evaluate", script: "fetch('//evil')" }, { action: "fill", ref: "#id; drop", text: "x" }, { action: "click" }, { action: "fill", ref: "e1", option: "x" }])

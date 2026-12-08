@@ -12,7 +12,7 @@ import { CommandPalette } from "./command-palette";
 /** Six places (Tasks joined in Atlas 2). Approvals live in Inbox; people, files and memory in Library; connections and history in Settings. */
 const NAV: { href: string; label: string; icon: ReactNode; also: string[]; countKey?: string }[] = [
   { href: "/", label: "Home", icon: <Home size={16} />, also: [] },
-  { href: "/projects", label: "Projects", icon: <FolderKanban size={16} />, also: [] },
+  { href: "/projects", label: "Outreach", icon: <FolderKanban size={16} />, also: [] },
   { href: "/tasks", label: "Tasks", icon: <ListChecks size={16} />, also: [] },
   { href: "/inbox", label: "Inbox", icon: <Inbox size={16} />, also: ["/approvals"], countKey: "inbox" },
   { href: "/contacts", label: "Library", icon: <Library size={16} />, also: ["/files", "/profile"] },

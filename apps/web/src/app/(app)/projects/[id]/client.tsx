@@ -69,9 +69,9 @@ export function ProjectFiles({ projectId, docs, assigned }: { projectId: string;
 }
 
 type Cfg = Record<string, string | number>;
-export function ProjectSettings({ projectId, project, accounts, providers }: {
+export function ProjectSettings({ projectId, project, accounts, providers, atlasWebSearch }: {
   projectId: string; project: { workflow: string; title: string; description: string; objective: string; success_criteria: string; priority: string; targets: Record<string, string>; email: Cfg; exec: Cfg };
-  accounts: { id: string; email: string; provider: string }[]; providers: { id: string; label: string }[];
+  accounts: { id: string; email: string; provider: string }[]; providers: { id: string; label: string }[]; atlasWebSearch: boolean;
 }) {
   const [p, setP] = useState(project);
   const [autoSend] = useState((project.email as Record<string, unknown>).auto_send === true);
@@ -89,8 +89,9 @@ export function ProjectSettings({ projectId, project, accounts, providers }: {
     <ActionForm action={updateProjectAction} hidden={{ projectId, patch }} className="space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Project name"><Input value={p.title} onChange={(ev) => setP({ ...p, title: ev.target.value })} /></Field>
-        <Field label="AI">
-          <Select value={String(p.exec.provider)} onChange={(ev) => x("provider", ev.target.value)}>{providers.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
+        <Field label="AI" hint={p.exec.provider === "atlas" && !atlasWebSearch ? "Atlas's own models can't search the web yet, so this project's research will stop with a message. Writing works. Nothing switches to another AI by itself." : undefined}>
+          {/* A model name belongs to one AI, so switching clears it (the new AI's default runs, and the run shows which). */}
+          <Select value={String(p.exec.provider)} onChange={(ev) => setP({ ...p, exec: { ...p.exec, provider: ev.target.value, model: "" } })}>{providers.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
         </Field>
         <Field label="Goal" className="md:col-span-2"><Textarea rows={2} value={p.objective} onChange={(ev) => setP({ ...p, objective: ev.target.value })} /></Field>
         <Field label={`${outreach ? "Who to find" : "What to look for"} (one “field: value” per line)`} className="md:col-span-2"><Textarea rows={4} value={targets} onChange={(ev) => setTargets(ev.target.value)} className="font-mono text-[12px]" /></Field>

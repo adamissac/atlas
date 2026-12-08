@@ -721,3 +721,12 @@ export async function resolveSendAction(_: ActionState, fd: FormData) {
     return done(r === "confirmed_sent" ? "Marked as sent" : "Marked as not sent. You can send it again.");
   });
 }
+
+/** Settings › Intelligence. An empty "general" goes back to "not chosen" (everything works as it did before). */
+export async function intelligenceAction(_: ActionState, fd: FormData) {
+  return guarded(async (ctx) => {
+    const general = s(fd, "general");
+    await core.setIntelligence(db(), ctx.workspaceId, ctx.userId, general ? { general, browser: s(fd, "browser") || "auto" } : null);
+    return done("Saved");
+  }, ["/settings", "/tasks", "/projects"]);
+}
