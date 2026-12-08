@@ -2,6 +2,10 @@
 # Atlas's own model service: open weights served on this computer by mlx-vlm (OpenAI-compatible API on 127.0.0.1).
 # Usage: services/inference/start.sh [port]      First run downloads the pinned weights (about 3 GB) and installs mlx-vlm.
 # The repo@revision pairs below must match ATLAS_MODELS in packages/core/src/ai/atlas.ts.
+# More pins (space separated) come from ATLAS_EXTRA_MODELS. The screenshot-driven task model "atlas-browser-fara"
+# (packages/core/src/tasks/visual.ts, 5 GB more) is one of them:
+#   ATLAS_EXTRA_MODELS="mlx-community/Fara1.5-4B-8bit@e9d0e3afaba915bd436097151dc25cabffbf8cc4" services/inference/start.sh
+# The service keeps one model in memory at a time and swaps on request (about 9.4 GB at peak with Fara, 4.8 GB with the default).
 set -eu
 cd "$(dirname "$0")"
 PORT="${1:-8484}"

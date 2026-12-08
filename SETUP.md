@@ -93,3 +93,16 @@ Both the deployed app and your local worker must use the same `DATABASE_URL` and
 - **Settings › Setup** shows what's connected; **Settings › Diagnostics** checks the database, encryption key, storage, OAuth configuration, worker and Codex sign-in.
 - `/api/health` returns `{"ok":true,"database":"up","worker":"online|offline"}`.
 - `pnpm test` runs the test suite against a scratch database (`atlas_test`).
+
+## 8. Atlas 2.0: Atlas's own models and Tasks (optional, local, in progress)
+
+Needs an Apple-silicon Mac, `uv`, Chrome, and about 4 GB of disk (3 GB of weights, 1 GB Python environment).
+
+```bash
+pnpm models          # first run downloads the pinned weights; then serves on 127.0.0.1:8484, offline
+pnpm tasks:slice     # second terminal: a real model fills a fictional job form in a real browser
+```
+
+`pnpm tasks:slice` uses only a local database named `atlas_tasks_dev` and refuses any other. To run the Tasks runner
+yourself, always put a local `DATABASE_URL` in front of `pnpm tasks:worker`: without one it uses the database in
+`.env`. Everything else, including the container files for a hosted setup (untested), is in [RUNBOOK.md](RUNBOOK.md).
