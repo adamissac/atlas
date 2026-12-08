@@ -3,7 +3,7 @@ import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
 import { suppressEmail } from "../src/domain/contacts";
 import { createDraft, getDraft, listDrafts, type Validation } from "../src/domain/drafts";
-import { processOutbox, requestSend } from "../src/domain/outbox";
+import { processOutbox, requestProviderDraft, requestSend } from "../src/domain/outbox";
 import { addFact } from "../src/domain/profile";
 import { connectSimulatedAccount } from "../src/email/accounts";
 import { simulatedMailbox } from "../src/email/simulated";
@@ -116,6 +116,28 @@ describe("a reply in a conversation no project owns", () => {
       body: "Glad they helped.", attachments: [], validation: ok, generatedBy: "user", replyToThreadId: tid, accountId: account });
     const listed = (await listDrafts(sql, ws, { status: ["pending_approval"] })).find((d) => d.id === draftId);
     expect(listed?.project_title).toBeNull(); // shown in Inbox › Emails to approve, as "No project"
+  });
+});
+
+describe("a Gmail copy of an email without a project", () => {
+  it("is saved as a draft in that conversation's thread, and nothing is sent", async () => {
+    const tid = await looseThread("morgan.ito@example.edu", "Do you have the reading list?");
+    const { draftId } = await createDraft(sql, { workspaceId: ws, projectId: null, contactId: null, kind: "reply", to: "morgan.ito@example.edu", subject: "Re: Quick question",
+      body: "Yes, I'll share it tonight.", attachments: [], validation: ok, generatedBy: "user", replyToThreadId: tid, accountId: account });
+    const box = simulatedMailbox(ME);
+    const sentBefore = [...box.messages.values()].filter((m) => m.labels.includes("SENT")).length;
+    const o = (await requestProviderDraft(sql, ws, draftId, account))!;
+    expect(await processOutbox(sql, o)).toBe("succeeded");
+    const copies = [...box.messages.values()].filter((m) => m.isDraft && m.to[0] === "morgan.ito@example.edu");
+    expect(copies).toHaveLength(1);
+    expect(copies[0].threadId).toBe(`loose-${n}`); // in their conversation, not a new one
+    expect(copies[0].inReplyTo).toBe(`<loose-${n}@example.test>`);
+    expect([...box.messages.values()].filter((m) => m.labels.includes("SENT")).length).toBe(sentBefore);
+    expect((await getDraft(sql, ws, draftId)).draft.status).toBe("pending_approval"); // a copy is not an approval
+    // Saving again for the same version makes no second copy; another mailbox is refused.
+    expect(await requestProviderDraft(sql, ws, draftId, account)).toBeNull();
+    const other = await connectSimulatedAccount(sql, ws, "third-standalone@simulated.test");
+    await expect(requestProviderDraft(sql, ws, draftId, other)).rejects.toThrow();
   });
 });
 
