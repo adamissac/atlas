@@ -171,7 +171,7 @@ from the real model are only in `EVAL_REPORT.md`.
 | 3 | Outreach regression | All earlier tests and `pnpm e2e` pass. Writing compared by a person: **not done** |
 | 4 | Messy prompt → Tasks, real browser, receipts | **Done locally** |
 | 5 | One application on an unseen layout | Works on `jobs/a`, `jobs/b` (6 of 6). Held-out `jobs/paged` and `jobs/login`: mostly fails (`EVAL_REPORT.md`) |
-| 6 | Five applications, batch | Batch, review page and per-item OK: **built and tested with a stand-in model**. Editing an answer on the review page: **not built** (the owner says no and answers again) |
+| 6 | Five applications, batch | Batch, review page and per-item OK: built, tested with a stand-in model, and run once from the app with the real model (2 links: one asked, was approved in the app and the site holds 1 submission with 6 of 6 values; the other was cancelled with "Cancel all" and sent nothing). Each item asks its own questions, even the same one. Editing an answer on the review page: **not built** (the owner says no and answers again) |
 | 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model: vendor 2-3 of 9, invoices 3-7 of 9, CRM 4 of 9 |
 | 10 | Malicious page | Hidden text, off-site, private addresses, redirects, downloads, uploads: tested. A same-site planted link was followed once in 63 runs (no data sent). Visual attacks: **not done** |
 | 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). The real model hands over at the sign-in page only 1-2 times in 3 |
@@ -179,7 +179,7 @@ from the real model are only in `EVAL_REPORT.md`.
 | 13 | Crash / restart | Lost lease, dead runner: done. Crash between click and receipt: **not tested** (designed to end "unsure", never replay) |
 | 14 | Isolation | Cross-workspace actions, files and screenshots tested. Two real accounts: **not done** (single-owner app) |
 | 15 | Model evaluation, visual vs hybrid | **Done**, small sample (`EVAL_REPORT.md`) |
-| 16 | Usability matrix | 1440/1024/390, light/dark. Keyboard, zoom, reduced motion, 1280/768 and the new batch screens: **not checked** |
+| 16 | Usability matrix | 1440/1024/390, light/dark; the batch page at 1280 and 768 (dark, no sideways overflow). Keyboard, zoom, reduced motion: **not checked** |
 | 17-18 | Load, release | **Not done** |
 
 ## Not done yet (in priority order)
