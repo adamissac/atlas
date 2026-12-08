@@ -216,6 +216,15 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     return "failed" as const;
   };
 
+  // Not sent, and not a failure: the email goes back to approved (its approval stands) and the person is told why.
+  const hold = async (reason: string) => {
+    await sql`update outbox_jobs set status = 'cancelled', last_error = ${reason}, updated_at = now() where id = ${o.id}`;
+    await sql`update email_drafts set status = 'approved', updated_at = now() where id = ${o.draft_id} and status in ('queued','sending','uncertain')`;
+    await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.held", severity: "warning", message: `Email to ${v.to_email} not sent yet: ${reason}`, metadata: { draftId: o.draft_id } });
+    await notify(sql, { workspaceId: o.workspace_id, kind: "email.held", title: "Email not sent yet", body: reason, link: `/approvals?draft=${o.draft_id}` });
+    return "noop" as const;
+  };
+
   if (o.action === "provider_draft") return processProviderDraft(sql, o, v, account, provider, msg, attachments.length);
 
   // ── send ──
@@ -244,6 +253,24 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     }
   }
 
+  // Atlas's own Gmail copies of this email: one sent from Gmail is recorded and never sent again; one changed in Gmail
+  // means the person is working on it there, so Atlas doesn't send a second version from here.
+  let copies: Awaited<ReturnType<typeof mailboxCopies>>;
+  try {
+    copies = await mailboxCopies(sql, o, v, account, provider);
+  } catch (e) {
+    return hold(`Atlas couldn't look at your Gmail copy of this email (${(e as Error).message.slice(0, 150)}). Press Send again in a minute.`);
+  }
+  if (copies.sent) {
+    await sql.begin(async (tx) => {
+      await recordSent(tx, o, v, account, copies.sent!.result);
+      await tx`update outbox_jobs set mailbox_state = 'sent_from_mailbox', updated_at = now() where id = ${copies.sent!.copyId}`;
+    });
+    await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "email.sent_from_mailbox", message: `You already sent the email to ${v.to_email} from Gmail. Atlas recorded it and did not send it again.`, metadata: { draftId: o.draft_id } });
+    return "succeeded";
+  }
+  if (copies.edited) return hold("Your Gmail copy of this email was changed in Gmail. Send that one from Gmail, or delete it there, then press Send in Atlas.");
+
   const approval = await getValidApproval(sql, o.draft_id);
   if (!approval || approval.draft_version_id !== o.draft_version_id) return fail("Approval no longer matches this version.");
   try {
@@ -268,9 +295,17 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
     if (r) return fail("They replied, so this follow-up was not sent.");
   }
   if (v.kind === "initial") {
-    const accounts = (await listEmailAccounts(sql, o.workspace_id)).filter((a) => a.status === 'connected');
-    const providers = await Promise.all(accounts.map(async (a) => ({ label: `${a.provider} ${a.email}`, provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));
-    const dup = await checkDuplicateOutreach(sql, o.workspace_id, v.to_email, { excludeDraftId: o.draft_id, providers });
+    // The same coverage as when the email was written: every mailbox not removed. One that is signed out can't be checked,
+    // so the email waits instead of going out with less checked than before.
+    const all = await listEmailAccounts(sql, o.workspace_id);
+    const label = (a: { provider: string; email: string }) => (a.provider === "mock" ? "Simulated mailbox" : `Gmail ${a.email}`);
+    const ready = all.filter((a) => a.status === "connected");
+    const providers = await Promise.all(ready.map(async (a) => ({ label: label(a), provider: a.id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, a.id)) })));
+    const unavailable = all.filter((a) => a.status !== "connected").map(label);
+    const dup = await checkDuplicateOutreach(sql, o.workspace_id, v.to_email, { excludeDraftId: o.draft_id, providers, unavailable });
+    if (!dup.allowed && dup.unavailable.length && dup.blockers.length === dup.unavailable.length) {
+      return hold(`Couldn't check ${dup.unavailable.join(", ")} for past emails to ${v.to_email}. Reconnect it in Settings › Mailboxes, then press Send again.`);
+    }
     if (!dup.allowed) return fail(`Duplicate check failed at send time: ${dup.blockers.join(" ")}`);
   }
 
@@ -303,6 +338,40 @@ export async function processOutbox(sql: Sql, outboxId: string, providerOverride
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /**
+ * Atlas's own Gmail copies of an email (any version), looked at right before it is sent:
+ *  - sent: a copy is gone from Drafts and a message to the same person was sent in its thread after the copy was made.
+ *    The person sent it from Gmail; Atlas records that send instead of sending again.
+ *  - edited: a copy is still a draft but no longer the message Atlas made: the person changed it in Gmail.
+ * A copy in a mailbox that needs reconnecting can't be looked at; it is reported as an error, so nothing is sent blind.
+ */
+async function mailboxCopies(sql: Db, o: Row, v: Row, account: Row, provider: EmailProvider) {
+  const rows = await sql`select c.*, a.status as account_status from outbox_jobs c join email_accounts a on a.id = c.email_account_id
+    where c.workspace_id = ${o.workspace_id} and c.draft_id = ${o.draft_id} and c.action = 'provider_draft' and c.status = 'succeeded'
+      and c.mailbox_state in ('active', 'kept_user_edited')`;
+  const to = normalizeEmail(v.to_email);
+  let edited = false;
+  for (const c of rows) {
+    if (c.account_status === "disconnected") continue; // the person removed that mailbox
+    if (c.account_status !== "connected") throw new Error(`the mailbox holding it needs reconnecting`);
+    const p = c.email_account_id === account.id ? provider : providerFor(sql, await getEmailAccount(sql, o.workspace_id, c.email_account_id));
+    const draft = await p.getDraft(c.provider_draft_id);
+    if (draft) {
+      if (draft.messageId !== c.provider_message_id) {
+        edited = true;
+        // Atlas keeps it, the same as when a newer version replaces an edited copy.
+        await sql`update outbox_jobs set mailbox_state = 'kept_user_edited', updated_at = now() where id = ${c.id} and mailbox_state = 'active'`;
+      }
+      continue;
+    }
+    const made = new Date(c.created_at).getTime() - 60_000; // clock skew between Atlas and Gmail
+    const sent = (await p.getThread(c.provider_thread_id)).find((m) => !m.isDraft && m.labels.includes("SENT") && m.to.map(normalizeEmail).includes(to) && m.date.getTime() >= made);
+    if (sent) return { sent: { copyId: c.id as string, result: { messageId: sent.id, threadId: sent.threadId } }, edited };
+    await sql`update outbox_jobs set mailbox_state = 'missing', updated_at = now() where id = ${c.id}`; // deleted in Gmail
+  }
+  return { sent: null, edited };
+}
+
+/**
  * Save one draft version to the mailbox. Ambiguous creates (timeouts, 5xx) are reconciled by our own
  * Message-ID before any retry, so a retry never leaves a second copy. After success, older Atlas drafts
  * for the same email are retired (deleted only if the user has not edited them in Gmail).
@@ -317,6 +386,14 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
         message: `Draft ${how === "reconciled" ? "found in" : "saved to"} ${account.provider === "mock" ? "simulated mailbox" : "Gmail"} for ${v.to_email}${attachmentCount ? ` with ${attachmentCount} attachment(s)` : ""}`,
         metadata: { draftId: o.draft_id, providerDraftId: r.draftId } });
     });
+    // The email may have moved on while Gmail was saving the copy (edited, skipped, sent). Then this copy is out of date:
+    // only it is removed (it was just made, so it holds no edits of the person's). Otherwise older copies are retired.
+    const [now] = await sql`select d.status, v.id as current_version_id from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version where d.id = ${o.draft_id}`;
+    if (!now || now.current_version_id !== o.draft_version_id || ["sent", "rejected", "superseded", "queued", "sending", "uncertain"].includes(now.status)) {
+      await retireMailboxDrafts(sql, o.workspace_id, o.draft_id, provider, { onlyOutboxId: o.id, providerAccountId: account.id });
+      await emitEvent(sql, { workspaceId: o.workspace_id, projectId: v.project_id, type: "draft.upload_outdated", message: `The email to ${v.to_email} changed while Atlas was saving its Gmail copy, so that copy was removed again.`, metadata: { draftId: o.draft_id } });
+      return "noop" as const;
+    }
     await retireMailboxDrafts(sql, o.workspace_id, o.draft_id, provider, { keepOutboxId: o.id, providerAccountId: account.id });
     return "succeeded" as const;
   };
@@ -333,7 +410,11 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
     await sql`update outbox_jobs set status = 'failed', last_error = ${e.message}, updated_at = now() where id = ${o.id}`;
     return "failed" as const;
   }
-  if (o.prev_status === "uncertain" || o.attempts > 1) {
+  // An earlier save of this same version may have reached Gmail without being confirmed (it uses the same Message-ID):
+  // look for it first, so pressing "Save to Gmail drafts" again never leaves a second copy.
+  const [earlier] = await sql`select 1 from outbox_jobs where draft_version_id = ${o.draft_version_id} and email_account_id = ${o.email_account_id}
+    and action = 'provider_draft' and id <> ${o.id} and status in ('failed', 'uncertain') limit 1`;
+  if (o.prev_status === "uncertain" || o.attempts > 1 || earlier) {
     try {
       const existing = await provider.findOwnDraft(o.rfc_message_id, v.to_email);
       if (existing) return done(existing, "reconciled");
@@ -372,10 +453,10 @@ async function processProviderDraft(sql: Sql, o: Row, v: Row, account: Row, prov
  * A draft is deleted only if its current message is still exactly the one Atlas created; a draft the
  * user edited in Gmail is kept and flagged. Atlas never touches drafts it did not create.
  */
-export async function retireMailboxDrafts(sql: Db, workspaceId: string, draftId: string, provider?: EmailProvider, opts: { keepOutboxId?: string; providerAccountId?: string } = {}) {
+export async function retireMailboxDrafts(sql: Db, workspaceId: string, draftId: string, provider?: EmailProvider, opts: { keepOutboxId?: string; onlyOutboxId?: string; providerAccountId?: string } = {}) {
   const rows = await sql`select o.*, a.status as account_status from outbox_jobs o join email_accounts a on a.id = o.email_account_id
     where o.workspace_id = ${workspaceId} and o.draft_id = ${draftId} and o.action = 'provider_draft' and o.status = 'succeeded'
-      and o.mailbox_state = 'active' ${opts.keepOutboxId ? sql`and o.id <> ${opts.keepOutboxId}` : sql``}`;
+      and o.mailbox_state = 'active' ${opts.keepOutboxId ? sql`and o.id <> ${opts.keepOutboxId}` : sql``} ${opts.onlyOutboxId ? sql`and o.id = ${opts.onlyOutboxId}` : sql``}`;
   const results: string[] = [];
   for (const r of rows) {
     if (r.account_status !== "connected") continue;

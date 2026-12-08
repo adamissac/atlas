@@ -170,3 +170,7 @@ Newest first. One line per change of direction or finished piece of work; say wh
   panel. Tests 293, e2e and smoke pass. Supabase was checked
   and left alone: it is empty and still at 0011 (the owner hasn't run `./atlas cloud`), so it gets 0012–0024 together then.
   The Mac's database gets 0024 from `./atlas update` (backup first).
+- 2026-12-08 · B11/B12 done (sending safety). Before sending, Atlas checks its own Gmail copies: one already sent from Gmail
+  is recorded and not sent again; one changed in Gmail makes the email wait (approval kept). A signed-out mailbox at send
+  time makes the email wait instead of failing. The duplicate check no longer treats every draft in an Atlas thread as
+  Atlas's own. Saving a Gmail copy never leaves a stale or second copy. No migration. Tests 301, e2e and smoke pass.
