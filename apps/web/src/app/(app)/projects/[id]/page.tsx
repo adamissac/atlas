@@ -605,7 +605,9 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
     core.listEmailAccounts(sql, ws).then((a) => a.filter((x) => x.status === "connected")),
   ]);
   const cur = versions[0] ?? { version: 0, content: "" };
-  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, { id: "openai_api", label: "OpenAI API (paid)" }, ...(core.config.simulatedProviders ? [{ id: "simulated", label: "Test mode" }] : [])];
+  // The paid OpenAI API is not offered any more; a project already set to it keeps showing it so it can be switched off.
+  const providers = [{ id: "codex_local", label: "ChatGPT (Codex)" }, ...(p.execution_config.provider === "openai_api" ? [{ id: "openai_api", label: "OpenAI API (paid)" }] : []),
+    ...(core.config.simulatedProviders ? [{ id: "simulated", label: "Test mode" }] : [])];
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       {p.brief && (

@@ -146,7 +146,10 @@ export class SimulatedProvider implements AIProvider {
       output = /SPECIFIC/.test(req.input) ? { preference: null, why: "specific" } : { preference: "Keep emails under 120 words", why: "simulated" };
     } else if (req.schemaName === "assistant_turn") {
       // Reads only the last user line, like a keyword router. Real understanding is the real provider's job.
-      const last = req.input.match(/USER: ([^\n]*)\n(?:  \(Atlas did:[^\n]*\n)?\n## TODAY/)?.[1] ?? "";
+      // The message being answered is the last USER turn before TODAY; it can run over several lines (answers added under it).
+      const convo = req.input.slice(0, Math.max(0, req.input.indexOf("\n## TODAY")));
+      const at = convo.lastIndexOf("USER: ");
+      const last = at < 0 ? "" : convo.slice(at + 6).replace(/\n {2}\(Atlas did:[\s\S]*$/, "").trim();
       const act = (type: string, text: string | null = null, extra: Record<string, unknown> = {}) => ({ type, target_id: null, text, scope: null, explicit: true, when: null, repeat: null, ...extra });
       const focus = last.match(/focus (?:more )?on (.+?)(?:\s+and\s+(?:don'?t|never)\b.*)?$/i);
       const oneOff = last.match(/^(?:write|email|send) (?:a |an )?(.*?)(?:email |note )?to (?:[^@\s]+ ){0,3}([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i);

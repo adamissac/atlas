@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as core from "@atlas/core";
 import { chatGPTAction, checkCodexAction, emailAccountAction, googleClientAction, openAIKeyAction } from "@/app/actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
-import { Badge, ButtonLink, Card, Input, Notice, PageHeader, SectionTabs, Textarea } from "@/components/ui";
+import { Badge, ButtonLink, Card, Notice, PageHeader, SectionTabs, Textarea } from "@/components/ui";
 import { ago } from "@/lib/format";
 import { requireSession } from "@/lib/session";
 
@@ -135,14 +135,13 @@ export default async function Integrations({ searchParams }: { searchParams: Pro
           )}
         </Service>
 
-        <Service name="OpenAI API" what="Optional. Paid per use." status={openai?.status === "connected" ? ["Connected", "ok"] : openai?.status === "error" ? ["Key didn't work", "warn"] : ["Not connected", "neutral"]}>
-          {openai?.last_error && <p className="text-err">{openai.last_error}</p>}
-          <ActionForm action={openAIKeyAction} resetOnSuccess className="flex gap-2">
-            <Input name="apiKey" type="password" autoComplete="off" placeholder={openai?.has_secret ? "Replace key" : "Paste API key (sk-…)"} required />
-            <Submit>Save</Submit>
-          </ActionForm>
-          {openai?.has_secret && <ActionButton action={openAIKeyAction} hidden={{ op: "remove" }} variant="ghost" confirm="Remove the OpenAI API key?">Remove key</ActionButton>}
-        </Service>
+        {/* The paid OpenAI API is not offered any more. A key saved earlier can still be removed. */}
+        {openai?.has_secret && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-4 py-3 text-[13px]">
+            <span className="text-muted">An OpenAI API key from before is still saved. Atlas doesn&apos;t offer the paid API any more.</span>
+            <ActionButton action={openAIKeyAction} hidden={{ op: "remove" }} variant="ghost" confirm="Remove the saved OpenAI API key?">Remove key</ActionButton>
+          </div>
+        )}
 
         {core.config.simulatedProviders && (
           <Service name="Test mailbox" what="Fake mailbox for trying things out. Never sends real email." status={mock.length ? ["On", "ok"] : ["Off", "neutral"]}>

@@ -638,12 +638,12 @@ export async function factAction(_: ActionState, fd: FormData) {
 }
 
 // ───────────── integrations & settings ─────────────
+/** Only removes a key saved earlier: the paid OpenAI API is no longer offered, so no new key is taken. */
 export async function openAIKeyAction(_: ActionState, fd: FormData) {
   return guarded(async (ctx) => {
-    if (s(fd, "op") === "remove") { await core.removeAIConnection(db(), ctx.workspaceId, "openai_api"); return done("OpenAI API disconnected"); }
-    const r = await core.saveOpenAIKey(db(), ctx.workspaceId, s(fd, "apiKey"));
-    if (!r.ok) throw new Error(r.detail);
-    return done(r.detail);
+    if (s(fd, "op") !== "remove") throw new Error("Atlas doesn't take an OpenAI API key any more. It uses your ChatGPT plan.");
+    await core.removeAIConnection(db(), ctx.workspaceId, "openai_api");
+    return done("OpenAI API key removed");
   });
 }
 export async function googleClientAction(_: ActionState, fd: FormData) {
