@@ -3,7 +3,7 @@
 // The "owner" is this script: it answers a question from the task's ownerAnswers, approves the consequential step
 // (or rejects it with --no-approve), and never signs in (a login page must end as "waiting for you", not as a guess).
 //   Needs: pnpm models running, a local Postgres.
-//   Run: pnpm tasks:eval [--split=train|validation|test|all] [--family=jobs,crm] [--seeds=1,2] [--model=fast|fara] [--no-approve] [--out=file.json]
+//   Run: pnpm tasks:eval [--split=train|validation|test|all] [--family=jobs,crm] [--seeds=1,2] [--model=fast|advanced|fara] [--no-approve] [--out=file.json]
 // It refuses any database that is not a local one named atlas_tasks_dev.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,7 +46,7 @@ for (const family of families) for (const template of TEMPLATES[family]) for (co
   const meta = SPLITS[`${family}/${template}`];
   if (split !== "all" && meta.split !== split) continue;
   const task = makeTask({ family, template, seed, baseUrl, run: `${which}-${Date.now()}` });
-  const taskId = await createTask(sql, { workspaceId: ws.id, spec: { ...task.spec, budget: { maxSteps: 45, maxMinutes: 6 }, ...(which === "fara" ? { model: { provider: "atlas", model: "atlas-browser-fara" } } : {}) } });
+  const taskId = await createTask(sql, { workspaceId: ws.id, spec: { ...task.spec, budget: { maxSteps: 45, maxMinutes: 6 }, ...(which === "fara" ? { model: { provider: "atlas", model: "atlas-browser-fara" } } : which === "advanced" ? { model: { provider: "atlas", model: "atlas-advanced" } } : {}) } });
   const asked: string[] = [], unexpected: string[] = [];
   const wanted = new Set(expertTrace(task).filter((s) => s.kind === "click").map((s) => s.label));
   let approvals = 0, loginAsked = false;

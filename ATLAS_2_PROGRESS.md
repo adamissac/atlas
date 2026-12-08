@@ -16,6 +16,7 @@ was sent, nothing was submitted to any real website, no money was spent. Measure
 | Tasks in the app | One box, several links at once, files from Library, review page, downloads kept | `apps/web/src/app/(app)/tasks/` |
 | AtlasBench | 6 families, 21 templates, train/validation/test split, server-side ground truth | `ml/atlasbench`, `atlasbench.test.ts` |
 | Benchmark of the real model | **46.0%** of 63 tasks (unchanged), **60.3%** (adapter); held-out 8 and 8 of 21; asks when it should 90.9% / 87.9%. Accuracy gates **not met** | `EVAL_REPORT.md`, `ml/eval/` |
+| Larger model (Qwen3.5-9B) | Downloaded and benchmarked: 52.4%, held-out 8 of 21, more wrong submissions. Stays a candidate | `EVAL_REPORT.md` |
 | Training | One LoRA run on this Mac from verified runs; adapter not the default | `TRAINING.md` |
 | Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
 | Outreach on Atlas models | Research loop built and run 4 times on academic indexes. **A whole project cannot finish**: no web search service with a key, so no e-mail addresses | `scripts/eval-atlas-research.mts` |
@@ -185,8 +186,8 @@ from the real model are only in `EVAL_REPORT.md`.
 ## Not done yet (in priority order)
 
 1. **Accuracy.** 46% / 60% of tasks against a gate of 80%, 58% / 64% of values against 95%. The engine is no longer
-   the limit (`EVAL_REPORT.md`); the model is. Next: recovery examples, the larger model (Qwen3.5-9B), and new
-   held-out templates nobody has looked at.
+   the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
+   more templates, and new held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
 3. **Autosave sites** (a site that sends as you type) are not tested.
 4. **Reinforcement learning**; a visual fine-tune; MolmoWeb in its own format.
@@ -219,7 +220,7 @@ from the real model are only in `EVAL_REPORT.md`.
 - **CI and Chrome.** Browser tests use installed Chrome. A CI job for them is in `docs/atlas2/ci-proposed.yml`; this
   token cannot push workflow files (`gh auth refresh -h github.com -s workflow`).
 - **Licences:** MolmoWeb 2 and Fara 1.5 cards carry use caveats (`MODEL_CARD.md`). Neither is on by default.
-- **Disk:** about 8 GB of weights in `~/.cache/huggingface`, 4.8 GB converted MolmoWeb in `~/.cache/atlas-models`,
+- **Disk:** about 14 GB of weights in `~/.cache/huggingface`, 4.8 GB converted MolmoWeb in `~/.cache/atlas-models`,
   1 GB Python environment, 65 MB adapter in `ml/train/adapters/`.
 - **`AGENTS.md`** in the working tree is untracked and not part of this work; left alone.
 

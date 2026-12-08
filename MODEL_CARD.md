@@ -58,7 +58,7 @@ only (`ml/train/adapters/`, not in git). Served only when `ATLAS_ADAPTER` is set
 `atlas-fast + adapter atlas-fast-tasks-lora-v1`. Same benchmark: 47.6% succeeded, but held-out templates 4 of 21 and it
 asks less often (69.7%). It learned the layouts it was trained on, not the skill.
 
-### `atlas-advanced`: "Atlas Advanced (powered by Qwen3.5-9B)". Status: candidate (pinned, never run)
+### `atlas-advanced`: "Atlas Advanced (powered by Qwen3.5-9B)". Status: candidate (downloaded, benchmarked once, not offered in Settings)
 
 | | |
 |---|---|
@@ -67,7 +67,9 @@ asks less often (69.7%). It learned the layouts it was trained on, not the skill
 | Licence | Apache-2.0 (card metadata) |
 | Use in Atlas | Intended as the larger general model |
 
-Measured: nothing. Known failures: none recorded, because it has not been run.
+Measured (AtlasBench, 63 runs, 2026-12-08, `EVAL_REPORT.md`): 52.4% of tasks succeeded (held-out 8 of 21), 64.9% of
+values right, 1.9 s per model call on the M5 Pro. Known failures: sends forms that are one field short more often than
+the 4B model (13 runs against 5), fails the file upload form 3 of 3. It cannot be chosen in Settings while it is a candidate.
 
 ## Pinned candidates not in `ATLAS_MODELS`
 
