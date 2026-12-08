@@ -80,4 +80,22 @@ describe("B05 numbers are checked where they are said", () => {
     expect(facts.detail).not.toMatch(/every/i);
     expect(facts.detail).toMatch(/read it once yourself/);
   });
+  it("B05 a year about their work must come from a source sentence about the same thing", async () => {
+    const { checkStatements } = await import("../src/domain/quality");
+    const srcY = ["Their grasping paper appeared at ICRA in 2021.", "The lab moved to the new building in 2019."];
+    expect(checkStatements("I enjoyed your 2021 grasping paper at ICRA.", { aboutUser: [], sources: srcY })).toEqual({ fail: [], warn: [] });
+    expect(checkStatements("I enjoyed your 2019 grasping paper.", { aboutUser: [], sources: srcY }).warn.join(" ")).toMatch(/2019 is in the sources, but not for what this says/);
+    // About the sender: in the record passes; only in the sources warns; nowhere fails as before.
+    expect(checkStatements("I started college in 2023.", { aboutUser: ["Started college in 2023"], sources: srcY })).toEqual({ fail: [], warn: [] });
+    expect(checkStatements("I started building robots in 2019.", { aboutUser: ["Built a robot arm"], sources: srcY }).warn.join(" ")).toMatch(/2019 is in the sources, not in your record/);
+    expect(checkStatements("I started building robots in 2017.", { aboutUser: ["Built a robot arm"], sources: srcY }).fail.join(" ")).toMatch(/2017 is not in your record/);
+  });
+  it("B05 the same number in another unit warns; the same unit, or a plain count, passes", async () => {
+    const { checkStatements } = await import("../src/domain/quality");
+    const srcU = ["Their grasping method cut planning time by 40 ms on household objects.", "The grasping benchmark covered 12 datasets of household objects."];
+    expect(checkStatements("Your grasping method cut planning time by 40 ms.", { aboutUser: [], sources: srcU })).toEqual({ fail: [], warn: [] });
+    expect(checkStatements("Your grasping method cut planning time by 40%.", { aboutUser: [], sources: srcU }).warn.join(" ")).toMatch(/40 percent here, but the source has 40 ms/);
+    expect(checkStatements("Your grasping benchmark covered 12 datasets of household objects.", { aboutUser: [], sources: srcU })).toEqual({ fail: [], warn: [] });
+    expect(checkStatements("Your grasping benchmark improved household objects by 12x.", { aboutUser: [], sources: srcU }).warn.join(" ")).toMatch(/12 × here, but the source has a plain 12/);
+  });
 });

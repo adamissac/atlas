@@ -155,6 +155,22 @@ const WHEN = new RegExp([
   "\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b",
 ].join("|"), "gi");
 const numbersIn = (s: string) => (s.replace(ASK_NUMBER, " ").replace(WHEN, " ").replace(/[“"][^”"]{3,200}[”"]/g, " ").match(/\b\d+(?:[.,]\d+)?%?/g) ?? []).map((n) => n.replace(/,/g, ""));
+// B05: the unit a number is given in, so "12% better" is not passed by a source that says "12 ms". Only units that
+// change what a number means; a plain count ("12 datasets") has none.
+const UNIT: [RegExp, string][] = [[/^(%|percent\b|per cent\b|percentage points?\b)/i, "%"], [/^(x\b|×|times\b|fold\b)/i, "×"],
+  [/^(ms\b|milliseconds?\b)/i, "ms"], [/^(s\b|secs?\b|seconds?\b)/i, "s"], [/^(k\b|thousand\b)/i, "thousand"], [/^(m\b|million\b|mn\b)/i, "million"],
+  [/^(b\b|bn\b|billion\b)/i, "billion"], [/^(gb\b|gigabytes?\b)/i, "GB"], [/^(tb\b|terabytes?\b)/i, "TB"], [/^(mb\b|megabytes?\b)/i, "MB"],
+  [/^(hours?\b|hrs?\b)/i, "hours"], [/^(days?\b)/i, "days"], [/^(years?\b|yrs?\b)/i, "years"]];
+function unitsOf(n: string, sentence: string): string[] {
+  const bare = n.replace(/%$/, "").replace(".", "\\.");
+  const out: string[] = [];
+  for (const m of sentence.replace(/,/g, "").matchAll(new RegExp(`(?:^|[^0-9.])${bare}(?![0-9])(%?)\\s*-?\\s*`, "g"))) {
+    if (m[1]) { out.push("%"); continue; }
+    const rest = sentence.replace(/,/g, "").slice((m.index ?? 0) + m[0].length);
+    out.push(UNIT.find(([re]) => re.test(rest))?.[1] ?? "");
+  }
+  return out;
+}
 const hasNumber = (n: string, sources: string[]) => { const bare = n.replace(/%$/, ""); return sources.some((s) => new RegExp(`(^|[^0-9.])${bare.replace(".", "\\.")}(?![0-9])`).test(s.replace(/,/g, ""))); };
 
 export function checkStatements(text: string, o: { aboutUser: string[]; sources: string[] }): { fail: string[]; warn: string[] } {
@@ -165,16 +181,32 @@ export function checkStatements(text: string, o: { aboutUser: string[]; sources:
   // The greeting and sign-off are not claims.
   const body = lines.filter((s) => !/^(hi|hello|dear|hey|best|thanks|thank you|sincerely|regards|cheers)\b[^.!?]{0,60}[,!.]?$/i.test(s));
   const srcSentences = o.sources.flatMap((s) => sentences(s));
+  // How alike two sentences are, leaving the numbers out: the number being checked must not count as evidence for itself.
+  const alike = (a: string, b: string) => support(a.replace(/\d+(?:[.,]\d+)?/g, " "), [b.replace(/\d+(?:[.,]\d+)?/g, " ")]);
   for (const s of body) {
     const self = SELF.test(s);
     const theirs = THEIRS.test(s) && !self;
     for (const n of numbersIn(s)) {
-      if (/^(19|20)\d\d$/.test(n) && (o.sources.some((x) => x.includes(n)) || o.aboutUser.some((x) => x.includes(n)))) continue;
+      if (/^(19|20)\d\d$/.test(n)) {
+        // B05: a year. About the sender, it must be in their record; about their work, in a source sentence about the same thing.
+        if (THEIRS.test(s)) {
+          if (srcSentences.some((x) => x.includes(n) && alike(s, x) >= 0.2) || o.aboutUser.some((x) => x.includes(n))) continue;
+          if (o.sources.some((x) => x.includes(n))) { warn.push(`${clip(s)}: ${n} is in the sources, but not for what this says`); continue; }
+        } else if (o.aboutUser.some((x) => x.includes(n)) || (!self && o.sources.some((x) => x.includes(n)))) continue;
+        else if (self && o.sources.some((x) => x.includes(n))) { warn.push(`${clip(s)}: ${n} is in the sources, not in your record`); continue; }
+      }
       // A number has to be in the sender's record, or in a source sentence about the same thing: the same number
       // somewhere in a paper is not their GPA. (Quoted titles are taken out first, so "Study 2 of…" is not checked.)
       if (hasNumber(n, o.aboutUser)) continue;
       // Otherwise it has to be in a source sentence that says something like this one, not just anywhere in the sources.
-      if (srcSentences.some((x) => hasNumber(n, [x]) && support(s, [x]) >= 0.2)) continue;
+      const about = srcSentences.filter((x) => hasNumber(n, [x]) && alike(s, x) >= 0.2);
+      if (about.length) {
+        // The same number in a sentence about the same thing, but in another unit ("12%" here, "12 ms" there): a warning.
+        const mine = unitsOf(n, s)[0] ?? "";
+        const theirsUnits = [...new Set(about.flatMap((x) => unitsOf(n, x)))];
+        if (mine && !theirsUnits.includes(mine)) warn.push(`${clip(s)}: ${n.replace(/%$/, "")} ${mine === "%" ? "percent" : mine} here, but the source has ${theirsUnits.map((u) => u ? `${n.replace(/%$/, "")} ${u === "%" ? "percent" : u}` : `a plain ${n.replace(/%$/, "")}`).join(" or ")}`);
+        continue;
+      }
       if (self) fail.push(`${clip(s)}: ${n} is not in your record`);
       else warn.push(hasNumber(n, o.sources) ? `${clip(s)}: ${n} is in the sources, but not where they say this` : `${clip(s)}: ${n} is not in the sources`);
     }

@@ -87,7 +87,7 @@ describe("the tracker carries the stage", () => {
     const p = await createProject(sql, ws, user, { title: "Stage", master_prompt: "fictional" });
     const failing: Validation = { passed: false, validated_at: new Date().toISOString(), checks: [
       { name: "Subject", status: "pass", detail: "ok" }, { name: "Facts in the email", status: "fail", detail: "12 is not in your record" }, { name: "Length", status: "warn", detail: "long" }] };
-    const people = [];
+    const people: string[] = [];
     for (const [i, name] of ["Ana Fictional", "Ben Fictional", "Cy Fictional"].entries()) {
       const { contactId } = await upsertContact(sql, ws, { fullName: name, organization: "Fictional University", email: i === 2 ? undefined : `p${i}@fictional.test`, emailVerified: true } as never);
       await sql`insert into project_contacts (project_id, contact_id, status) values (${p}, ${contactId}, 'qualified')`;

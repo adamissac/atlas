@@ -250,3 +250,5 @@ Newest first. One line per change of direction or finished piece of work; say wh
   still on its way (nothing it planned runs; Ask again works), and keeps unsent text when closed. Tests 363.
 - 2026-12-08 · F09 done: a person's page lists every paper found for them. Filters stay server-side over the one
   stage model on purpose (no second copy in SQL); B20 timings cover the size.
+- 2026-12-08 · B05: years and units are checked where they are said ("40 percent here, but the source has 40 ms").
+  Author vs lab still open. Fixed a typing error in stage.test.ts. Tests 365.
