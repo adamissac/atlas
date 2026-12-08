@@ -159,14 +159,16 @@ describe("F08 an auto-reply or a bounce is not a reply", () => {
     const { listProjects } = await import("../src/domain/projects");
     const row = (await trackerRows(sql, ws, s.project)).find((r) => r.contact_id === s.contactId)!;
     const p = (await listProjects(sql, ws)).find((x) => x.id === s.project)!;
-    return { response: row.response_status, replies: p.replies };
+    return { response: row.response_status, replies: p.replies, stage: row.where.stage };
   };
 
   it("only an auto-reply: still waiting, nothing counted", async () => {
     const s = await sentFrom(accA);
     simulatedMailbox(A).receive({ from: s.to, subject: "Automatic reply: Question", body: "I am out of the office until Monday.", threadId: await threadOf(s.draftId) });
     await syncAccount(sql, ws, accA);
-    expect(await standingOf(s)).toEqual({ response: null, replies: 0 });
+    const st = await standingOf(s);
+    expect(st).toMatchObject({ response: null, replies: 0 });
+    expect(["waiting", "follow_up_due"]).toContain(st.stage); // still waiting on them (the test's email is backdated, so the follow-up may be due)
   });
 
   it("a real reply followed by an out-of-office note still reads as replied", async () => {
@@ -176,14 +178,14 @@ describe("F08 an auto-reply or a bounce is not a reply", () => {
     await new Promise((r) => setTimeout(r, 10));
     simulatedMailbox(A).receive({ from: s.to, subject: "Automatic reply: Re: Question", body: "I am away from my email until Friday.", threadId: thread });
     await syncAccount(sql, ws, accA);
-    expect(await standingOf(s)).toEqual({ response: "meeting_invitation", replies: 1 });
+    expect(await standingOf(s)).toEqual({ response: "meeting_invitation", replies: 1, stage: "replied" });
   });
 
   it("a bounce shows as bounced and is not counted as a reply", async () => {
     const s = await sentFrom(accA);
     simulatedMailbox(A).receive({ from: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)", body: `Address not found: ${s.to}`, threadId: await threadOf(s.draftId) });
     await syncAccount(sql, ws, accA);
-    expect(await standingOf(s)).toEqual({ response: "delivery_failure", replies: 0 });
+    expect(await standingOf(s)).toEqual({ response: "delivery_failure", replies: 0, stage: "bounced" });
   });
 });
 
@@ -194,6 +196,7 @@ describe("F09 one person: the email in play now, and every email with them", () 
     await scanFollowUps(sql, ws, deps);
     const row = (await trackerRows(sql, ws, s.project)).find((r) => r.contact_id === s.contactId)!;
     expect(row).toMatchObject({ open_draft_kind: "follow_up", open_draft_status: "pending_approval" });
+    expect(row.where.label).toMatch(/^Follow-up needs (your OK|fixing)$/);
     expect(row.open_draft_id).not.toBe(row.draft_id);
 
     simulatedMailbox(A).receive({ from: s.to, subject: "an unrelated note", body: "By the way, see you at the seminar." }); // outside any thread Atlas started

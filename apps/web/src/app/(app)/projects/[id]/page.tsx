@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { Download, ExternalLink } from "lucide-react";
 import * as core from "@atlas/core";
 import { answerQuestionAction, bulkResultStatusAction, introAction, deleteProjectAction, monitorAction, followUpAction, giveEmailAction, memoryAction, resultStatusAction, runControlAction, savePromptAction, updateContactNoteAction } from "@/app/actions";
@@ -37,7 +38,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const [[counts], run] = await Promise.all([
     sql`select
       (select count(*)::int from project_contacts where project_id = ${id}) as contacts,
-      (select count(*)::int from email_drafts where project_id = ${id} and status in ('pending_approval','approved')) as pending,
+      (select count(*)::int from email_drafts where project_id = ${id} and status = 'pending_approval') as pending,
+      (select count(*)::int from email_drafts where project_id = ${id} and status = 'approved') as approved,
+      (select count(*)::int from email_drafts where project_id = ${id} and status in ('failed', 'uncertain')) as stuck,
+      (select count(*)::int from project_contacts where project_id = ${id} and status not in ('discovered', 'skipped', 'do_not_contact')) as qualified,
       (select count(*)::int from project_contacts where project_id = ${id} and status = 'existing_relationship') as prior,
       (select count(*)::int from sent_messages where project_id = ${id} and source = 'atlas') as sent,
       (select count(distinct m.thread_id)::int from thread_project_links l join email_messages m on m.thread_id = l.thread_id where l.project_id = ${id} and m.direction = 'inbound'
@@ -118,9 +122,7 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
   const next: { tone: Tone; text: string; href?: string; go?: string; detail?: string } =
     !aiOk ? { tone: "warn", text: "Connect an AI before this can start", href: "/integrations", go: "Connect" }
     : drafts && !mailbox ? { tone: "warn", text: accounts.some((a) => a.status === "connected") ? "Pick the mailbox these emails go from. Atlas can research and write drafts meanwhile, but nothing can be sent" : "Gmail isn't connected. Atlas can research and write drafts, but nothing can be sent until it is", href: accounts.some((a) => a.status === "connected") ? `/projects/${p.id}?tab=instructions` : "/integrations", go: accounts.some((a) => a.status === "connected") ? "Pick" : "Connect" }
-    : counts.pending ? { tone: "accent", text: follow?.needsFixing
-        ? `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} waiting for you; ${follow.needsFixing === counts.pending ? (counts.pending === 1 ? "it needs" : "they need") : `${follow.needsFixing} ${follow.needsFixing === 1 ? "needs" : "need"}`} fixing before ${follow.needsFixing === 1 ? "it can" : "they can"} go`
-        : `${counts.pending} ${counts.pending === 1 ? "email is" : "emails are"} ready for you to read and send`, href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
+    : counts.pending + counts.approved + counts.stuck ? { tone: "accent", text: needsYou(counts, follow?.needsFixing ?? 0), href: `/projects/${p.id}?tab=results&show=review`, go: "Review" }
     : running ? { tone: "ok", text: p.current_step ? `Working. ${p.current_step}` : "Working" }
     : u?.start_when_ready && !run ? { tone: "ok", text: u.question ? "Answer the question below and Atlas starts" : "Starts by itself as soon as Atlas has read your request" }
     : p.status === "draft" ? { tone: "neutral", text: "Check what Atlas understood, then press Start" }
@@ -168,16 +170,17 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
 
       {(run || counts.contacts > 0 || counts.results > 0) && (
         <StatStrip items={(outreach
-          ? [["Ready for your OK", counts.pending, "&show=review"], ["Sent", counts.sent, "&show=waiting"], ["Replied", counts.replies, "&show=replied"], ["People found", counts.contacts, ""]]
+          ? [["Emails need you", counts.pending + counts.approved + counts.stuck, "&show=review"], ["Sent", counts.sent, "&show=sent"], ["Replied", counts.replies, "&show=replied"],
+            ["People found", counts.qualified < counts.contacts ? <>{counts.contacts}<span className="ml-1.5 text-xs font-normal text-muted">{counts.qualified} a good match</span></> : counts.contacts, ""]]
           : [[p.workflow === "opportunities" ? "Opportunities" : "Findings", counts.results, ""], ["Verified", counts.verified_results, ""],
             ...(p.workflow === "opportunities" ? [["Deadline ahead", counts.upcoming, ""], ["Applied", counts.applied, ""]] : [])]
-        ).map(([name, value, q]) => ({ label: String(name), value, href: `/projects/${p.id}?tab=results${q}` }))} />
+        ).map(([name, value, q]) => ({ label: String(name), value: value as ReactNode, href: `/projects/${p.id}?tab=results${q}` }))} />
       )}
       {outreach && counts.prior > 0 && <p className="-mt-2 text-xs text-muted">{counts.prior} {counts.prior === 1 ? "person" : "people"} you had already emailed {counts.prior === 1 ? "was" : "were"} left out of first emails.</p>}
 
       {ready.length > 0 && (
         <Card>
-          <CardHeader title="Ready for you" action={counts.pending > ready.length ? <Link href={`/projects/${p.id}?tab=results&show=review`} className="text-xs text-muted hover:text-fg">All {counts.pending}</Link> : undefined} />
+          <CardHeader title="Ready for you" action={counts.pending + counts.approved > ready.length ? <Link href={`/projects/${p.id}?tab=results&show=review`} className="text-xs text-muted hover:text-fg">All {counts.pending + counts.approved}</Link> : undefined} />
           <ul className="divide-y divide-line">
             {ready.map((d) => (
               <li key={d.id}>
@@ -263,31 +266,15 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
   );
 }
 
-/** Where one person stands, in the user's words. One function so the list, the filter and the detail agree. */
-function standing(r: core.TrackerRow): { key: string; text: string; tone: Tone } {
-  // A later email (a follow-up, or a reply to what they wrote) is the next thing to do with them, so it comes first.
-  if (r.open_draft_status) {
-    const what = r.open_draft_kind === "reply" ? "Reply" : "Follow-up";
-    if (r.open_draft_status === "pending_approval") return { key: "review", text: `${what} needs your OK`, tone: "accent" };
-    if (r.open_draft_status === "approved") return { key: "review", text: `${what} ready to send`, tone: "ok" };
-    if (r.open_draft_status === "failed") return { key: "review", text: `${what} didn't send`, tone: "warn" };
-    return { key: "review", text: r.open_draft_status === "uncertain" ? "Checking the send" : "Sending", tone: "neutral" };
-  }
-  if (r.draft_status === "pending_approval") return { key: "review", text: "Needs your OK", tone: "accent" };
-  if (r.draft_status === "approved") return { key: "review", text: "Ready to send", tone: "ok" };
-  if (r.draft_status === "failed" || r.draft_status === "uncertain") return { key: "review", text: r.draft_status === "failed" ? "Send failed" : "Checking the send", tone: "warn" };
-  if (r.response_status === "delivery_failure") return { key: "bounced", text: "Bounced: address didn't work", tone: "err" };
-  if (r.response_status === "rejection") return { key: "declined", text: "Declined", tone: "neutral" };
-  if (r.response_status && r.response_status !== "automatic_response") return { key: "replied", text: `Replied: ${label(r.response_status).toLowerCase()}`, tone: "ok" };
-  if (r.sent_date && r.follow_up_date && new Date(r.follow_up_date) <= new Date()) return { key: "followup", text: "Follow-up due", tone: "warn" };
-  if (r.sent_date) return { key: "waiting", text: "Waiting for reply", tone: "neutral" };
-  if (r.outreach_status === "existing_relationship") return { key: "skipped", text: "Already in touch", tone: "neutral" };
-  if (r.outreach_status === "qualified") return { key: "found", text: "Good match, no email yet", tone: "neutral" };
-  return { key: "skipped", text: label(r.outreach_status), tone: "neutral" };
+/** What the waiting emails need, in a few words: read and approve, fix, send, or look at a send that didn't go. */
+function needsYou(c: Counts, fixing: number) {
+  const parts = [
+    c.pending - fixing > 0 && `${c.pending - fixing} to read and approve`, fixing > 0 && `${fixing} to fix`,
+    c.approved > 0 && `${c.approved} approved, not sent yet`, c.stuck > 0 && `${c.stuck} didn't send`,
+  ].filter(Boolean);
+  const n = c.pending + c.approved + c.stuck;
+  return `${n} ${n === 1 ? "email needs" : "emails need"} you: ${parts.join(", ")}`;
 }
-const SHOW: [string, string][] = [["", "All"], ["review", "Needs your OK"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["followup", "Follow-up due"], ["declined", "Declined"], ["bounced", "Bounced"], ["skipped", "Skipped"]];
-/** Rare states get a filter only when someone is in them. */
-const RARE = new Set(["declined", "bounced"]);
 
 /** The one list for an outreach project: every person, where they stand, and (on the right) everything about the one you pick. */
 const PAGE = 100;
@@ -300,7 +287,7 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n =
   if (!all.length) return <EmptyCard e={empty} />;
   const needle = q.trim().toLowerCase();
   const rows = all
-    .filter((r) => !show || standing(r).key === show)
+    .filter((r) => core.inFilter(r.where, show))
     .filter((r) => !needle || [r.contact_name, r.institution, r.email, r.subject, r.next_action, r.notes, r.alignment].some((v) => v?.toLowerCase().includes(needle)));
   // Best match first unless asked otherwise.
   if (sort === "name") rows.sort((a, b) => a.contact_name.localeCompare(b.contact_name));
@@ -311,7 +298,9 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n =
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <Segments items={SHOW.filter(([k]) => !RARE.has(k) || k === show || all.some((r) => standing(r).key === k)).map(([k, l]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${all.filter((r) => standing(r).key === k).length}` : ""}`, active: k === show }))} />
+        <Segments items={core.STAGE_FILTERS.map(([k, l]) => [k, l, all.filter((r) => core.inFilter(r.where, k)).length] as const)
+          .filter(([k, , n]) => !k || k === show || n > 0) // a filter shows only when someone is in it
+          .map(([k, l, n]) => ({ href: href({ show: k, item: undefined }).replace(/&show=$/, ""), label: `${l}${k ? ` ${n}` : ""}`, active: k === show }))} />
         <div className="flex gap-3 pt-2 text-xs">
           <a href={`/api/projects/${id}/export?format=md`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Report</a>
           <a href={`/api/projects/${id}/export?format=xlsx`} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Download size={12} />Excel</a>
@@ -335,14 +324,14 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n =
                 <thead><tr>{["Person", "Match", "Where it stands", "Last", "Next"].map((h, i) => <th key={h} className={cn(th, (i === 1 || i >= 3) && wideOnly, i >= 3 && picked && "lg:hidden")}>{h}</th>)}</tr></thead>
                 <tbody>
                   {shown.map((r) => {
-                    const st = standing(r);
+                    const st = r.where;
                     return (
                       <tr key={r.contact_id} className={cn("hover:bg-panel-2", r.contact_id === item && "bg-panel-2")}>
                         <td className={td}><Link href={href({ item: r.contact_id })} className="font-medium hover:text-accent">{r.contact_name}</Link><div className="text-xs text-muted">{r.institution ?? ""}</div></td>
                         <td className={`${td} ${wideOnly} tabular-nums`}>{r.alignment_score === null ? "–" : Math.round(Number(r.alignment_score))}</td>
-                        <td className={td}><Badge tone={st.tone}>{st.text}</Badge></td>
+                        <td className={td}><Badge tone={st.tone}>{st.label}</Badge></td>
                         <td className={cn(td, wideOnly, picked && "lg:hidden", "text-xs text-muted")}>{r.sent_date ? `Sent ${date(r.sent_date)}` : ago(r.updated_at)}</td>
-                        <td className={cn(td, wideOnly, picked && "lg:hidden", "max-w-56 text-xs text-muted")}><span className="line-clamp-2">{r.next_action ?? "–"}</span></td>
+                        <td className={cn(td, wideOnly, picked && "lg:hidden", "max-w-56 text-xs text-muted")}><span className="line-clamp-2">{st.next ?? r.next_action ?? "–"}</span></td>
                       </tr>
                     );
                   })}
@@ -365,7 +354,7 @@ async function PeopleAndEmails({ ws, id, item, show = "", q = "", sort = "", n =
 /** Everything about one person in this project: why them, the email, the conversation, your notes. Nothing here is a copy. */
 async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.TrackerRow }) {
   const claims = await core.db()`select id, claim, source_url, verification_status from research_claims where project_id = ${id} and contact_id = ${r.contact_id} and workspace_id = ${ws} order by retrieved_at limit 12`;
-  const st = standing(r);
+  const st = r.where;
   // Someone the owner already knows who is linked to this person: one line, only when there is one, and not again once asked.
   const [intro] = await core.db()`select d.id, c.full_name from email_drafts d join draft_versions v on v.draft_id = d.id and v.version = d.current_version left join contacts c on c.id = d.contact_id
     where d.workspace_id = ${ws} and d.project_id = ${id} and d.kind = 'intro' and d.status not in ('rejected', 'superseded', 'failed') and v.body_text ilike ${"%" + r.contact_name + "%"} order by d.created_at desc limit 1`;
@@ -379,8 +368,9 @@ async function PersonDetail({ ws, id, r }: { ws: string; id: string; r: core.Tra
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title={r.contact_name} sub={[r.role, r.department, r.institution].filter(Boolean).join(" · ")} action={<Badge tone={st.tone}>{st.text}</Badge>} />
+        <CardHeader title={r.contact_name} sub={[r.role, r.department, r.institution].filter(Boolean).join(" · ")} action={<Badge tone={st.tone}>{st.label}</Badge>} />
         <div className="space-y-3 p-4 text-[13px]">
+          {(st.reason || st.next) && <p className="text-xs"><span className="text-muted">{st.reason}{st.reason && st.next ? ". " : ""}</span>{st.next && <span className="font-medium">{st.next}.</span>}</p>}
           <div className="text-xs text-muted">{r.email ?? "No email found"}{r.email && (!r.email_verified ? " · not confirmed" : r.email_source ? " · found on an official page" : " · given by you")} · <Link href={`/contacts?contact=${r.contact_id}`} className="underline hover:text-fg">Full record</Link></div>
           {!r.email && (
             <ActionForm action={giveEmailAction} hidden={{ projectId: id, contactId: r.contact_id }} className="flex flex-wrap items-center gap-2">

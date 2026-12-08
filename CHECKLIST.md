@@ -181,4 +181,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Web searches never carry the owner's documents, past emails or never-mention list; an email records the sources it actually uses | Done | `provenance.test.ts`; goal-loop search-safety test |
 | Someone already emailed is caught when found and costs no research | Done | goal-loop test (no page fetch, no draft). Two-stage research not done (needs a real-model run) |
 | Numbers in an email checked where they are said; the passing check says what it checked | Part | `provenance.test.ts`. Units, dates, author vs lab: not yet |
+| ChatGPT-plan research: Codex model list adjusted only when it has the expected shape; `ATLAS_CODEX_CATALOG=shipped` turns it off; a run that can't search says why | Part | `review.test.ts`. Not checked against a real plan sign-in (needs the Mac) |
+| Each person in a project has one stage (ready, needs fixing, approved, waiting, follow-up due, replied, declined, bounced, no published address…), with why and what's next; list, filters, counts, exports and Ask Atlas agree | Done | `stage.test.ts`, `followups.test.ts`; e2e |
+| The live site runs the newest code on a current database, with the Mac worker on the same version | Yes (Dec 8) | Read-only: Vercel deployment `e2d330e`, `/api/health` (schema 0025, worker current). The connector's Supabase copy is at 0011; see B21 |
 | Email quality eval with a blind rating sheet | Part | `pnpm eval:email`; not run with a real model; not rated by the owner |

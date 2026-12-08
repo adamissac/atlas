@@ -27,6 +27,7 @@ export * from "./domain/prompt";
 export * from "./domain/stats";
 export * from "./domain/freshness";
 export * from "./domain/tracker";
+export * from "./domain/stage";
 export * from "./email/types";
 export * from "./email/mime";
 export * from "./email/gmail";
