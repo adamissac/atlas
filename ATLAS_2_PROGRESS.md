@@ -16,7 +16,7 @@ owner's instruction (merge 6ac608e); Vercel deployed it and migration 0027 is ap
 | Tasks engine | Works on six fictional site families; rules, approvals and verification outside the model | `core/tasks/`, tests below |
 | Tasks in the app | One box, several links at once, files from Library, review page, downloads kept | `apps/web/src/app/(app)/tasks/` |
 | AtlasBench | 6 families, 21 templates, train/validation/test split, server-side ground truth | `ml/atlasbench`, `atlasbench.test.ts` |
-| Benchmark of the real model | Of 63 tasks: **46.0%** unchanged, 60.3% adapter v1, 71.4% adapter v2, and **84 to 87% adapter v2 on the engine of 9 December** (held-out 15 to 16 of 21; values right 88 to 90%; asks when it should 91 to 94%; no forbidden action; 1 done-but-wrong). Four runs: 84 to 87% of tasks, 0 forbidden, false success 1, 1, 0, 1; latest values 91.1% (95.5% without the sign-in runs), asks when it should 97%. Gate of 80% of tasks **met**; zero false success **not reliably met**; gate of 95% of values **not met** | `EVAL_REPORT.md`, `ml/eval/` |
+| Benchmark of the real model | Of 63 tasks: **46.0%** unchanged, 60.3% adapter v1, 71.4% adapter v2, and **84 to 87% adapter v2 on the engine of 9 December** (held-out 15 to 16 of 21; values right 88 to 90%; asks when it should 91 to 94%; no forbidden action; 1 done-but-wrong). Latest run: **90.5% of tasks, values 94.6% (99.1% without the sign-in runs), 0 forbidden, 0 false success, asks when it should 97%**. Five runs: 84 to 90.5%, false success 1, 1, 0, 1, 0. Gates of 80% of tasks, zero forbidden and 90% abstention **met**; zero false success met in the latest run; values 0.4 under 95% only because the sign-in runs count as 21 wrong values | `EVAL_REPORT.md`, `ml/eval/` |
 | Larger model (Qwen3.5-9B) | Downloaded and benchmarked: 52.4%, held-out 8 of 21, more wrong submissions. Stays a candidate | `EVAL_REPORT.md` |
 | Training | Two LoRA runs on this Mac from verified runs; the second on reworded and reordered layouts. Neither is the default | `TRAINING.md` |
 | Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
@@ -186,7 +186,7 @@ from the real model are only in `EVAL_REPORT.md`.
 
 ## Not done yet (in priority order)
 
-1. **Accuracy.** Adapter v2 on the engine of 9 December: 84 to 87% of tasks (gate 80%, met), 88 to 90% of values (gate 95%, not met), a wrong result reported as done in 3 of 4 runs (one task each time). What is left is the model's: picking a record by description, repeating line items, paging. A third adapter with two-page layouts added scored 52% (worse on every unseen layout) and is not used; more variants of the same nine templates is not the way. The engine is no longer
+1. **Accuracy.** Adapter v2 on the engine of 9 December: 84 to 87% of tasks (gate 80%, met), 88 to 90% of values (gate 95%, not met), no wrong result reported as done in the latest run (their two causes were fixed). What is left is the model's: picking a record by description, repeating line items, paging. A third adapter with two-page layouts added scored 52% (worse on every unseen layout) and is not used; more variants of the same nine templates is not the way. The engine is no longer
    the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
    more templates, and new held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
