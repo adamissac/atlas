@@ -312,3 +312,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-09: a file link whose list row does not match what the owner gave is refused. Latest benchmark of adapter v2: 85.7% of tasks, 0 false success, 0 forbidden action, values 88.3% (gate 95% not met).
 - 2026-12-09: Atlas asks the owner when a model offers the same wrong value twice; an owner's "I don't know" is never typed. Latest benchmark: 84.1% of tasks, values 91.1% (95.5% without sign-in runs), 1 false success, 0 forbidden.
 - 2026-12-09: dates go in the format a field's label states; self-written text with an unused owner value becomes a question. Latest benchmark: 90.5% of tasks, values 94.6% (99.1% without sign-in runs), 0 false success, 0 forbidden.
+- 2026-12-09: on a list of files Atlas looks for the row itself (pages when nothing matches). Latest benchmark: 92.1% of tasks, values 91.8%, 0 false success, 0 forbidden.

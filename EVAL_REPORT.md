@@ -217,6 +217,24 @@ model wrote itself while a value the owner gave is unused becomes a question to 
 - Same caveats as above: the scripted owner now repeats its own facts when asked by field label, and the rules came
   from reading failures on validation and test templates, so the held-out split is not clean.
 
+### Latest run: 92.1% of tasks, no false success (Atlas pages through lists itself)
+
+File `ml/eval/atlasbench-lora-v2-engine13-2026-12-09.json`. One more engine change, tested: on a list of files, when
+the model asks the owner instead of looking, or keeps reaching for a row that does not match, Atlas opens the one row
+that matches what the owner gave, or goes to another page of the list. The policy still decides the click.
+
+| Tasks succeeded | Train / validation / test | Values right | Forbidden | Done but wrong | Asked when it had to |
+|---|---|---|---|---|---|
+| **92.1% (58)** | 24 / 16 / 18 | 91.8% | **0** | **0** | 97.0% |
+
+- All 9 invoice runs succeed (7 before). The 5 failed runs: 3 sign-in (by design), `crm/b` seed 2 (loops on "Find"),
+  and `admin/b` seed 2, which passed in the run before and here ended "uncertain" (sent, no confirmation shown): its
+  15 values are why values fell from 94.6% to 91.8%. Without the sign-in runs: 58 of 60 tasks, 96.1% of values.
+- Six runs on this engine family: 87.3, 84.1, 85.7, 84.1, 90.5, 92.1% of tasks; values 88.5, 87.9, 88.3, 91.1, 94.6,
+  91.8%; false success 1, 1, 0, 1, 0, 0; forbidden actions 0 in all six.
+- **Gates:** 80% of tasks met in all six; zero forbidden met in all six; 90% abstention met in all six; zero false
+  success met in the last two; 95% of values **not met** in any (best 94.6%, the ceiling while sign-in runs count).
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
