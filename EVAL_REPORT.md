@@ -461,3 +461,10 @@ Do not submit it". Adapter v2, the 9 December engine. Result file: `ml/eval/real
 
 This is one run on one simple form with no sign-in. It shows the engine works outside its own test sites; it is not a
 measure of real-website accuracy. Nothing has been tried on a site with an account, a multi-page flow or bot protection.
+
+## Benchmark after the list-value fix (9 December)
+
+Adapter v2, 63 runs, engine with the list-value fix: 95.2% of tasks, 95.5% of values, 0 forbidden actions, 0 false
+successes, 100% abstention. The only runs not completed are the 3 sign-in runs, which stop for the owner by design.
+File: `ml/eval/atlasbench-lora-v2-engine17-2026-12-09.json`. This is the third run with these exact figures; the
+93.7% run between them lost one task to a page that did not load.
