@@ -428,6 +428,26 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect((await row(id)).status_reason).toMatch(/Downloaded right\.pdf/);
   }, 60_000);
 
+  it("the request names a field and gives no value: before the save Atlas asks the owner and enters the answer", async () => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<form method="post"><label>Stage <input name="s" value="On hold"></label><label>Telephone <input name="p" value="(555) 555-0100"></label><button>Save changes</button></form>`); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: "Set the stage to Lead. Also update the phone number.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: [{ key: "stage", label: "Stage", value: "Lead", source: "test" }], budget: { maxSteps: 8, maxMinutes: 1 } });
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    let asked = "";
+    const owner = setInterval(async () => {
+      const [t] = await sql`select status, status_reason from tasks where id = ${id}`;
+      if (t?.status === "waiting_for_input") { if (!asked) { asked = t.status_reason; await answerTask(sql, workspace_id, id, "(555) 555-0199"); } else await sql`update tasks set control = 'cancel' where id = ${id}`; }
+      const [ap] = await sql<{ id: string }[]>`select id from task_approvals where task_id = ${id} and status = 'pending'`;
+      if (ap) await sql`update tasks set control = 'cancel' where id = ${id}`;
+    }, 150);
+    await runTask(sql, task, { model: scripted((f) => [{ action: "fill", ref: f(/Stage/), text: "Lead" }, ...Array.from({ length: 6 }, () => ({ action: "click" as const, ref: f(/Save changes/) }))]), pollMs: 100 });
+    clearInterval(owner);
+    srv.close();
+    expect(asked).toMatch(/mentions "Telephone" but gives no new value/);
+    expect((await sql`select receipt from task_steps where task_id = ${id} and model like 'Atlas (the owner%'`)[0].receipt).toMatchObject({ ok: true, valueAfter: "(555) 555-0199" });
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;

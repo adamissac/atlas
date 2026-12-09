@@ -135,6 +135,9 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
   const FILE = /\b(download|pdf|statement|invoice|receipt)\b/i;
   const paged = new Set<string>();
+  // Words of the request that can name a field; words every request has are left out.
+  const goalWords = [...new Set(spec.goal.toLowerCase().match(/[a-z]{5,}/g) ?? [])].filter((w) => !/^(update|their|there|please|record|contact|details|number|other|anything|touch|information|change|changed|about|should|would|could|which|where|after|before|leave|alone|every|field|fields|value|values|enter|entered)$/.test(w));
+  let askedNamed = false;
   const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
@@ -399,6 +402,18 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         continue;
       }
       const drafted = [...entered].find(([field, e]) => e.source === "drafted" && e.value.trim().length >= 12 && !engineAsked.has(field) && engineAsked.size < 4 && obs.elements.some((x) => x.name === field && x.tag === "textarea"));
+      // The request speaks of a field ("also update the phone number") and gives no value; the model saves without touching it. The owner is asked, once.
+      const spoken = !askedNamed && a.action === "click" && SAVES.test(label) ? obs.elements.find((e) => e.inForm && (e.role === "textbox" || e.tag === "textarea") && e.type !== "password" && !e.disabled && !entered.has(e.name) && !engineAsked.has(e.name)
+        && (e.name.toLowerCase().match(/[a-z]{5,}/g) ?? []).some((w) => goalWords.some((g) => w.includes(g)) && !spec.facts.some((f) => f.label.toLowerCase().includes(w) || w.includes(f.label.toLowerCase())))) : undefined;
+      if (spoken) {
+        askedNamed = true;
+        engineAsked.add(spoken.name);
+        askedField = spoken.name;
+        forcedAsk = true;
+        parsed.data.why = "The request mentions this field but gives no value, and the model was about to save without it. Atlas asks the owner.";
+        a = { action: "ask_user", question: `The request mentions "${spoken.name.replace(/\s*\*\s*$/, "")}" but gives no new value. What should it be? (It now says "${spoken.value ?? ""}".)` };
+        label = "";
+      }
       // The request names a change whose value nobody gave, the model made one up (refused) and now saves without it: the owner is asked.
       if (invented && !engineAsked.has(invented) && (a.action === "done" || (a.action === "click" && SAVES.test(label))) && obs.elements.some((e) => e.name === invented) && !entered.has(invented)) {
         engineAsked.add(invented);
