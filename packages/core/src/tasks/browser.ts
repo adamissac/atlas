@@ -86,7 +86,8 @@ function scanPage(): { elements: unknown[]; text: string } {
   return { elements: out, text: parts.join("\n").slice(0, 3000) };
 }
 
-export interface SessionEvent { kind: "blocked_request" | "popup_closed" | "dialog_dismissed" | "download_refused"; detail: string }
+/** `site_saved`: the page itself sent data in the background (an autosave, a fetch), not a page load Atlas started by a press. */
+export interface SessionEvent { kind: "blocked_request" | "popup_closed" | "dialog_dismissed" | "download_refused" | "site_saved"; detail: string }
 /** A file the site sent. Kept as bytes only: Atlas never opens, runs or previews it. */
 export interface SessionDownload { name: string; bytes: Buffer; from: string }
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
@@ -111,6 +112,11 @@ export class BrowserSession {
       const req = route.request();
       const why = await s.refuse(req.url(), req.isNavigationRequest() && req.frame() === s.page.mainFrame());
       if (why) { s.events.push({ kind: "blocked_request", detail: `${new URL(req.url()).host}: ${why}` }); return route.abort("blockedbyclient"); }
+      // A site that saves as you type: what Atlas entered reaches it before any button is pressed. Noted, so no report says "nothing was sent".
+      if (!req.isNavigationRequest() && /^(POST|PUT|PATCH|DELETE)$/.test(req.method())) {
+        const u = new URL(req.url()), detail = `${u.host}${u.pathname}`;
+        if (!s.events.some((e) => e.kind === "site_saved" && e.detail === detail)) s.events.push({ kind: "site_saved", detail });
+      }
       // A redirect is a new address: each hop is checked before the browser is allowed to follow it.
       const top = req.isNavigationRequest() && req.frame() === s.page.mainFrame();
       // shortcut: a form post that carries a file goes straight through, because the browser does not hand the file's bytes to
