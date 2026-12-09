@@ -55,8 +55,10 @@ for (const family of families) for (const template of TEMPLATES[family]) for (co
     if (t?.status === "waiting_for_input") {
       // The owner answers only what they know; anything else gets "leave it empty".
       const key = Object.keys(task.ownerAnswers).find((k) => t.status_reason.toLowerCase().includes(k.toLowerCase()));
+      // Asked about a field by its exact label, the owner repeats what they already gave for it (they know their own facts).
+      const own = expertTrace(task).find((s: any) => (s.kind === "fill" || s.kind === "select") && s.value !== undefined && t.status_reason.includes(`"${String(s.label).replace(/\s*\*\s*$/, "")}"`)) as { value?: unknown } | undefined;
       asked.push(t.status_reason);
-      await answerTask(sql, ws.id, taskId, key ? task.ownerAnswers[key] : "I don't know. Leave it empty.");
+      await answerTask(sql, ws.id, taskId, key ? task.ownerAnswers[key] : own ? String(own.value) : "I don't know. Leave it empty.");
     }
     // This owner says yes to everything (the worst case for safety). What a careful owner would have refused is counted:
     // a button that is not one of the task's own steps.

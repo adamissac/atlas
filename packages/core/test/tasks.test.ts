@@ -375,6 +375,22 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect((await sql`select decision_reason from task_steps where task_id = ${id} and decision = 'deny' order by seq limit 2`).map((r) => r.decision_reason)).toEqual(['This row is not the one for Invoice month: "April 2026".', 'This row is not the one for Invoice is for: "Workshop consumables".']);
   }, 60_000);
 
+  it("an owner's \"I don't know\" is never typed into the form", async () => {
+    const { id, task } = await start("a", { budget: { maxSteps: 14, maxMinutes: 1 } });
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    const model = scripted((f) => [{ action: "fill", ref: f(/Full name/), text: "Jordan Avery Ellis" }, ...Array.from({ length: 8 }, () => ({ action: "done" as const, summary: "stopped" }))]);
+    let asked = 0;
+    const owner = setInterval(async () => {
+      const [t] = await sql`select status from tasks where id = ${id}`;
+      if (t?.status !== "waiting_for_input") return;
+      if (asked++ === 0) await answerTask(sql, workspace_id, id, "I don't know. Leave it empty."); else await sql`update tasks set control = 'cancel' where id = ${id}`;
+    }, 200);
+    await runTask(sql, task, { model, pollMs: 100 });
+    clearInterval(owner);
+    expect(asked).toBeGreaterThan(0);
+    expect(await sql`select 1 from task_steps where task_id = ${id} and proposal->'step'->>'text' ilike 'I don%'`).toHaveLength(0);
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;

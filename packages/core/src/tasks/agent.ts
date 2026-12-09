@@ -127,7 +127,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const seen = new Map<string, number>();
   const engineAsked = new Set<string>(), answers = new Map<string, string>();
   let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = 0, forcedAsk = false, corrections = 0;
-  let toldUnused = false, toldDraft = false, wentOn = false, invented = "";
+  let toldUnused = false, toldDraft = false, wentOn = false, invented = "", reused = "";
   const ids = (t: string): string[] => t.match(/\b[A-Z]{2,}-\d[\w-]*\b/g) ?? [];
   const wantIds = ids(spec.goal);
   const MONTH = /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}\b/;
@@ -404,7 +404,15 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       }
       const k = loopKey(a, obs);
       seen.set(k, (seen.get(k) ?? 0) + 1);
-      if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas kept trying the same thing ("${a.action} ${label}") without the page changing.`);
+      // The same refused value for the same field a second time: the model cannot tell what the field wants, so the owner is asked (once per field).
+      if (seen.get(k) === 2 && a.action === "fill" && reused === label && !engineAsked.has(label) && engineAsked.size < 4) {
+        engineAsked.add(label);
+        askedField = label;
+        forcedAsk = true;
+        parsed.data.why = "The model keeps offering a value that belongs to another field. Atlas asks the owner.";
+        a = { action: "ask_user", question: `What should go in "${label.replace(/\s*\*\s*$/, "")}"?` };
+      }
+      if (seen.get(k)! >= 3 && a.action !== "ask_user") return await conclude("blocked", `Atlas kept trying the same thing ("${a.action} ${label}") without the page changing.`);
 
       let d = decide(a, obs, spec, { hosted: config.isHosted });
       if (d.decision === "deny" && a.action === "fill" && /is not one of the owner's facts/.test(d.reason)) invented = label;
@@ -416,7 +424,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
         const other = [...entered].find(([field, e]) => field !== label && e.value.trim().toLowerCase() === a.text.trim().toLowerCase() && e.source !== "drafted"
           && !/\b(confirm|again|repeat|re-?enter|verify)\b/i.test(`${label} ${field}`) && ![...words(label)].some((w) => words(field).has(w)));
-        if (other) d = { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is already the answer to "${other[0]}". If "${label}" needs something else, ask the owner; if it is optional, leave it empty.` };
+        if (other) reused = label;
+        if (other) d = { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is already the answer to "${other[0]}". If "${label}" needs something else, ${unused.length ? `it may be one of the FACTS entered nowhere yet (${unused.slice(0, 6).map((f) => `${f.label}: ${JSON.stringify(f.value.slice(0, 80))}`).join("; ")}); if none fits, ask the owner` : "ask the owner"}; if it is optional, leave it empty.` };
       }
       if (d.decision === "deny") {
         await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "deny", reason: d.reason, ai });
@@ -450,9 +459,12 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           });
           if (w === "cancel") return await finish(sql, task, "cancelled", "You cancelled this task.", undefined, seq);
           if (w === "timeout" || w === "lost") return await conclude("partial", `Atlas needs an answer from you: ${d.reason}`, { question: d.reason });
-          spec.facts.push({ key: `answer_${spec.facts.length + 1}`, label: d.reason, value: w, source: "owner (answered in this task)" });
+          // "I don't know" is an answer to the question, never a value: it is not a fact and is typed nowhere.
+          const known = !/^(i don'?t know|leave it|skip|none|n\/a)\b/i.test(w.trim());
+          if (known) spec.facts.push({ key: `answer_${spec.facts.length + 1}`, label: d.reason, value: w, source: "owner (answered in this task)" });
+          else history.push(`The owner does not know the answer to "${d.reason}". Do not type their reply anywhere; leave that field empty unless FACTS has its value.`);
           if (a.action === "ask_user") answers.set(a.question, w);
-          if (askedField && !/^(i don'?t know|leave it|skip|none|n\/a)\b/i.test(w.trim())) {
+          if (askedField && known) {
             const field = askedField, value = w.trim();
             next = (o) => {
               const same = (x: string) => x.trim().toLowerCase() === value.toLowerCase();
