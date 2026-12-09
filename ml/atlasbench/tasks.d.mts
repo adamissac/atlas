@@ -1,7 +1,7 @@
 import type { BenchState, SessionState } from "./server.mjs";
 
 export type Family = "jobs" | "vendor" | "invoices" | "crm" | "grant" | "admin";
-export type Split = "train" | "validation" | "test";
+export type Split = "train" | "validation" | "test" | "unseen";
 export type Difficulty = "easy" | "medium" | "hard";
 export type FinalState = "submitted" | "prepared" | "downloaded" | "updated";
 
