@@ -343,7 +343,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       // Two slips a weak model makes on forms with several pages, each named once (the model decides again):
       // saving or stopping while values the owner gave are entered nowhere and the form goes on, and going on past the
       // draft button when everything is entered and the request says not to send.
-      const unused = spec.facts.filter((f) => f.value.trim() && !used.has(`key:${f.key}`) && ![...used].some((u) => u.includes(f.value.trim().toLowerCase())));
+      const unused = spec.facts.filter((f) => f.value.trim() && !used.has(`key:${f.key}`) && !f.value.trim().toLowerCase().split(/\s*(?:[,;&]|\band\b)\s*/).filter(Boolean).every((part) => [...used].some((u) => u.includes(part))));
       const button = (re: RegExp) => obs.elements.find((e) => e.role === "button" && !e.disabled && re.test(e.name));
       const onward = button(/\b(continue|next)\b/i), draft = button(/\b(save|draft)\b/i);
       if (!toldUnused && unused.length && onward && (a.action === "done" || (a.action === "click" && /\b(save|draft)\b/i.test(label)))) {

@@ -330,6 +330,19 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(bench.state.submissions).toHaveLength(0);
   }, 60_000);
 
+  it("a list value ticked as separate boxes counts as entered: no 'Not entered yet' for it", async () => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<form><fieldset><legend>Toppings</legend><label><input type="checkbox" name="t" value="o"> Onion</label><label><input type="checkbox" name="t" value="m"> Mushroom</label></fieldset><button type="button">Save</button></form>`); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: "Tick my toppings and save.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: [{ key: "toppings", label: "Toppings", value: "Onion and Mushroom", source: "test" }], budget: { maxSteps: 6, maxMinutes: 1 } });
+    const stop = owner(id, true);
+    await runTask(sql, task, { model: scripted((f) => [{ action: "check", ref: f(/Onion/), checked: true }, { action: "check", ref: f(/Mushroom/), checked: true }, { action: "click", ref: f(/Save/) }, ...Array.from({ length: 4 }, () => ({ action: "done" as const, summary: "stopped" }))]), pollMs: 100 });
+    stop();
+    srv.close();
+    const steps = await sql`select decision_reason from task_steps where task_id = ${id}`;
+    expect(steps.some((s) => /Not entered yet/.test(s.decision_reason ?? ""))).toBe(false);
+  }, 60_000);
+
   it("saving while a given value is entered nowhere and the form goes on: named once, then Atlas opens the next page itself", async () => {
     const { createServer } = await import("node:http");
     const srv = createServer((req, res) => {
