@@ -23,6 +23,7 @@
     "tasks:slice": "cd packages/core && node --import tsx ../../scripts/task-slice.mts",
     "tasks:eval": "cd packages/core && node --import tsx ../../scripts/eval-tasks.mts",
     "tasks:dataset": "cd packages/core && node --import tsx ../../ml/train/build-dataset.mts",
+    "tasks:rollouts": "cd packages/core && node --import tsx ../../ml/train/rollouts.mts",
     "models": "services/inference/start.sh"
   },
   "engines": {

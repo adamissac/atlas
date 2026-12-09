@@ -12,10 +12,11 @@ ITERS="${1:-600}"
 NAME="${ATLAS_ADAPTER_NAME:-atlas-fast-tasks-lora-$(date +%Y%m%d)}"
 REV=32f3e8ecf65426fc3306969496342d504bfa13f3
 MODEL="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--mlx-community--Qwen3.5-4B-MLX-4bit/snapshots/$REV"
-[ -f data/train.jsonl ] || { echo "No data. Run: pnpm tasks:dataset"; exit 1; }
+DATA="${ATLAS_TRAIN_DATA:-data}"
+[ -f "$DATA/train.jsonl" ] || { echo "No data. Run: pnpm tasks:dataset"; exit 1; }
 mkdir -p "adapters/$NAME"
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 ../../services/inference/.venv/bin/python -m mlx_vlm.train \
-  --model "$MODEL" --data data --train-type lora --lora-rank 8 --lora-alpha 16 \
+  --model "$MODEL" --data "$DATA" --train-type lora --lora-rank 8 --lora-alpha 16 \
   --iters "$ITERS" --batch-size 1 --gradient-accumulation-steps 4 --learning-rate 1e-4 --lr-schedule cosine_decay --warmup-steps 20 \
   --max-seq-length 2048 --train-on-completions --grad-checkpoint --seed 7 \
   --steps-per-report 20 --steps-per-eval 100 --val-batches 40 --steps-per-save 200 --max-memory-gb 14 \
