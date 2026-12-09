@@ -66,7 +66,8 @@ Same method, 1,200 examples from 338 verified runs that include reworded and reo
 Same benchmark: 71.4% succeeded, held-out templates 12 of 21, 81.0% of values right, no forbidden action in 63 runs.
 On the engine of 9 December (no retraining): 84.1 to 87.3% succeeded, held-out 15 to 16 of 21, 88 to 90% of values right,
 no forbidden action, one wrong download reported as done (`EVAL_REPORT.md`).
-Latest run on that engine: 90.5% succeeded, 94.6% of values (99.1% without the sign-in runs), no forbidden action, none done-but-wrong.
+Latest run (engine of 9 December, late): 95.2% succeeded, 95.5% of values, no forbidden action, none done-but-wrong, asked whenever it had to.
+One run, on fictional sites the engine's rules were tuned against; not a claim about real websites.
 Known failures: saves a draft before the last page is filled (`vendor/c`), and it pressed "Submit" where the request
 said draft only until a rule outside the model refused that.
 
