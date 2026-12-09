@@ -195,7 +195,9 @@ from the real model are only in `EVAL_REPORT.md`.
 5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
    approved budget. Today Tasks run only on the owner's Mac.
 6. **Tenants.** Atlas is single-owner.
-7. **Any real website.**
+7. **Real websites beyond one practice form.** One prepare-only run on httpbin.org's public practice form worked on 9 December
+   (8 of 8 values, nothing submitted; `pnpm tasks:real`, `EVAL_REPORT.md`). No site with an account, several pages or bot
+   protection has been tried, and no real submission has been made.
 
 ## Decisions
 

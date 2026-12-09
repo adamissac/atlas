@@ -1,0 +1,78 @@
+{
+ "site": "https://httpbin.org/forms/post",
+ "date": "2026-12-09T11:57:04.687Z",
+ "model": "atlas-fast (mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec) · hybrid",
+ "status": "prepared",
+ "reason": "Everything Atlas entered is on the page as intended. Nothing was submitted.",
+ "steps": 14,
+ "seconds": 18,
+ "asked": [],
+ "approvalsAskedAndRefused": [],
+ "result": {
+  "blocked": [],
+  "summary": "The goal is reached: prepared.",
+  "submitted": false,
+  "verification": {
+   "notes": [],
+   "checks": [
+    {
+     "ok": true,
+     "field": "Customer name:",
+     "actual": "Jordan Avery Ellis",
+     "source": "name",
+     "expected": "Jordan Avery Ellis"
+    },
+    {
+     "ok": true,
+     "field": "Telephone:",
+     "actual": "555-0142",
+     "source": "phone",
+     "expected": "555-0142"
+    },
+    {
+     "ok": true,
+     "field": "E-mail address:",
+     "actual": "jordan.ellis@example.com",
+     "source": "email",
+     "expected": "jordan.ellis@example.com"
+    },
+    {
+     "ok": true,
+     "field": "Pizza Size: Medium",
+     "actual": "true",
+     "source": "drafted",
+     "expected": "true"
+    },
+    {
+     "ok": true,
+     "field": "Pizza Toppings: Onion",
+     "actual": "true",
+     "source": "drafted",
+     "expected": "true"
+    },
+    {
+     "ok": true,
+     "field": "Pizza Toppings: Mushroom",
+     "actual": "true",
+     "source": "drafted",
+     "expected": "true"
+    },
+    {
+     "ok": true,
+     "field": "Preferred delivery time:",
+     "actual": "18:30",
+     "source": "time",
+     "expected": "18:30"
+    },
+    {
+     "ok": true,
+     "field": "Delivery instructions:",
+     "actual": "Leave at the front desk.",
+     "source": "notes",
+     "expected": "Leave at the front desk."
+    }
+   ],
+   "outcome": "verified"
+  }
+ }
+}

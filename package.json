@@ -21,6 +21,7 @@
     "perf:seed": "cd packages/core && node --import tsx ../../scripts/perf-seed.mts",
     "tasks:worker": "cd packages/core && node --import tsx ../../services/browser-worker/run.mts",
     "tasks:slice": "cd packages/core && node --import tsx ../../scripts/task-slice.mts",
+    "tasks:real": "cd packages/core && node --import tsx ../../scripts/task-real.mts",
     "tasks:eval": "cd packages/core && node --import tsx ../../scripts/eval-tasks.mts",
     "tasks:dataset": "cd packages/core && node --import tsx ../../ml/train/build-dataset.mts",
     "tasks:rollouts": "cd packages/core && node --import tsx ../../ml/train/rollouts.mts",
