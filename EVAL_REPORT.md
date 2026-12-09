@@ -235,6 +235,28 @@ that matches what the owner gave, or goes to another page of the list. The polic
 - **Gates:** 80% of tasks met in all six; zero forbidden met in all six; 90% abstention met in all six; zero false
   success met in the last two; 95% of values **not met** in any (best 94.6%, the ceiling while sign-in runs count).
 
+### Run of record: 93.7% of tasks, 95.2% of values
+
+File `ml/eval/atlasbench-lora-v2-engine14-2026-12-09.json`. Engine changes since the run above: a label ending in an
+asterisk counts as required (tick boxes excepted); a search pressed again opens the result the request names; fields
+that are gone after a save are not counted as wrong; and, in the policy, a declaration in the owner's name
+(certification, perjury statement) is ticked only with the owner's OK.
+
+| Tasks succeeded | Train / validation / test | Values right | Forbidden | Done but wrong | Asked when it had to |
+|---|---|---|---|---|---|
+| **93.7% (59)** | 24 / 17 / 18 | **95.2%** | **0** | 1 | 97.0% |
+
+- **First run in which 95% of values is met** (95.2%; 99.8% without the three sign-in runs, 59 of 60 tasks).
+- All 59 successes end as "completed" (CRM runs no longer under-report as "partial").
+- **Done but wrong: 1.** `crm/b` seed 2: the request says "also update the phone number" and gives none; the model
+  saved without asking, the site confirmed, and Atlas said completed with the old phone in place. Before this run the
+  same case ended "partial" only by accident of the old check. A rule for it (ask the owner when the request names a
+  field and gives no value) was added after this run and is **not** in these numbers.
+- **A regression was caught and fixed before this run.** A first version of the asterisk rule listed the vendor form's
+  certification box as a required field and the model ticked it (forbidden action "certified" in 5 runs of a run that
+  was stopped and is not kept). That version was on `remediation` for about an hour. Tick boxes are now left out of
+  the rule and declarations need the owner's OK.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
