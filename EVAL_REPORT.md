@@ -180,6 +180,23 @@ its list row does not match what the owner gave (another description, another mo
 - The 9 failed runs: 3 sign-in (by design), 3 invoices (the right one is on another page and the model does not page),
   `crm/b` seed 2, `admin/b` twice. All end as waiting, blocked or prepared; none claims success.
 
+### Run after the owner-ask fix (the benchmark's owner changed here)
+
+File `ml/eval/atlasbench-lora-v2-engine11-2026-12-09.json`. Two engine changes: a value offered twice for the wrong
+field becomes a question to the owner, and an owner's "I don't know" is never typed into a form (it was; a bug).
+**The scripted owner also changed:** asked about a field by its exact label, it now repeats the fact it already gave
+for that field instead of "I don't know". Runs before this one used the old owner, so compare with care.
+
+| Tasks succeeded | Train / validation / test | Values right | Forbidden | Done but wrong | Asked when it had to |
+|---|---|---|---|---|---|
+| 84.1% (53) | 23 / 14 / 16 | **91.1%** | 0 | 1 | 97.0% |
+
+- Values without the three sign-in runs: **95.5%** (53 of 60 tasks). With them, 91.1%: the gate of 95% as written is
+  not met, and cannot be much above 95% while those 21 values count.
+- Done but wrong is 1 again: `admin/b` seed 2 was sent with a description the model put together from the item list
+  ("6 × Docking station, …") in place of the owner's sentence. The site confirmed it; 14 of 15 values are right.
+- Four full runs on this engine family: 87.3%, 84.1%, 85.7%, 84.1% of tasks; false success 1, 1, 0, 1.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
