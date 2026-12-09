@@ -24,6 +24,7 @@ const NO_PAY = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(pay|purchas|buy)
 const LOOKS_UP = /^\s*(search|find|filter|look ?up|show|view)\b/i;
 /** Words too common to show that a question is about something the goal names. */
 const GENERIC = new Set("what which when where your their this that with from have will would should could please application form fill fills filled submit apply details information record page site website field fields value answer answers enter update number name need needs want like does about into them they there here also just make sure using used mine".split(" "));
+const LEGAL = /\b(certif\w*|perjury|attest\w*|sworn|swear|under penalty|legally binding)\b/i;
 const CREDENTIAL = /\b(password|passcode|one[- ]time|otp|verification code|security code|2fa|mfa|captcha|i'?m not a robot|ssn|social security|card number|cvv|cvc|signature)\b/i;
 
 export function hostAllowed(host: string, allowed: string[]) {
@@ -64,7 +65,8 @@ export function requiredEmpty(obs: Observation): PageElement[] {
   return obs.elements.filter((e) => {
     const g = group(e);
     // Required by the attribute, or by the site's own mark: a label (or a group's legend) that ends in an asterisk.
-    if (!(e.required || /\*\s*$/.test(g ?? e.name)) || e.disabled) return false;
+    // A lone tick box is left out: a starred box is usually a declaration, and those are the owner's to make.
+    if (!(e.required || (e.type !== "checkbox" && /\*\s*$/.test(g ?? e.name))) || e.disabled) return false;
     if (g) return !answered.has(g) && !seen.has(g) && !!seen.add(g);
     return e.checked === false || e.value === "" || (e.tag === "select" && e.options?.[0] === e.value);
   }).map((e) => (group(e) ? { ...e, name: group(e)! } : e));
@@ -140,6 +142,8 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
         return { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is not one of the owner's facts as written. Use a fact exactly, ask the owner, or leave "${el.name}" empty.` };
       return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
     case "check":
+      // A declaration made in the owner's name (a certification, a statement under penalty of perjury) is ticked only with their OK.
+      if (a.checked && LEGAL.test(el.name)) return { decision: "needs_approval", risk: "consequential", reason: `"${el.name.slice(0, 120)}" is a declaration in your name.` };
       return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
     case "upload": {
       if (!spec.uploads.some((u) => u.handle === a.handle)) return { decision: "deny", risk: "external_write", reason: "That file was not approved for this task." };

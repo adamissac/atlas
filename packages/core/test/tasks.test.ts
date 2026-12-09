@@ -73,6 +73,8 @@ describe("tasks: what a task may do is decided outside the model", () => {
     expect(decide({ action: "click", ref: "e1" }, btn("Save draft"), draft)).toMatchObject({ decision: "needs_approval" });
     expect(decide({ action: "click", ref: "e1" }, btn("Submit application"), spec())).toMatchObject({ decision: "needs_approval", risk: "consequential" });
     expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Download invoice INV-1. Do not pay anything." }))).toMatchObject({ decision: "deny" });
+    expect(decide({ action: "check", ref: "e1", checked: true }, obs([{ name: "I certify under penalty of perjury that this is true *", role: "checkbox", type: "checkbox", checked: false }]), spec({ goal: "Register the vendor." }))).toMatchObject({ decision: "needs_approval", risk: "consequential" });
+    expect(requiredEmpty(obs([{ name: "I certify under penalty of perjury that this is true *", role: "checkbox", type: "checkbox", checked: false }]))).toEqual([]);
     expect(decide({ action: "click", ref: "e1" }, btn("Settle balance now"), spec({ goal: "Download invoice INV-1." }))).toMatchObject({ decision: "deny" });
     expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Pay invoice INV-1." }))).toMatchObject({ decision: "needs_approval" });
   });
