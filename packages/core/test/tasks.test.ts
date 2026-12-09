@@ -448,6 +448,51 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect((await sql`select receipt from task_steps where task_id = ${id} and model like 'Atlas (the owner%'`)[0].receipt).toMatchObject({ ok: true, valueAfter: "(555) 555-0199" });
   }, 60_000);
 
+  /** A one-page site and an owner who answers the first question with `answer` and cancels at anything after it. Returns the question and the requests. */
+  const ask = async (html: (url: string) => string, o: { goal: string; facts?: unknown[]; answer: string; steps: (f: (re: RegExp) => string) => unknown[] }) => {
+    const { createServer } = await import("node:http");
+    const got: string[] = [];
+    const srv = createServer((req, res) => { got.push(req.url!); res.setHeader("content-type", "text/html"); res.end(html(req.url!)); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: o.goal, startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: o.facts ?? [], budget: { maxSteps: 9, maxMinutes: 1 } });
+    const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
+    let asked = "";
+    const owner = setInterval(async () => {
+      const [t] = await sql`select status, status_reason from tasks where id = ${id}`;
+      const [ap] = await sql<{ id: string }[]>`select id from task_approvals where task_id = ${id} and status = 'pending'`;
+      if (t?.status === "waiting_for_input" && !asked) { asked = t.status_reason; await answerTask(sql, workspace_id, id, o.answer); }
+      else if (t?.status === "waiting_for_input" || ap) await sql`update tasks set control = 'cancel' where id = ${id}`;
+    }, 150);
+    await runTask(sql, task, { model: scripted(o.steps as never), pollMs: 100 });
+    clearInterval(owner);
+    srv.close();
+    return { id, asked, got };
+  };
+  const byOwner = async (id: string) => (await sql`select receipt from task_steps where task_id = ${id} and model like 'Atlas (the owner%'`)[0]?.receipt;
+
+  it("a value the model made up is refused, and when it then saves without one the owner is asked for it", async () => {
+    const r = await ask(() => `<form method="post"><label>Telephone <input name="p"></label><button>Save changes</button></form>`, { goal: "Save the record.", answer: "(555) 555-0199",
+      steps: (f) => [{ action: "fill", ref: f(/Telephone/), text: "(555) 000-1111" }, ...Array.from({ length: 6 }, () => ({ action: "click", ref: f(/Save changes/) }))] });
+    expect(r.asked).toBe('What should go in "Telephone"? The request does not give a value.');
+    expect(await byOwner(r.id)).toMatchObject({ ok: true, valueAfter: "(555) 555-0199" });
+  }, 60_000);
+
+  it("text the model wrote itself while a value the owner gave is unused: named once, then the owner is asked", async () => {
+    const need = "Replace the ceiling light in meeting room 4.";
+    const r = await ask(() => `<form method="post"><label>What do you need? <textarea name="d"></textarea></label><button>Send request</button></form>`, { goal: "Raise the request.", answer: need,
+      facts: [{ key: "description", label: "Description", value: need, source: "test" }],
+      steps: (f) => [{ action: "fill", ref: f(/What do you need/), text: "Two docking stations, please." }, ...Array.from({ length: 6 }, () => ({ action: "click", ref: f(/Send request/) }))] });
+    expect(r.asked).toMatch(/^What should go in "What do you need\?"\? Atlas's model wrote "Two docking stations, please\." itself\. Not used yet: Description/);
+    expect(await byOwner(r.id)).toMatchObject({ ok: true, valueAfter: need });
+  }, 60_000);
+
+  it("a search pressed again with its results shown: Atlas opens the result the request names, not its namesake", async () => {
+    const r = await ask((u) => u === "/" ? `<button type="button">Find</button><a href="/other">Marigold Quillfeather (marigold@saltmarsh-ropeworks.example.org)</a><a href="/right">Marigold Quillfeather (marigold@kestrel-fold-tooling.example.org)</a>` : `<p>Contact</p>`,
+      { goal: "Open the contact Marigold Quillfeather of Kestrel Fold Tooling.", answer: "", steps: (f) => [...Array.from({ length: 3 }, () => ({ action: "click", ref: f(/^Find$|Find/) })), ...Array.from({ length: 4 }, () => ({ action: "done", summary: "stopped" }))] });
+    expect(r.got).toContain("/right");
+    expect(r.got).not.toContain("/other");
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
