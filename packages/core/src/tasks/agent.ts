@@ -12,7 +12,7 @@ import { AtlasProvider, type AtlasImage } from "../ai/atlas";
 import { AIProviderError, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { BrowserSession } from "./browser";
 import { FARA, FaraTaskModel } from "./visual";
-import { actionHash, decide, loopKey, requiredEmpty } from "./policy";
+import { actionHash, decide, NO_SEND, loopKey, requiredEmpty } from "./policy";
 import type { TaskResult, TaskRow } from "./store";
 import { PROPOSAL_JSON_SCHEMA, ProposalZ, TASK_FINAL, TaskSpecZ, type Action, type FieldCheck, type Observation, type Receipt, type TaskSpec, type TaskStatus, type TaskVerification } from "./schemas";
 
@@ -127,6 +127,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const seen = new Map<string, number>();
   const engineAsked = new Set<string>(), answers = new Map<string, string>();
   let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = false, forcedAsk = false, corrections = 0;
+  let toldUnused = false, toldDraft = false, wentOn = false;
+  const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
   let next: ((obs: Observation) => { why: string; step: Action } | null) | null = null, queued: { why: string; step: Action } | null = null, askedField = "";
   const got: { name: string; size: number; sha256: string }[] = [];
@@ -327,6 +329,30 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         a = { action: "click", ref: send[0].ref };
         label = send[0].name;
       }
+      // Two slips a weak model makes on forms with several pages, each named once (the model decides again):
+      // saving or stopping while values the owner gave are entered nowhere and the form goes on, and going on past the
+      // draft button when everything is entered and the request says not to send.
+      const unused = spec.facts.filter((f) => f.value.trim() && !used.has(`key:${f.key}`) && ![...used].some((u) => u.includes(f.value.trim().toLowerCase())));
+      const button = (re: RegExp) => obs.elements.find((e) => e.role === "button" && !e.disabled && re.test(e.name));
+      const onward = button(/\b(continue|next)\b/i), draft = button(/\b(save|draft)\b/i);
+      if (!toldUnused && unused.length && onward && (a.action === "done" || (a.action === "click" && /\b(save|draft)\b/i.test(label)))) {
+        toldUnused = true;
+        await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `Not entered yet: ${unused.map((f) => f.label).join(", ")}`.slice(0, 300), ai });
+        history.push(`Not yet: these FACTS are entered nowhere: ${unused.map((f) => `"${f.label}"`).join(", ")}. The form goes on: press "${onward.name}" and fill them there if the goal needs them. Save or answer done after that.`);
+        continue;
+      }
+      else if (toldUnused && !wentOn && unused.length && onward && a.action === "click" && /\b(save|draft)\b/i.test(label)) {
+        wentOn = true;
+        parsed.data.why = `Values the owner gave are entered nowhere and the form goes on, so Atlas opens "${onward.name}" before saving.`;
+        a = { action: "click", ref: onward.ref };
+        label = onward.name;
+      }
+      if (!toldDraft && !unused.length && draft && NO_SEND.test(spec.goal) && a.action === "click" && /\b(continue|next)\b/i.test(label) && !requiredEmpty(obs).length) {
+        toldDraft = true;
+        await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `Everything given is entered and the request says not to send: "${draft.name}" is the button.`, ai });
+        history.push(`Every value in FACTS is entered and the request says not to send. Press "${draft.name}" now, not "${label}".`);
+        continue;
+      }
       if (a.action === "done") {
         await record(obs, { proposal: parsed.data, risk: "read", decision: "allow", reason: a.summary, ai });
         return await conclude(null, a.summary);
@@ -499,6 +525,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         if (d.risk === "external_write") wrote = true;
       }
       for (const f of await collect()) history.push(`Downloaded: ${f.name} (${f.size} bytes). Atlas keeps it with this task and did not open it.`);
+      if (receipt.ok) for (const u of [label, receipt.valueAfter, receipt.source ? `key:${receipt.source}` : "", "text" in a ? a.text : "", "option" in a ? a.option : ""]) if (u) used.add(String(u).toLowerCase());
       if (receipt.ok && (a.action === "fill" || a.action === "select" || a.action === "check")) entered.set(label, { value: receipt.valueAfter ?? "", source: receipt.source ?? "drafted" });
       await record(obs, { proposal: { why: parsed.data.why, step: a, ...(native ? { native: native.native } : {}) }, risk: d.risk, decision: "allow", reason: d.reason, receipt, ai });
       history.push(`${receipt.ok ? "Done" : "Failed"}: ${a.action} ${label}${"text" in a ? ` = ${JSON.stringify(a.text)}` : "option" in a ? ` = ${JSON.stringify(a.option)}` : ""} — ${receipt.observed}${receipt.error ? ` (${receipt.error})` : ""}`);

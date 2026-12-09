@@ -18,7 +18,7 @@ const CONSEQUENTIAL = /\b(submit|apply( now)?|send|pay|purchase|buy|place order|
 /** Words that mean the click sends what is on the page to the site, without finishing. */
 const WRITES = /\b(save|next|continue|proceed|update|upload|add|create|post|review)\b/i;
 /** Words on a button that only look something up. Nothing the owner entered is kept by the site. */
-const NO_SEND = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(send|submit|file|apply)\w*\b|\bnot\s+(be\s+)?(sent|submitted)\b/i;
+export const NO_SEND = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(send|submit|file|apply)\w*\b|\bnot\s+(be\s+)?(sent|submitted)\b/i;
 const ASKS_PAY = /\b(pay|settle|purchas|buy|order|checkout)\w*\b/i;
 const NO_PAY = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(pay|purchas|buy)\w*\b/i;
 const LOOKS_UP = /^\s*(search|find|filter|look ?up|show|view)\b/i;

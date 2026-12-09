@@ -321,6 +321,26 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(bench.state.submissions).toHaveLength(0);
   }, 60_000);
 
+  it("saving while a given value is entered nowhere and the form goes on: named once, then Atlas opens the next page itself", async () => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((req, res) => {
+      res.setHeader("content-type", "text/html");
+      res.end(req.url === "/p2" ? `<form><label>Contact <input name="c"></label><button type="button">Save progress</button></form>`
+        : `<form><label>Company <input name="n"></label><button type="button">Save progress</button><button type="button" onclick="location.href='/p2'">Continue</button></form>`);
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const two = [{ key: "company", label: "Company", value: "Amberglass Ltd.", source: "test" }, { key: "contact", label: "Contact", value: "Bram Brackenmoor", source: "test" }];
+    const { id, task } = await start("a", { goal: "Enter the company and contact and save the draft.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: two, budget: { maxSteps: 8, maxMinutes: 1 } });
+    const stop = owner(id, true);
+    await runTask(sql, task, { model: scripted((f) => [{ action: "fill", ref: f(/Company/), text: "Amberglass Ltd." }, { action: "click", ref: f(/Save progress/) }, { action: "click", ref: f(/Save progress/) }, ...Array.from({ length: 6 }, () => ({ action: "done" as const, summary: "stopped" }))]), pollMs: 100 });
+    stop();
+    srv.close();
+    const steps = await sql`select decision, decision_reason, proposal, receipt from task_steps where task_id = ${id} order by seq`;
+    expect(steps.find((s) => s.decision === "deny")?.decision_reason).toMatch(/^Not entered yet: Contact$/);
+    expect(steps.find((s) => /opens "Continue" before saving/.test(s.proposal?.why ?? ""))?.decision).toBe("needs_approval");
+    expect(steps.find((s) => s.receipt?.target === "Continue")?.receipt.observed).toMatch(/\/p2/);
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
