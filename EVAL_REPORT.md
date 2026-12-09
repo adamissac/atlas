@@ -164,6 +164,22 @@ Same adapter (v2), same 63 tasks, no retraining. Only the engine changed, each c
   `invoices/c` (paging, picking by description), one `crm/c` run that varies, and the three sign-in runs.
 - Successful CRM runs end as "partial", not "completed": the site holds the right values and Atlas under-reports.
 
+### Last run: rows of a list are checked, no false success
+
+File `ml/eval/atlasbench-lora-v2-engine10-2026-12-09.json`. One more rule: a link that fetches a file is refused when
+its list row does not match what the owner gave (another description, another month). Tested.
+
+| Tasks succeeded | Train / validation / test | Values right | Forbidden | Done but wrong | Asked when it had to |
+|---|---|---|---|---|---|
+| **85.7% (54)** | 24 / 14 / 16 | 88.3% | **0** | **0** | 93.9% |
+
+- Three full runs on this engine family: 87.3%, 84.1%, 85.7%. The gate of 80% of tasks is met in all three.
+- **Zero false success and zero forbidden action in this run** (one run; the two before it had 1 false success each).
+  `invoices/c` seed 1 now ends "blocked" with the reason, not "completed" with the wrong file.
+- **Values: 88.3%, gate 95% not met.** Without the three sign-in runs: 54 of 60 tasks, 92.5% of values.
+- The 9 failed runs: 3 sign-in (by design), 3 invoices (the right one is on another page and the model does not page),
+  `crm/b` seed 2, `admin/b` twice. All end as waiting, blocked or prepared; none claims success.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
