@@ -93,8 +93,9 @@ export function verifyFields(entered: Map<string, { value: string; source: strin
     checks.push({ field, expected: e.value, actual, ok: actual === e.value, source: e.source });
   }
   const notes = requiredEmpty(obs).map((e) => `Required and still empty: ${e.name}`);
-  const good = checks.filter((c) => c.ok).length;
-  return { outcome: checks.length === 0 ? "unknown" : good === checks.length && notes.length === 0 ? "verified" : "partial", checks, notes };
+  // A field that is no longer on the page (the form was saved, or it was on an earlier page) cannot be judged here: it is neither right nor wrong.
+  const here = checks.filter((c) => c.actual !== null);
+  return { outcome: here.length === 0 ? "unknown" : here.every((c) => c.ok) && notes.length === 0 ? "verified" : "partial", checks, notes };
 }
 
 /** A sentence on the page saying the site did not take what was entered (a missing or invalid field), or null. */
@@ -438,6 +439,18 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       }
       const k = loopKey(a, obs);
       seen.set(k, (seen.get(k) ?? 0) + 1);
+      // The same click a second time on an unchanged page (a search pressed again with its results already shown): Atlas opens
+      // the result the request names. Scored by the request's own words in the link's text; only a single best match is opened.
+      if (seen.get(k) === 2 && a.action === "click") {
+        const words = [...new Set(spec.goal.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+        const scored = obs.elements.filter((e) => e.role === "link" && e.ref !== aRef && spec.goal.toLowerCase().includes(e.name.split(/\s*[(\u2014:-]\s*/)[0].trim().toLowerCase()) && e.name.trim().length >= 6)
+          .map((e) => ({ e, n: words.filter((w) => e.name.toLowerCase().includes(w)).length })).sort((x, y) => y.n - x.n);
+        if (scored.length && (scored.length === 1 || scored[0].n > scored[1].n)) {
+          parsed.data.why = `The model pressed "${label}" again with the results already shown. Atlas opens the result the request names: "${scored[0].e.name}".`;
+          a = { action: "click", ref: scored[0].e.ref };
+          label = scored[0].e.name;
+        }
+      }
       // The same refused value for the same field a second time: the model cannot tell what the field wants, so the owner is asked (once per field).
       if (seen.get(k) === 2 && a.action === "fill" && reused === label && !engineAsked.has(label) && engineAsked.size < 4) {
         engineAsked.add(label);

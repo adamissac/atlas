@@ -62,8 +62,9 @@ export function requiredEmpty(obs: Observation): PageElement[] {
   const answered = new Set(obs.elements.filter((e) => e.checked && group(e)).map(group));
   const seen = new Set<string>();
   return obs.elements.filter((e) => {
-    if (!e.required || e.disabled) return false;
     const g = group(e);
+    // Required by the attribute, or by the site's own mark: a label (or a group's legend) that ends in an asterisk.
+    if (!(e.required || /\*\s*$/.test(g ?? e.name)) || e.disabled) return false;
     if (g) return !answered.has(g) && !seen.has(g) && !!seen.add(g);
     return e.checked === false || e.value === "" || (e.tag === "select" && e.options?.[0] === e.value);
   }).map((e) => (group(e) ? { ...e, name: group(e)! } : e));

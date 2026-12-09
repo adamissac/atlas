@@ -59,6 +59,8 @@ describe("tasks: what a task may do is decided outside the model", () => {
     const radios = (picked: boolean) => obs([{ name: "Work authorization *: Yes", role: "radio", type: "radio", required: true, checked: picked }, { name: "Work authorization *: No", role: "radio", type: "radio", required: true, checked: false }]);
     expect(requiredEmpty(radios(false)).map((e) => e.name)).toEqual(["Work authorization *"]);
     expect(requiredEmpty(radios(true))).toEqual([]);
+    // The site's own mark (a legend or label ending in an asterisk) counts when the attribute is missing.
+    expect(requiredEmpty(obs([{ name: "Team *: Research", role: "radio", type: "radio", checked: false }, { name: "Team *: Workshop", role: "radio", type: "radio", checked: false }, { name: "Notes", value: "" }])).map((e) => e.name)).toEqual(["Team *"]);
   });
   it("a button that only looks something up needs no OK; a plain button in a form does not send it", () => {
     expect(decide({ action: "click", ref: "e1" }, obs([{ name: "Search", tag: "button", role: "button", type: "submit", inForm: true }]), spec())).toMatchObject({ decision: "allow", risk: "read" });
@@ -125,6 +127,9 @@ describe("tasks: outcomes come from the page", () => {
   it("compares what was entered with what the page holds now", () => {
     const entered = new Map([["Full name", { value: "Jordan Ellis", source: "full_name" }], ["Email", { value: "j@example.com", source: "email" }]]);
     expect(verifyFields(entered, obs([{ name: "Full name", value: "Jordan Ellis" }, { name: "Email", value: "j@example.com" }])).outcome).toBe("verified");
+    // After a save the form is gone: fields that are no longer on the page are not counted as wrong.
+    expect(verifyFields(entered, obs([{ name: "Search", value: "" }])).outcome).toBe("unknown");
+    expect(verifyFields(entered, obs([{ name: "Email", value: "j@example.com" }])).outcome).toBe("verified");
     const partial = verifyFields(entered, obs([{ name: "Full name", value: "Someone Else" }, { name: "Email", value: "j@example.com" }, { name: "Phone", value: "", required: true }]));
     expect(partial.outcome).toBe("partial");
     expect(partial.notes).toEqual(["Required and still empty: Phone"]);
