@@ -4,6 +4,7 @@ import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import {
+  atlasModelsOnline,
   claimJob, CodexLocalProvider, config, createSql, emitEvent, heartbeat,
   AI_JOB_TYPES, ALL_JOB_TYPES, restartBlindRuns, schemaStatus, workerVersion, repoRoot, applyRetention, bindInstallation, loadEnv, migrate, recordCodexStatus, runClaimedJob, scheduleRecurring, setDb, type Job, type JobType,
 } from "@atlas/core";
@@ -39,10 +40,11 @@ async function detectCapabilities(checkCli = true) {
   if (checkCli) codex = await new CodexLocalProvider().detect();
   const [openai] = await sql`select 1 from ai_connections where provider = 'openai_api' and status = 'connected' limit 1`;
   const [chatgpt] = await sql`select 1 from ai_connections where provider = 'chatgpt' and encrypted_secret is not null limit 1`;
-  const canRunAI = (codex.installed && (codex.loggedIn || !!chatgpt)) || !!openai || config.simulatedProviders;
+  const models = await atlasModelsOnline();
+  const canRunAI = (codex.installed && (codex.loggedIn || !!chatgpt)) || !!openai || models || config.simulatedProviders;
   // A worker without any usable AI provider leaves AI jobs for a worker that has one (capability routing).
   claimable = (ONLY.length ? ONLY : ALL_JOB_TYPES).filter((t) => canRunAI || !AI_JOB_TYPES.includes(t));
-  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, chatgptSignIn: !!chatgpt, openai: !!openai, simulated: config.simulatedProviders, jobTypes: claimable };
+  capabilities = { codex: { installed: codex.installed, version: codex.version, loggedIn: codex.loggedIn, authMode: codex.authMode }, chatgptSignIn: !!chatgpt, openai: !!openai, models, simulated: config.simulatedProviders, jobTypes: claimable };
   if (!checkCli) return;
   const workspaces = await sql`select id from workspaces`;
   for (const w of workspaces) {

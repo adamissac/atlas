@@ -12,6 +12,21 @@ beforeAll(async () => {
 afterAll(async () => sql?.end());
 
 describe("hosted single-user safety", () => {
+  it("hosted, Atlas's models count as online only while the Mac reports them", async () => {
+    const { setDb } = await import("../src/db/client");
+    const { atlasModelsOnline } = await import("../src/ai/atlas");
+    const { heartbeat } = await import("../src/workflow/queue");
+    setDb(sql);
+    process.env.ATLAS_HOSTED = "1";
+    try {
+      expect(await atlasModelsOnline()).toBe(false);
+      await heartbeat(sql, { workerId: "mac-tasks", hostname: "mac", mode: "tasks", version: "t", capabilities: { browser: true, models: true }, activeJobs: 0 });
+      expect(await atlasModelsOnline()).toBe(true);
+      await sql`update worker_heartbeats set last_seen_at = now() - interval '2 minutes' where worker_id = 'mac-tasks'`;
+      expect(await atlasModelsOnline()).toBe(false);
+    } finally { delete process.env.ATLAS_HOSTED; }
+  });
+
   it("every public table has row level security enabled", async () => {
     const off = await sql`select tablename from pg_tables where schemaname = 'public' and not rowsecurity`;
     expect(off.map((r) => r.tablename)).toEqual([]);

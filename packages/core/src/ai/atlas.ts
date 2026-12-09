@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { db } from "../db/client";
 import { redact } from "../security/crypto";
 import { runResearch } from "../research/research-loop";
 import { defaultSearchProviders, type SearchProvider } from "../research/search";
@@ -164,7 +165,8 @@ export class AtlasProvider implements AIProvider {
 let health: { at: number; ok: boolean } | undefined;
 /** Is Atlas's own model service answering? Remembered for 30 seconds so pages can ask on every load. Never checked on a hosted site without a configured service. */
 export async function atlasModelsOnline(): Promise<boolean> {
-  if (config.isHosted && !process.env.ATLAS_INFERENCE_URL) return false;
+  // Hosted, the models run on the owner's Mac: trust what its worker or Tasks runner reported in the last 45 seconds.
+  if (config.isHosted && !process.env.ATLAS_INFERENCE_URL) return (await db()`select 1 from worker_heartbeats where last_seen_at > now() - interval '45 seconds' and capabilities->>'models' = 'true' limit 1`.catch(() => [])).length > 0;
   if (health && Date.now() - health.at < 30_000) return health.ok;
   const ok = await fetch(`${config.atlasInferenceUrl.replace(/\/$/, "")}/models`, { signal: AbortSignal.timeout(1500), headers: config.atlasInferenceKey ? { authorization: `Bearer ${config.atlasInferenceKey}` } : {} }).then((r) => r.ok, () => false);
   health = { at: Date.now(), ok };

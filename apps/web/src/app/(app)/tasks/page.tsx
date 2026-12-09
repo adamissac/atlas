@@ -24,7 +24,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
         (select array_agg(c.status order by c.updated_at) from tasks c where c.parent_id = t.id) as kids
       from tasks t where t.workspace_id = ${s.workspaceId} and t.parent_id is null order by t.created_at desc limit 100`,
     core.tasksRunnerOnline(sql),
-    new core.AtlasProvider().validateConnection(),
+    core.atlasModelsOnline(),
     core.getIntelligence(sql, s.workspaceId).then((c) => c?.browser),
     core.listDocuments(sql, s.workspaceId),
   ]);
@@ -36,9 +36,9 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
     <>
       <PageHeader title="Tasks" sub="Atlas does the work in its own browser. It prepares; nothing is submitted without your OK." />
       <div className="space-y-4">
-        {(!runner || !models.ok) && (
+        {(!runner || !models) && (
           <Notice tone="warn" title="Tasks can't run right now">
-            {!models.ok ? `${models.detail} ` : ""}{!runner ? "The tasks runner is not running (start it with pnpm tasks:worker). " : ""}A task you start now waits until both are on.
+            {!models ? "Atlas's models are not running (on the Mac: ./atlas start). " : ""}{!runner ? "The tasks runner is not running (on the Mac: ./atlas start). " : ""}A task you start now waits until both are on.
           </Notice>
         )}
         <Card>
