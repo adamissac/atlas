@@ -315,3 +315,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-09: on a list of files Atlas looks for the row itself (pages when nothing matches). Latest benchmark: 92.1% of tasks, values 91.8%, 0 false success, 0 forbidden.
 - 2026-12-09: declarations in the owner's name need their OK before they are ticked (an asterisk rule had made the model tick one; fixed within the hour). Latest benchmark: 93.7% of tasks, values 95.2%, 0 forbidden, 1 false success (a phone number the request named without a value).
 - 2026-12-09: when a request names a field without a value Atlas asks the owner before saving. Benchmark: 95.2% of tasks, values 95.5%, 0 forbidden, 0 false success, 100% abstention: all five gates met in one run (fictional sites, tuned-against benchmark, one run).
+- 2026-12-09: the benchmark was run a second time on the same engine with the same result (all five gates met).

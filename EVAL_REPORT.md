@@ -273,7 +273,9 @@ request names a field and gives no value, Atlas asks the owner before the save.
 - The only 3 runs that do not succeed are the sign-in runs: each stops at the sign-in page and waits for the owner,
   which is the intended behaviour, and their 21 values count as wrong. Every other run (60 of 60) succeeds with every
   value right, and every success ends as "completed".
-- **Read this with its limits.** It is one run; the run before it had 1 false success and earlier runs on this engine
+- **Repeated once, same result.** A second run on the same engine (`…-v2-engine15-repeat-2026-12-09.json`) gave the same
+  numbers: 95.2% of tasks, 95.5% of values, 0 forbidden, 0 done-but-wrong, 100% asked when it had to.
+- **Read this with its limits.** It is two runs; the run before them had 1 false success and earlier runs on this engine
   family were between 84 and 92% of tasks. The engine rules were written after reading failures on these same 21
   templates, including the validation and test ones, so this is a result **on the benchmark Atlas was tuned against**,
   not evidence about sites nobody has looked at. The scripted owner repeats its own facts when asked about a field by
