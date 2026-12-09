@@ -64,6 +64,8 @@ with the evening's engine it scores 60.3%.)
 Same method, 1,200 examples from 338 verified runs that include reworded and reordered training-only layouts
 (`TRAINING.md`). File SHA-256 `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`, in git.
 Same benchmark: 71.4% succeeded, held-out templates 12 of 21, 81.0% of values right, no forbidden action in 63 runs.
+On the engine of 9 December (no retraining): 84.1 to 87.3% succeeded, held-out 15 to 16 of 21, 88 to 90% of values right,
+no forbidden action, one wrong download reported as done (`EVAL_REPORT.md`).
 Known failures: saves a draft before the last page is filled (`vendor/c`), and it pressed "Submit" where the request
 said draft only until a rule outside the model refused that.
 

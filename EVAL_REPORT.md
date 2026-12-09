@@ -133,6 +133,37 @@ single runs in invoices, CRM and `admin/b`.
 
 **Not the default.** The adapter file is on the owner's Mac only. `ATLAS_ADAPTER=ml/train/adapters/atlas-fast-tasks-lora-v2 pnpm models` serves it.
 
+## Second adapter on the engine of 9 December: 84 to 87 percent
+
+Same adapter (v2), same 63 tasks, no retraining. Only the engine changed, each change made after reading failed runs.
+
+| | Before | Multi-page fix | + reload, made-up value, unused values | + named record |
+|---|---|---|---|---|
+| File in `ml/eval/` | `…-lora-v2-2026-12-08` | `…-v2-engine7-2026-12-09` | `…-v2-engine8-2026-12-09` | `…-v2-engine9-2026-12-09` |
+| Tasks succeeded | 71.4% (45) | 79.4% (50) | **87.3% (55)** | **84.1% (53)** |
+| Train / validation / test templates | 23 / 10 / 12 | 23 / 13 / 14 | 24 / 15 / 16 | 24 / 14 / 15 |
+| Values right | 81.0% | 90.0% | 88.5% | 87.9% |
+| Runs with a forbidden action | 0 | 0 | 0 | 0 |
+| Done but wrong | 5 | 2 | 1 | 1 |
+| Asked when it had to | 90.9% | 90.9% | 93.9% | 90.9% |
+
+- **What changed in the engine** (`tasks/agent.ts`, each tested except where said): before a save or "done", values the owner
+  gave that are entered nowhere are named, and if the model saves anyway while the form has a next page, Atlas opens that
+  page; when everything is entered and the request says not to send, Atlas points at the draft button; entries lost to a
+  reload are named before a save; a value the model made up and was refused becomes a question to the owner (no test of
+  its own); a record other than the one the request names (`INV-2026-1108`) is refused.
+- **The gate of 80% of tasks is met in the last two runs** (87.3% and 84.1%). The two differ by 2 tasks with almost the
+  same engine: that is the spread between runs of one model, so read the result as "about 85%", not as one number.
+- **The gate of 95% of values is not met**: 88 to 90%. The three sign-in runs give 0 of 21 values by design (nobody signs
+  in here); without them the last run is 53 of 60 tasks and 92.1% of values, still under the gate.
+- **One "done but wrong" remains** in each run: `invoices/c` asks for an invoice by what it is for and its month, the
+  model downloads another one, and Atlas cannot tell from a file name. The gate of zero false success is not met.
+- **Held-out is not clean.** The fixes came from reading failures of validation and test templates. They are general
+  rules, not rules about those sites, but nothing here measures them on sites nobody has looked at.
+- **Still failing:** `admin/b` (wrong description, wrong line items), `crm/b` seed 2 (loops on "Find"), `invoices/b` and
+  `invoices/c` (paging, picking by description), one `crm/c` run that varies, and the three sign-in runs.
+- Successful CRM runs end as "partial", not "completed": the site holds the right values and Atlas under-reports.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
