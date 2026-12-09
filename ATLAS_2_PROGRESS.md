@@ -186,7 +186,7 @@ from the real model are only in `EVAL_REPORT.md`.
 
 ## Not done yet (in priority order)
 
-1. **Accuracy.** Best so far (adapter v2): 71% of tasks against a gate of 80%, 81% of values against 95%. The engine is no longer
+1. **Accuracy.** Best so far (adapter v2): 71% of tasks against a gate of 80%, 81% of values against 95%. A third adapter with two-page layouts added scored 52% (worse on every unseen layout) and is not used; more variants of the same nine templates is not the way. The engine is no longer
    the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
    more templates, and new held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).

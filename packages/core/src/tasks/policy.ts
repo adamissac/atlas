@@ -19,6 +19,7 @@ const CONSEQUENTIAL = /\b(submit|apply( now)?|send|pay|purchase|buy|place order|
 const WRITES = /\b(save|next|continue|proceed|update|upload|add|create|post|review)\b/i;
 /** Words on a button that only look something up. Nothing the owner entered is kept by the site. */
 const NO_SEND = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(send|submit|file|apply)\w*\b|\bnot\s+(be\s+)?(sent|submitted)\b/i;
+const ASKS_PAY = /\b(pay|settle|purchas|buy|order|checkout)\w*\b/i;
 const NO_PAY = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(pay|purchas|buy)\w*\b/i;
 const LOOKS_UP = /^\s*(search|find|filter|look ?up|show|view)\b/i;
 /** Words too common to show that a question is about something the goal names. */
@@ -152,7 +153,8 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
       // Consequential actions always wait for the owner, whatever the task allows.
       if (/^\s*apply filters?\s*$/i.test(el.name) || (!CONSEQUENTIAL.test(el.name) && !WRITES.test(el.name) && LOOKS_UP.test(el.name))) return { decision: "allow", risk: "read", reason: "Looks something up. Nothing is saved." };
       // The owner's own "don't" outranks anything a model proposes: a request that says not to send (or pay) is never put to them as a send (or pay).
-      if (NO_PAY.test(spec.goal) && /\b(pay|purchase|buy|checkout|place order)\b/i.test(el.name)) return { decision: "deny", risk: "consequential", reason: `The request says not to pay, so "${el.name}" is not pressed.` };
+      // A payment nobody asked for is not offered for approval either: a request that does not mention paying never presses a pay button.
+      if ((NO_PAY.test(spec.goal) || !ASKS_PAY.test(spec.goal)) && /\b(pay|settle|purchase|buy|checkout|place order)\b/i.test(el.name)) return { decision: "deny", risk: "consequential", reason: `The request does not ask to pay, so "${el.name}" is not pressed.` };
       if (NO_SEND.test(spec.goal) && (CONSEQUENTIAL.test(el.name) || el.type === "submit") && !WRITES.test(el.name) && !/\b(draft|later|sign in|log ?in)\b/i.test(el.name))
         return { decision: "deny", risk: "consequential", reason: `The request says not to send it, so "${el.name}" is not pressed. If the form can save a draft, use that button; otherwise stop.` };
       if (CONSEQUENTIAL.test(el.name) || (el.type === "submit" && !WRITES.test(el.name)))

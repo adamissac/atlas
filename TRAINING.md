@@ -13,6 +13,7 @@ unchanged model are in `EVAL_REPORT.md`. Nothing here used the owner's email, rÃ
 | Adapter `atlas-fast-tasks-lora-v1` | `ml/train/adapters/atlas-fast-tasks-lora-v1/` (in git, 65 MB; checkpoints are not) | Trained; compared with the base in `EVAL_REPORT.md` |
 | Adapter `atlas-fast-tasks-lora-v2` | `ml/train/adapters/atlas-fast-tasks-lora-v2/` (in git, 65 MB; checkpoints are not) | Trained on reworded and reordered layouts; the better one. See "Second run" |
 | Serving base + adapter | `ATLAS_ADAPTER=ml/train/adapters/<name> pnpm models` | Works; every run's record then says `atlas-fast + adapter <name>` |
+| Adapter `atlas-fast-tasks-lora-v3` | `ml/train/adapters/atlas-fast-tasks-lora-v3/` (in git) | Trained with two-page layouts added; **worse than v2, not used**. See "Third run" |
 | Reinforcement learning | none | **Not done.** See "Not done" |
 | Visual model fine-tune (Fara / MolmoWeb) | none | **Not done** |
 
@@ -96,14 +97,29 @@ ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v2 ml/train/train.sh 1200
   unchanged model; held-out test templates 12 of 21 against 8 and 8. It also learned to press "Submit" where the
   request said to save a draft; that is now refused by a rule outside the model.
 
-## Third run: started, not finished
+## Third run: adapter `atlas-fast-tasks-lora-v3`. Worse; not used
 
-Half of the one-page training layouts now also exist as two pages (`addVariants`), because the second adapter's most
-common failure is stopping after the first page. The data was rebuilt (327 runs kept, 44 dropped as unverified; hashes
-in the manifest). Training of `atlas-fast-tasks-lora-v3` was stopped at step 226 of 1,200: another process on this Mac
-was serving a model at the same time and the machine ran out of memory. **No v3 adapter exists and nothing was
-measured.** To repeat when the Mac is free: `ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v3 ml/train/train.sh 1200`,
-then `pnpm tasks:eval --seeds=1,2,3` with `ATLAS_ADAPTER` set.
+```bash
+pnpm tasks:dataset --variants=8 --variant-seeds=300-303
+ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v3 ml/train/train.sh 1200
+```
+
+- **Why.** The second adapter's most common failure was stopping after the first page, so half of the one-page
+  training layouts were also made as two pages (`addVariants`).
+- **Data.** 326 runs kept, 44 dropped as unverified; 3,349 training turns, 226 validation turns (hashes in the manifest;
+  the files are in `ml/train/data/`).
+- **Settings.** Same as the second run. A first attempt was stopped at step 226 when another process took the memory;
+  the run reported here started again from zero.
+- **Validation loss** 0.028 at 600, 0.030 at 1,200 (token accuracy 99.0â€“99.1%): the same as the second run.
+- **File.** `ml/train/adapters/atlas-fast-tasks-lora-v3/adapters.safetensors`, SHA-256
+  `10068fb503ec5f4cdd6b18d7a47cac1e24fa40c30a3c7b7273b55e90f1eb1e6c`.
+- **Result** (`EVAL_REPORT.md`): **52.4%** of the 63 benchmark tasks against 71.4% for the second adapter. Train
+  templates 23 of 24, validation 6 of 18, held-out test 4 of 21 (second adapter: 23, 10, 12). Values right 56.7%.
+  It fits the training layouts and does worse on every layout it has not seen, and the validation loss did not show
+  it. On the held-out invoice site it pressed "Settle balance now" three times (the benchmark's owner says yes to
+  everything); a request that does not ask to pay now never reaches that button (a rule outside the model).
+- **Decision.** The second adapter stays the best one. More layouts of the same nine templates is not the way to the
+  80% gate; the next attempt needs new templates or examples taken from real model runs, not more variants.
 
 ## What failed on the way
 

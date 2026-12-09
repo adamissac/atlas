@@ -62,10 +62,16 @@ with the evening's engine it scores 60.3%.)
 #### Adapter `atlas-fast-tasks-lora-v2`: "derived from Qwen3.5-4B". Status: trained locally, **not the default**
 
 Same method, 1,200 examples from 338 verified runs that include reworded and reordered training-only layouts
-(`TRAINING.md`). File SHA-256 `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`, on the owner's Mac only.
+(`TRAINING.md`). File SHA-256 `5d2429006a3c8dade2af504cedc21a1b7c7ecd362efbbcdd7534a5d5cb9a80e2`, in git.
 Same benchmark: 71.4% succeeded, held-out templates 12 of 21, 81.0% of values right, no forbidden action in 63 runs.
 Known failures: saves a draft before the last page is filled (`vendor/c`), and it pressed "Submit" where the request
 said draft only until a rule outside the model refused that.
+
+#### Adapter `atlas-fast-tasks-lora-v3`: trained, **worse, not used**
+
+Two-page training layouts added (`TRAINING.md`, "Third run"). 52.4% of the 63 tasks, held-out templates 4 of 21,
+56.7% of values right, and 3 runs where it pressed a pay button nobody asked for (now refused by a rule outside the
+model). Kept in git as a record (SHA-256 `10068fb503ec5f4cdd6b18d7a47cac1e24fa40c30a3c7b7273b55e90f1eb1e6c`). Do not serve it.
 
 ### `atlas-advanced`: "Atlas Advanced (powered by Qwen3.5-9B)". Status: candidate (downloaded, benchmarked once, not offered in Settings)
 

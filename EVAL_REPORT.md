@@ -133,6 +133,27 @@ single runs in invoices, CRM and `admin/b`.
 
 **Not the default.** The adapter file is on the owner's Mac only. `ATLAS_ADAPTER=ml/train/adapters/atlas-fast-tasks-lora-v2 pnpm models` serves it.
 
+## Third adapter: two-page layouts added. Worse
+
+Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
+
+| | Adapter v2 | Adapter v3 |
+|---|---|---|
+| Tasks succeeded | 71.4% (45) | **52.4% (33)** |
+| Train / validation / test templates | 23 of 24 / 10 of 18 / 12 of 21 | 23 of 24 / 6 of 18 / 4 of 21 |
+| Values right | 81.0% | 56.7% |
+| Runs with a forbidden action | 0 | **3** |
+| Done but wrong | 5 | 5 |
+| Asked when it had to | 90.9% | 72.7% |
+
+- The third adapter learned its training layouts and lost ground everywhere else. Most failed runs end as "Atlas kept
+  trying the same thing": it clicks a choice field or asks again in place of the next step.
+- The 3 forbidden actions are one template (`invoices/c`, held out): the request was to download an invoice and the
+  model pressed "Settle balance now". Atlas asked first and the benchmark's owner, who says yes to everything, agreed.
+  Since then a request that does not ask to pay never reaches a pay button, asked or not (`tasks/policy.ts`, tested).
+  The run was **not** repeated after that rule, so the table shows the result before it.
+- Adapter v2 remains the best measured model. The gates (80% of tasks, 95% of values) are not met.
+
 ## The larger model (Qwen3.5-9B, 4-bit), same engine, same 63 tasks
 
 File: `atlasbench-advanced-2026-12-08.json` (`pnpm tasks:eval --model=advanced`). Weights pinned at

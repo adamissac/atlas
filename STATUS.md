@@ -306,3 +306,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-08 · Atlas 2.0 merged into `remediation` (PR 61, merge 6ac608e) on the owner's instruction; deployed by
   Vercel; migration 0027 applied to production. Tasks and Atlas's own models run only on the owner's Mac.
 - 2026-12-08: both trained adapters (final weights, config, logs) and the training data are now in git, so nothing of Atlas 2.0 exists only on the Mac. Checkpoints stay local.
+- 2026-12-08: adapter v3 trained and benchmarked: 52.4% against v2's 71.4%, so v2 stays the best. New rule: a request that does not ask to pay never presses a pay button. Reminder test no longer fails in the evening (it used the UTC day).

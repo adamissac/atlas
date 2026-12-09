@@ -437,7 +437,8 @@ describe("P1 the Home box sends one-off requests to Ask Atlas, not into a new pr
 });
 
 describe("P1 reminders about anything, not only a person", () => {
-  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  // The database's "today" is the local day, so the test's must be too (the UTC day is already tomorrow in the evening).
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA");
   it("'remind me to …' in Ask Atlas saves one; it shows when due; Done on a weekly one brings it back a week later", async () => {
     const { dueReminders, completeReminder, snoozeReminder, upcomingReminders } = await import("../src/domain/reminders");
     const id = await postAssistantMessage(sql, ws, `remind me to check the refund status on ${day(0)} every week`, {});

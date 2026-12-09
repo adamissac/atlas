@@ -71,6 +71,8 @@ describe("tasks: what a task may do is decided outside the model", () => {
     expect(decide({ action: "click", ref: "e1" }, btn("Save draft"), draft)).toMatchObject({ decision: "needs_approval" });
     expect(decide({ action: "click", ref: "e1" }, btn("Submit application"), spec())).toMatchObject({ decision: "needs_approval", risk: "consequential" });
     expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Download invoice INV-1. Do not pay anything." }))).toMatchObject({ decision: "deny" });
+    expect(decide({ action: "click", ref: "e1" }, btn("Settle balance now"), spec({ goal: "Download invoice INV-1." }))).toMatchObject({ decision: "deny" });
+    expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Pay invoice INV-1." }))).toMatchObject({ decision: "needs_approval" });
   });
   it("passwords and codes are the owner's, whatever the model proposes", () => {
     expect(decide({ action: "fill", ref: "e2", text: "hunter2" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential", status: "waiting_for_login" });
@@ -140,7 +142,7 @@ describe("atlas models: the built-in provider", () => {
     expect(() => extractJson("no json here")).toThrow();
   });
   it("refuses to research blind and says so when the service is off", async () => {
-    const p = new AtlasProvider({ baseUrl: "http://127.0.0.1:9/v1", timeoutMs: 500 });
+    const p = new AtlasProvider({ baseUrl: "http://127.0.0.1:9/v1", timeoutMs: 500, search: [] }); // no search service, whatever .env has
     await expect(p.execute({ instructions: "", input: "", schema: {}, schemaName: "x", webSearch: true })).rejects.toThrow(/can't search the web/);
     await expect(p.execute({ instructions: "", input: "", schema: {}, schemaName: "x", webSearch: false })).rejects.toThrow(/did not answer/);
     expect((await p.validateConnection()).ok).toBe(false);
