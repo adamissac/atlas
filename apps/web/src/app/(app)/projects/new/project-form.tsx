@@ -269,7 +269,7 @@ export function ProjectForm(props: Props) {
                 <Field label="Your name on emails"><Input value={f.sender_name} onChange={(e) => set({ sender_name: e.target.value })} /></Field>
                 <Field label="Tone"><Input value={f.tone} onChange={(e) => set({ tone: e.target.value })} /></Field>
                 <Field label="Email length"><Input value={f.target_length} onChange={(e) => set({ target_length: e.target.value })} /></Field>
-                <Field label="Follow up after (days, 0 = never)" hint="One short note in the same thread, only if they haven't answered. Never after a bounce, a no or an opt-out; it waits while they're away. You approve it like any email."><Input type="number" min={0} value={f.follow_up_days} onChange={(e) => set({ follow_up_days: Number(e.target.value) })} /></Field>
+                <Field label="Follow up after (days, 0 = never)"><Input type="number" min={0} value={f.follow_up_days} onChange={(e) => set({ follow_up_days: Number(e.target.value) })} /></Field>
                 <Field label="Max emails sent per day"><Input type="number" min={0} max={50} value={f.daily_send_limit} onChange={(e) => set({ daily_send_limit: Number(e.target.value) })} /></Field>
                 <Field label="Only email these domains (comma separated, blank = any)"><Input value={f.allowed_domains} placeholder="e.g. gatech.edu, mit.edu" onChange={(e) => set({ allowed_domains: e.target.value })} /></Field>
                 <Field label="Find past emails with (Gmail search)"><Input value={f.history_query} placeholder="e.g. subject:research in:sent" onChange={(e) => set({ history_query: e.target.value })} /></Field>

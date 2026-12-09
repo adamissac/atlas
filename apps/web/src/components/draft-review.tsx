@@ -85,7 +85,7 @@ export async function DraftReview({ workspaceId, draftId, nav }: { workspaceId: 
         </div>
       </div>
 
-      {d.draft.status === "rejected" && <p className="border-b border-line px-4 py-3 text-xs text-muted md:px-5">You skipped this email. If you gave a reason, Atlas asks in Ask Atlas whether to follow it for the rest of the project.</p>}
+      {d.draft.status === "rejected" && <p className="border-b border-line px-4 py-3 text-xs text-muted md:px-5">Deleted.</p>}
       {d.draft.status === "superseded" && <p className="border-b border-line px-4 py-3 text-xs text-muted md:px-5">A newer email to this person replaced this one.</p>}
 
       <EmailEditor

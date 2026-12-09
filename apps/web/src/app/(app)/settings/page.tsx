@@ -161,7 +161,6 @@ export default async function Settings() {
                   <tbody>{usage.map((u, i) => <tr key={i} className="tabular-nums"><td className={td}>{AI_NAME[u.provider] ?? u.provider}</td><td className={td}>{u.calls}</td><td className={td}>{(Number(u.input) + Number(u.output)).toLocaleString()}{u.partial ? " (some calls didn't report usage)" : ""}</td><td className={td}>{u.provider === "openai_api" ? `${usd(u.cost)} est.` : u.provider === "codex_local" ? "Part of your ChatGPT plan" : u.provider === "atlas" ? "Runs on Atlas's own service" : "—"}</td></tr>)}</tbody>
                 </Table>
               )}
-              <p className="px-4 pb-3 text-xs text-muted">Atlas doesn&apos;t know your ChatGPT plan&apos;s remaining limits, so it doesn&apos;t show them.</p>
             </Card>
             <Card className="space-y-1.5 p-4 text-xs text-muted">
               <p>Signed in as {s.email}. Sessions last {core.SESSION_TTL_DAYS} days.</p>

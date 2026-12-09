@@ -14,11 +14,11 @@ const PAGE = 100;
 const VIEWS = {
   todo: { label: "Needs action", status: ["pending_approval", "approved", "failed", "uncertain"] },
   sent: { label: "Sent", status: ["queued", "sending", "sent"] },
-  rejected: { label: "Rejected", status: ["rejected"] },
+  rejected: { label: "Deleted", status: ["rejected"] },
 } as const;
 const STATE: Record<string, [string, "warn" | "ok" | "err" | "neutral" | "accent"]> = {
   pending_approval: ["Review", "accent"], approved: ["Ready to send", "ok"], failed: ["Failed", "err"], uncertain: ["Checking", "warn"],
-  queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Rejected", "neutral"],
+  queued: ["Sending", "neutral"], sending: ["Sending", "neutral"], sent: ["Sent", "ok"], rejected: ["Deleted", "neutral"],
 };
 
 export default async function Approvals({ searchParams }: { searchParams: Promise<{ draft?: string; view?: string; list?: string; n?: string }> }) {

@@ -52,7 +52,7 @@ export function ChatGPTImport() {
   }
   return (
     <div className="space-y-3 border-t border-line p-4">
-      <p className="text-xs text-muted">Or use your full export: in ChatGPT open Settings, Data controls, Export data. Unzip the file OpenAI emails you and choose <span className="font-mono">conversations.json</span>. It is read in this browser; only the chats you tick are sent to Atlas.</p>
+      <p className="text-xs text-muted">Or pick <span className="font-mono">conversations.json</span> from your ChatGPT data export.</p>
       <label className="inline-flex h-9 cursor-pointer items-center rounded-md border border-line px-3 text-[13px] hover:bg-panel-2 md:h-8">
         Choose conversations.json<input type="file" accept="application/json,.json" className="hidden" onChange={(e) => open(e.target.files?.[0])} />
       </label>

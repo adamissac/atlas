@@ -280,19 +280,9 @@ async function Overview({ ws, p, counts, run, stop }: { ws: string; p: core.Proj
 const PURPOSE_LABEL: Record<string, string> = { research_position: "Getting involved in their research", discussion: "Discussing their work", job: "A job or internship", networking: "Advice or a short chat", other: "What you asked" };
 const RELATIONSHIP_LABEL: Record<string, string> = { first_contact: "First contact", met_before: "You've met", referred: "Someone referred you", existing: "You already know them" };
 
-/** This run's numbers, then the project's totals, in a few words. Only counted things; nothing estimated. */
+/** The project's totals in a few words. Only counted things; nothing estimated. */
 function runSummary(f: core.ProjectFollow, outreach: boolean) {
-  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
-  const pl = f.pipeline;
-  const left = pl ? [pl.alreadyEmailed && `${pl.alreadyEmailed} already emailed`, pl.notFit && `${pl.notFit} not a fit`, pl.unconfirmed && `${pl.unconfirmed} not confirmed`,
-    pl.noAddress && `${pl.noAddress} with no published address`].filter(Boolean) : [];
-  const run = [n(f.searches, "web search", "web searches"),
-    pl ? `${pl.found} found, ${pl.checked} checked${left.length ? ` (${left.join(", ")})` : ""}` : `${f.foundThisRun} new`,
-    pl?.written ? `${n(pl.written, "email")} written` : null].filter(Boolean).join(", ");
-  const all = outreach
-    ? `${f.waiting} waiting for you${f.needsFixing ? ` (${f.needsFixing} ${f.needsFixing === 1 ? "needs" : "need"} fixing)` : ""}, ${f.sent} sent`
-    : `${f.results}`;
-  return `this run: ${run} · in all: ${all}`;
+  return outreach ? `${f.waiting} waiting for you, ${f.sent} sent` : `${f.results} results`;
 }
 
 /** What the waiting emails need, in a few words: read and approve, fix, send, or look at a send that didn't go. */
@@ -617,7 +607,7 @@ async function InstructionsTab({ ws, p }: { ws: string; p: core.ProjectRow }) {
         </Card>
       )}
       <Card>
-        <CardHeader title="Rules for this project" sub="Things you told Atlas that apply here only. They apply to every email and search from now on" />
+        <CardHeader title="Rules for this project" />
         <ul className="divide-y divide-line">
           {rules.map((m) => (
             <li key={m.id} className="flex items-start gap-3 px-4 py-3 text-[13px]">

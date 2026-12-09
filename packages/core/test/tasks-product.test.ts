@@ -5,7 +5,7 @@ import { freshDb } from "./helpers";
 import type { Sql } from "../src/db/client";
 import { uploadDocument } from "../src/domain/documents";
 import { claimTask, controlTask, createTask, createTaskBatch, decideApproval, runTask } from "../src/tasks/agent";
-import { answerTask } from "../src/tasks/store";
+import { answerTask, deleteTask } from "../src/tasks/store";
 import { createBench } from "../../../ml/atlasbench/server.mjs";
 import { makeTask, validate } from "../../../ml/atlasbench/tasks.mjs";
 import { expert } from "../../../ml/train/expert";
@@ -105,4 +105,18 @@ describe("tasks: a site that saves as you type (real Chrome, the expert stands i
     expect(r.status_reason).toMatch(/Nothing was sent/);
     expect(r.result.siteSaved).toBeUndefined();
   }, 120_000);
+});
+
+describe("tasks: delete", () => {
+  it("refuses a task still going, deletes a finished batch with its tasks, and is scoped to the workspace", async () => {
+    const spec = { goal: "Fill it in.", startUrl: `${base}/jobs/apply`, allowedDomains: ["127.0.0.1"], allowLoopback: true, facts: [] };
+    const group = await createTaskBatch(sql, { workspaceId: ws, specs: [spec, spec] });
+    const gid = group;
+    await expect(deleteTask(sql, ws, gid)).rejects.toThrow(/Stop the task/);
+    const [{ id: other }] = await sql<{ id: string }[]>`insert into workspaces (name) values ('other') returning id`;
+    await expect(deleteTask(sql, other, gid)).rejects.toThrow(/already gone/);
+    await controlTask(sql, ws, gid, "cancel");
+    await deleteTask(sql, ws, gid);
+    expect((await sql`select 1 from tasks where id = ${gid} or parent_id = ${gid}`).length).toBe(0);
+  });
 });

@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import * as core from "@atlas/core";
-import { taskAnswerAction, taskApprovalAction, taskCorrectAction, taskControlAction } from "@/app/task-actions";
+import { taskAnswerAction, taskApprovalAction, taskCorrectAction, taskControlAction, taskDeleteAction } from "@/app/task-actions";
 import { ActionButton, ActionForm, Submit } from "@/components/action-form";
 import { Badge, Card, CardHeader, cn, Input, Notice, PageHeader, Select, Table, td, th } from "@/components/ui";
 import { ago, dateTime, host } from "@/lib/format";
 import { requireSession } from "@/lib/session";
-import { stepLine, TASK_STATE } from "@/lib/tasks";
+import { plain, stepLine, TASK_STATE } from "@/lib/tasks";
 
 export const metadata = { title: "Task" };
 
@@ -37,8 +37,8 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
   return (
     <>
       <PageHeader title={t.goal.length > 90 ? `${t.goal.slice(0, 90)}…` : t.goal} crumb={<Link href="/tasks" className="hover:text-fg">Tasks</Link>}
-        sub={<span className="flex flex-wrap items-center gap-2"><Badge tone={state.tone}>{state.label}</Badge>{t.status_reason && <span>{t.status_reason}</span>}</span>}
-        actions={!over && (
+        sub={<span className="flex flex-wrap items-center gap-2"><Badge tone={state.tone}>{state.label}</Badge>{t.status_reason && <span>{plain(t.status_reason)}</span>}</span>}
+        actions={over ? <ActionButton action={taskDeleteAction} hidden={{ taskId: id }} variant="ghost" confirm="Delete this task and its screenshots?" next="/tasks">Delete</ActionButton> : (
           <>
             {t.control === "run" ? <ActionButton action={taskControlAction} hidden={{ taskId: id, op: "pause" }}>Pause</ActionButton>
               : <ActionButton action={taskControlAction} hidden={{ taskId: id, op: "run" }} variant="primary">{t.control === "takeover" ? "I'm done, carry on" : "Resume"}</ActionButton>}
@@ -56,7 +56,6 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
             // eslint-disable-next-line @next/next/no-img-element
             ? <img src={`/api/tasks/${id}/shot/${shot.seq}`} alt={`The page Atlas is working on, at step ${shot.seq}`} className="w-full" />
             : <p className="px-6 py-16 text-center text-[13px] text-muted">{over ? "No screenshot was taken." : "Atlas has not opened the page yet."}</p>}
-          <p className="border-t border-line px-3 py-2 text-xs text-muted">This is a picture of Atlas's own browser at its latest step, not a live video.</p>
         </Card>
 
         <div className="space-y-4">
@@ -74,7 +73,7 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
           )}
           {approval && (
             <Card className="border-warn/40">
-              <CardHeader title={`OK to press "${approval.summary.target}"?`} sub={`${approval.summary.why} This OK is for exactly what is listed here on ${approval.summary.site}, and lapses ${ago(approval.expires_at)}.`} />
+              <CardHeader title={`OK to press "${approval.summary.target}"?`} sub={`${approval.summary.why} Expires ${ago(approval.expires_at)}.`} />
               <Table>
                 <thead><tr><th className={th}>Field</th><th className={th}>What will be sent</th></tr></thead>
                 <tbody>{approval.summary.payload.map((p) => <tr key={p.field}><td className={td}>{p.field}</td><td className={td}>{p.value}</td></tr>)}</tbody>
@@ -92,14 +91,13 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
                   <Input name="value" required aria-label="The new answer" placeholder="The new answer" className="min-w-0 flex-1" autoComplete="off" />
                   <Submit>Change it</Submit>
                 </ActionForm>
-                <p className="mt-2 text-xs text-muted">Nothing is sent. Atlas enters the new answer and asks for your OK again.</p>
               </details>
             </Card>
           )}
           {t.result?.receipt && <Notice tone="ok" title="What the site said">{t.result.receipt}</Notice>}
           {(t.result?.downloads?.length ?? 0) > 0 && (
             <Card>
-              <CardHeader title="Files the site sent" sub="Atlas kept them without opening them. Open a file only if you trust the site it came from." />
+              <CardHeader title="Files" />
               <ul>{t.result!.downloads!.map((f) => (
                 <li key={f.sha256} className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-[13px] last:border-0">
                   <a href={`/api/tasks/${id}/file/${f.sha256}`} className="min-w-0 truncate text-accent hover:underline">{f.name}</a>
@@ -110,7 +108,7 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
           )}
           {v && (
             <Card>
-              <CardHeader title="Checked on the page" sub={v.outcome === "verified" ? "Every value Atlas entered was read back from the page and matches." : v.outcome === "partial" ? "Some values are in place. See what is missing." : "Nothing could be confirmed on the page."} />
+              <CardHeader title="What's on the page" sub={v.outcome === "verified" ? undefined : v.outcome === "partial" ? "Some values are missing." : "Nothing could be confirmed."} />
               {v.checks.length > 0 && (
                 <Table>
                   <thead><tr><th className={th}>Field</th><th className={th}>On the page</th><th className={th}>From</th></tr></thead>
@@ -128,36 +126,18 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
               {v.notes.length > 0 && <ul className="list-disc space-y-1 px-8 py-3 text-xs text-warn">{v.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
             </Card>
           )}
-          <Card>
-            <CardHeader title="What Atlas did" sub={steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : undefined} />
-            {!steps.length ? <p className="px-4 py-6 text-xs text-muted">Nothing yet.</p> : (
-              <ol className="max-h-[28rem] overflow-y-auto">
-                {steps.map((x) => {
-                  const refused = x.decision === "deny" || x.decision === "invalid";
-                  return (
-                    <li key={x.seq} className="border-b border-line px-4 py-2 text-[13px] last:border-0">
-                      <span className={cn(refused && "text-muted line-through")}>{stepLine(x.proposal, x.target)}</span>
-                      <span className="block text-xs text-muted">
-                        {refused ? `Not allowed: ${x.decision_reason}` : x.decision === "needs_approval" ? "Waited for your OK" : x.decision === "pause" ? "Waited for you" : x.receipt?.observed ?? x.decision_reason}
-                      </span>
-                    </li>
-                  );
-                })}
+          {steps.length > 0 && (
+            <details className="rounded-lg border border-line bg-panel text-[13px]">
+              <summary className="cursor-pointer px-4 py-3 font-medium">Steps ({steps.filter((x) => x.decision !== "deny" && x.decision !== "invalid").length})</summary>
+              <ol className="max-h-[28rem] overflow-y-auto border-t border-line">
+                {steps.filter((x) => x.decision !== "deny" && x.decision !== "invalid").map((x) => (
+                  <li key={x.seq} className="border-b border-line px-4 py-2 last:border-0">{stepLine(x.proposal, x.target)}</li>
+                ))}
               </ol>
-            )}
-          </Card>
-          <details className="rounded-lg border border-line bg-panel px-4 py-3 text-xs text-muted">
-            <summary className="cursor-pointer text-[13px] font-medium text-fg">Details</summary>
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-              <dt>Model that ran</dt><dd>{t.model ?? `Not run yet${t.spec.model.model ? ` (chosen: ${t.spec.model.model})` : ""}`}</dd>
-              <dt>Site</dt><dd>{t.spec.allowedDomains.join(", ")}</dd>
-              <dt>May do by itself</dt><dd>{t.spec.allow.includes("external_write") ? "Read, fill in, save" : "Read and fill in only"}</dd>
-              <dt>Limits</dt><dd>{t.steps_used} of {t.spec.budget.maxSteps} steps · {t.spec.budget.maxMinutes} min</dd>
-              <dt>Facts given</dt><dd>{t.spec.facts.length}</dd>
-              {(t.result?.siteSaved?.length ?? 0) > 0 && <><dt>Saved by the site as typed</dt><dd>{t.result!.siteSaved!.join("; ")}</dd></>}
-              {(t.result?.blocked?.length ?? 0) > 0 && <><dt>Blocked</dt><dd>{t.result!.blocked!.join("; ")}</dd></>}
-            </dl>
-          </details>
+              <p className="border-t border-line px-4 py-2 text-xs text-muted">Model: {t.model ?? "not run yet"}</p>
+            </details>
+          )}
+          {(t.result?.siteSaved?.length ?? 0) > 0 && <Notice tone="warn" title="The site saved these as Atlas typed">{t.result!.siteSaved!.join("; ")}</Notice>}
         </div>
       </div>
     </>
@@ -174,11 +154,12 @@ function Batch({ t, kids }: { t: core.TaskRow; kids: Kid[] }) {
     <>
       <PageHeader title={t.goal.length > 90 ? `${t.goal.slice(0, 90)}…` : t.goal} crumb={<Link href="/tasks" className="hover:text-fg">Tasks</Link>}
         sub={`${kids.length} links · ${kids.filter((k) => core.TASK_FINAL.includes(k.status)).length} finished${waiting.length ? ` · ${waiting.length} waiting for your OK` : ""}`}
-        actions={!over && <ActionButton action={taskControlAction} hidden={{ taskId: t.id, op: "cancel" }} variant="danger" confirm="Cancel every task in this group that is not finished?">Cancel all</ActionButton>} />
+        actions={over ? <ActionButton action={taskDeleteAction} hidden={{ taskId: t.id }} variant="ghost" confirm="Delete these tasks and their screenshots?" next="/tasks">Delete</ActionButton>
+          : <ActionButton action={taskControlAction} hidden={{ taskId: t.id, op: "cancel" }} variant="danger" confirm="Cancel every task in this group that is not finished?">Cancel all</ActionButton>} />
       <div className="space-y-4">
         {waiting.map((k) => (
           <Card key={k.id} className="border-warn/40">
-            <CardHeader title={`${host(k.start_url)}: OK to press "${k.approval!.summary.target}"?`} sub={`${k.approval!.summary.why} This OK is for exactly what is listed here, and lapses ${ago(new Date(k.approval!.expires_at))}.`} />
+            <CardHeader title={`${host(k.start_url)}: OK to press "${k.approval!.summary.target}"?`} sub={`${k.approval!.summary.why} Expires ${ago(new Date(k.approval!.expires_at))}.`} />
             <Table>
               <thead><tr><th className={th}>Field</th><th className={th}>What will be sent</th></tr></thead>
               <tbody>{k.approval!.summary.payload.map((p) => <tr key={p.field}><td className={td}>{p.field}</td><td className={td}>{p.value}</td></tr>)}</tbody>
@@ -197,19 +178,18 @@ function Batch({ t, kids }: { t: core.TaskRow; kids: Kid[] }) {
                   <Input name="value" required aria-label="The new answer" placeholder="The new answer" className="min-w-0 flex-1" autoComplete="off" />
                   <Submit>Change it</Submit>
                 </ActionForm>
-                <p className="mt-2 text-xs text-muted">Nothing is sent. Atlas enters the new answer and asks for your OK again.</p>
               </details>
           </Card>
         ))}
         <Card>
-          <CardHeader title="Each link" sub="Every one runs by itself and waits for its own OK. Nothing is sent for one because you said yes to another." />
+          <CardHeader title="Links" />
           <ul>
             {kids.map((k) => (
               <li key={k.id} className="border-b border-line last:border-0">
                 <Link href={`/tasks/${k.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-panel-2">
                   <span className="min-w-0 flex-1 basis-64">
                     <span className="block truncate text-sm font-medium">{host(k.start_url)}</span>
-                    <span className="block truncate text-xs text-muted">{k.status_reason ?? k.start_url}</span>
+                    <span className="block truncate text-xs text-muted">{plain(k.status_reason) || k.start_url}</span>
                   </span>
                   <Badge tone={TASK_STATE[k.status].tone}>{TASK_STATE[k.status].label}</Badge>
                 </Link>

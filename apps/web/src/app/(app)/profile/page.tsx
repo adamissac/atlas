@@ -31,10 +31,9 @@ export default async function Memory() {
       <PageHeader title="Library" actions={<Link href="/api/memory/export" prefetch={false} className="text-xs text-muted underline hover:text-fg">Download everything here</Link>} />
       <SectionTabs section="library" active="/profile" />
       <div className="mx-auto max-w-3xl space-y-4">
-        <p className="text-[13px] text-muted">This is what Atlas knows about you. For each email or question it picks the few things that fit, not all of it. You can fix, pause or delete anything. Atlas does not see your ChatGPT history; it knows only what is on this page.</p>
 
         <Card>
-          <CardHeader title="Résumé" sub="Atlas reads the parts that fit each recipient, so emails can mention your real work" />
+          <CardHeader title="Résumé" />
           <div className="space-y-3 p-4">
             {resume
               ? <p className="text-[13px]"><Link href={`/files?doc=${resume.id}`} className="font-medium hover:text-accent">{resume.title}</Link> <span className="text-muted">· main résumé</span></p>
@@ -45,27 +44,28 @@ export default async function Memory() {
 
         {pending.length > 0 && (
           <Card>
-            <CardHeader title={`${pending.length} ${pending.length === 1 ? "thing" : "things"} to check`} sub="Atlas uses these only after you confirm them. Open one to fix or delete it"
+            <CardHeader title={`${pending.length} ${pending.length === 1 ? "thing" : "things"} to check`}
               action={<ActionButton action={factAction} hidden={{ op: "confirm_all" }} variant="primary">Confirm all</ActionButton>} />
             <ul className="divide-y divide-line">{pending.map((f) => <Row key={f.id} m={f} />)}</ul>
           </Card>
         )}
 
         <Card>
-          <CardHeader title="Bring it in from ChatGPT" sub="Connecting ChatGPT lets Atlas use your plan. OpenAI does not let any app read your chats or saved memories, so paste them here" />
+          <CardHeader title="Bring it in from ChatGPT" />
           <ActionForm action={memoryAction} hidden={{ op: "extract" }} resetOnSuccess className="space-y-3 p-4">
-            <ol className="list-decimal space-y-1 pl-4 text-xs text-muted">
+            <details className="text-xs text-muted"><summary className="cursor-pointer hover:text-fg">How</summary>
+            <ol className="mt-1 list-decimal space-y-1 pl-4">
               <li>Your saved memories: in ChatGPT open Settings, Personalization, Memory, Manage. Copy the list and paste it below.</li>
               <li>A chat that knows you well: open it, select all, copy, paste. Or ask ChatGPT “list everything you know about me” and paste the answer.</li>
-            </ol>
-            <Textarea name="text" rows={5} required placeholder="Paste here. Atlas pulls out the lasting facts and preferences about you. You check each one before it is used" />
+            </ol></details>
+            <Textarea name="text" rows={5} required placeholder="Paste here" />
             <Submit variant="secondary">Find what to remember</Submit>
           </ActionForm>
           <ChatGPTImport />
         </Card>
 
         <Card>
-          <CardHeader title="How you like things" sub="Preferences and standing instructions. Atlas follows them every time; a project's own rule wins inside that project" />
+          <CardHeader title="How you like things" />
           <ul className="divide-y divide-line">
             {rules.map((m) => <Row key={m.id} m={m} />)}
             {!rules.length && <li className="px-4 py-3 text-[13px] text-muted">Nothing yet. Tell Ask Atlas “remember i like short follow-ups”, or add one here</li>}
@@ -89,7 +89,7 @@ export default async function Memory() {
         </Card>
 
         <Card>
-          <CardHeader title="Emails that sound like you" sub="New emails match their voice and length. They never reuse the sentences or the facts" />
+          <CardHeader title="Emails that sound like you" />
           <ul className="divide-y divide-line">
             {examples.map((m) => <Row key={m.id} m={m} />)}
             {!examples.length && <li className="px-4 py-3 text-[13px] text-muted">None yet. After you approve an email you like, choose “Save as an example of how I write”. Or paste one you wrote</li>}
@@ -102,7 +102,7 @@ export default async function Memory() {
         </Card>
 
         <Card>
-          <CardHeader title="Links" sub="An email may include up to two of these when they back up what it says" />
+          <CardHeader title="Links" />
           <ActionForm action={linksAction} className="space-y-3 p-4">
             <div className="grid gap-3 sm:grid-cols-2">
               {core.PROFILE_LINKS.map((n) => <Field key={n} label={n}><Input name={n} inputMode="url" autoCapitalize="none" defaultValue={link(n)} placeholder={n === "GitHub" ? "https://github.com/you" : n === "LinkedIn" ? "https://linkedin.com/in/you" : "https://"} /></Field>)}
@@ -132,7 +132,7 @@ export default async function Memory() {
         ))}
 
         <Card>
-          <CardHeader title="Add facts about you" sub="One per line. Paste notes, a bio, or lines from another chat. You check each one before Atlas uses it" />
+          <CardHeader title="Add facts about you" />
           <ActionForm action={memoryAction} hidden={{ op: "bulk" }} resetOnSuccess className="space-y-3 p-4">
             <Textarea name="text" rows={4} required placeholder={"Sophomore studying computer science at Example University\nBuilt a 3-joint robot arm and wrote its controller in Python"} />
             <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="is_private" /> Private: keep for me, never send to the AI</label>

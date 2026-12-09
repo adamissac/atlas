@@ -125,11 +125,11 @@ export function ProjectSettings({ projectId, project, accounts, providers, atlas
             </Select>
           </Field>
           <Field label="Hoping for" className="md:col-span-2"><Input value={String(p.email.desired_result ?? "")} placeholder="e.g. a spot in the lab this summer" onChange={(ev) => e("desired_result", ev.target.value)} /></Field>
-          <Field label="If not, ask for" hint="A softer ask the email offers if the main one isn't possible. Leave empty for none."><Input value={String(p.email.soft_ask ?? "")} placeholder="e.g. advice on how to prepare" onChange={(ev) => e("soft_ask", ev.target.value)} /></Field>
+          <Field label="If not, ask for"><Input value={String(p.email.soft_ask ?? "")} placeholder="e.g. advice on how to prepare" onChange={(ev) => e("soft_ask", ev.target.value)} /></Field>
           <Field label="Your name"><Input value={String(p.email.sender_name ?? "")} onChange={(ev) => e("sender_name", ev.target.value)} /></Field>
           <Field label="Tone"><Input value={String(p.email.tone ?? "")} onChange={(ev) => e("tone", ev.target.value)} /></Field>
           <Field label="Length"><Input value={String(p.email.target_length ?? "")} onChange={(ev) => e("target_length", ev.target.value)} /></Field>
-          <Field label="Follow up after (days, 0 = never)" hint="One short note in the same thread, only if they haven't answered. Never after a bounce, a no or an opt-out; it waits while they're away. You approve it like any email."><Input type="number" min={0} value={p.email.follow_up_days} onChange={(ev) => e("follow_up_days", num(ev.target.value))} /></Field>
+          <Field label="Follow up after (days, 0 = never)"><Input type="number" min={0} value={p.email.follow_up_days} onChange={(ev) => e("follow_up_days", num(ev.target.value))} /></Field>
           <Field label="Max emails per day"><Input type="number" max={50} value={p.email.daily_send_limit} onChange={(ev) => e("daily_send_limit", num(ev.target.value))} /></Field>
           <Field label="Gmail search for past emails"><Input value={String(p.email.historical_search_query ?? "")} onChange={(ev) => e("historical_search_query", ev.target.value)} /></Field>
           <Field label="Signature" className="md:col-span-3"><Textarea rows={3} value={String(p.email.signature ?? "")} onChange={(ev) => e("signature", ev.target.value)} /></Field>

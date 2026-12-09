@@ -75,3 +75,10 @@ export async function taskCorrectAction(_: ActionState, fd: FormData): Promise<A
   revalidatePath("/tasks", "layout");
   return ok ? done("Changed. Nothing was sent; Atlas will ask again with the new answer.") : fail("This request has expired or was already answered.");
 }
+
+export async function taskDeleteAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const ctx = await requireSession();
+  try { await core.deleteTask(db(), ctx.workspaceId, s(fd, "taskId"), ctx.userId); } catch (e) { return fail((e as Error).message); }
+  revalidatePath("/tasks", "layout");
+  return done("Deleted");
+}

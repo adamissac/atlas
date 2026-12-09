@@ -12,7 +12,7 @@ export default async function NewProject({ searchParams }: { searchParams: Promi
   if (!(await searchParams).manual) {
     return (
       <div className="mx-auto max-w-3xl">
-        <PageHeader title="New project" sub="Say what you want. Atlas works out the rest and shows you before anything starts" />
+        <PageHeader title="New project" />
         <Composer autoFocus />
         <p className="mt-6 text-xs text-muted"><Link href="/projects/new?manual=1" className="underline hover:text-fg">Set every option yourself instead</Link></p>
       </div>

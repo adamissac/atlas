@@ -141,7 +141,6 @@ export function EmailEditor(p: EditorProps) {
                       </label>
                     ))}
                   </fieldset>
-                  <p className="text-muted">The newest version of each file is attached. It counts as a change: checked again and needs your OK.</p>
                   <Submit variant="secondary">Use these files</Submit>
                 </ActionForm>
               </details>
@@ -211,15 +210,7 @@ export function EmailEditor(p: EditorProps) {
               {!!p.accountId && !p.inMailbox && (
                 <ActionButton action={saveProviderDraftAction} hidden={{ draftId: p.draftId, accountId: p.accountId }} variant="ghost" title="Puts it in your Gmail drafts. Doesn't send.">Save to Gmail drafts</ActionButton>
               )}
-              <details className="relative ml-auto">
-                <summary className="flex h-9 cursor-pointer list-none items-center rounded-md px-3 text-[13px] text-muted hover:bg-panel-2 hover:text-fg md:h-8">Skip…</summary>
-                <div className="absolute right-0 bottom-full z-20 mb-2 w-72 rounded-md border border-line bg-panel p-3 shadow-lg">
-                  <ActionForm action={rejectDraftAction} hidden={{ draftId: p.draftId }} next={p.next} className="space-y-2">
-                    <Input name="reason" placeholder="Why? (optional, Atlas can learn from it)" />
-                    <Submit variant="danger">Skip this email</Submit>
-                  </ActionForm>
-                </div>
-              </details>
+              <ActionButton action={rejectDraftAction} hidden={{ draftId: p.draftId }} next={p.next} variant="ghost" className="ml-auto">Delete</ActionButton>
               {blocked && <span className="w-full text-xs text-err">Fix what the checks found (edit it, or ask Atlas) before it can be sent.</span>}
               {!p.from && !blocked && <span className="w-full text-xs text-muted">{p.fromHint ?? "Choose the mailbox it sends from"} <Link href="/integrations" className="underline">Mailboxes</Link></span>}
               {p.inMailbox && <span className="text-xs text-muted">Also in your Gmail drafts</span>}

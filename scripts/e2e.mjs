@@ -157,21 +157,15 @@ async function main() {
   await main.getByRole("link", { name: /e2e-portfolio\.txt/ }).first().waitFor();
   ok(await main.getByRole("button", { name: /^Approve( for later)?$/ }).isVisible(), "changing the attachments must need approval again");
 
-  say("reject a third email with a reason: Atlas asks before making it a rule");
+  say("delete a third email in one click");
   await main.locator("table tbody tr a").nth(2).click();
   await main.getByText(/Version history · 4 versions/).first().waitFor({ state: "detached" });
-  await main.locator("summary", { hasText: /^Skip…$/ }).click();
-  await main.locator('input[name="reason"]').fill("too formal and far too long");
-  await main.getByRole("button", { name: "Skip this email", exact: true }).click();
-  await main.locator("summary", { hasText: /^Skip…$/ }).waitFor({ state: "detached" }); // a skipped email can no longer be edited or skipped
+  await main.getByRole("button", { name: "Delete", exact: true }).click();
+  await main.getByRole("button", { name: "Delete", exact: true }).waitFor({ state: "detached" }); // a deleted email can no longer be edited or deleted
 
   say("Ask Atlas sees the page and acts through the backend");
   await page.keyboard.press("Meta+j");
   const ask = page.getByRole("complementary", { name: "Ask Atlas" });
-  await ask.getByText("this person and their email").first().waitFor();
-  await ask.getByText("too formal and far too long").first().waitFor(); // the rejection reason, offered as a rule
-  await ask.getByRole("button", { name: "Yes, do it" }).click();
-  await ask.getByText("Saved. It applies to this project").first().waitFor();
   await ask.getByLabel("Message Atlas").fill("remember i like short follow-ups");
   await ask.getByLabel("Send").click();
   await ask.getByText("Saved to memory").first().waitFor();

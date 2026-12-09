@@ -2,7 +2,8 @@ import { config } from "../config";
 import type { Sql } from "../db/client";
 import { audit } from "../domain/events";
 import { checkUrl } from "./policy";
-import { TaskSpecZ, type TaskSpec, type TaskStatus, type TaskVerification } from "./schemas";
+import { storage } from "../storage";
+import { TASK_FINAL, TaskSpecZ, type TaskSpec, type TaskStatus, type TaskVerification } from "./schemas";
 
 /** Everything about tasks that only touches the database. Safe to import from the web app: no browser in here. */
 export interface TaskRow {
@@ -55,6 +56,18 @@ export async function controlTask(sql: Sql, workspaceId: string, taskId: string,
   // Cancelling a batch cancels every task in it that is not over.
   if (row && control === "cancel") for (const c of await sql<{ id: string }[]>`select id from tasks where parent_id = ${taskId} and workspace_id = ${workspaceId}`) await controlTask(sql, workspaceId, c.id, "cancel", userId);
   return !!row;
+}
+
+/** Deletes a finished task (and a batch with all its tasks), its steps and the screenshots and files it kept. */
+export async function deleteTask(sql: Sql, workspaceId: string, taskId: string, userId?: string | null) {
+  const ids = (await sql<{ id: string; status: TaskStatus }[]>`select id, status from tasks where workspace_id = ${workspaceId} and (id = ${taskId} or parent_id = ${taskId})`);
+  if (!ids.length) throw new Error("That task is already gone.");
+  if (ids.some((t) => !TASK_FINAL.includes(t.status))) throw new Error("Stop the task before deleting it.");
+  const keys = await sql<{ k: string }[]>`select storage_key as k from task_artifacts where task_id in ${sql(ids.map((t) => t.id))}
+    union select screenshot_key from task_steps where task_id in ${sql(ids.map((t) => t.id))} and screenshot_key is not null`;
+  await sql`delete from tasks where workspace_id = ${workspaceId} and id = ${taskId}`;
+  for (const { k } of keys) await storage().remove(k).catch(() => {});
+  await audit(sql, { workspaceId, userId, action: "task.delete", entity: "task", entityId: taskId });
 }
 
 export async function answerTask(sql: Sql, workspaceId: string, taskId: string, answer: string, userId?: string | null) {

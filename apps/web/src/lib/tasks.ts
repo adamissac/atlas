@@ -40,3 +40,12 @@ export function stepLine(p: { step?: { action?: string; text?: string; option?: 
     default: return s.action;
   }
 }
+
+/** A task's reason in plain words: browser and network errors become one short sentence. */
+export function plain(reason: string | null | undefined): string {
+  const r = (reason ?? "").trim();
+  if (/net::ERR_|page\.goto|NS_ERROR|ECONNREFUSED|ENOTFOUND|chrome-error/i.test(r)) return "The page didn't load.";
+  if (/Timeout \d+ms|timed out/i.test(r)) return "The page took too long to respond.";
+  if (/Target (page, context or browser )?(has been )?closed|browser has disconnected/i.test(r)) return "The browser closed before Atlas finished.";
+  return r.replace(/\s+at https?:\/\/\S+/g, "").replace(/\s*\(?[a-z]+\.[a-zA-Z]+: [^)]*\)?/g, (m) => (/^\s*\(?(page|locator|frame|browser)\./.test(m) ? "" : m));
+}

@@ -355,8 +355,8 @@ export async function rejectDraftAction(_: ActionState, fd: FormData) {
     await core.rejectDraft(db(), ctx.workspaceId, ctx.userId, s(fd, "draftId"), s(fd, "reason"));
     // A reason is worth keeping: offer it (never apply it) as a rule for the rest of the project.
     const asked = await core.proposeFromRejection(db(), ctx.workspaceId, s(fd, "draftId"), s(fd, "reason")).catch(() => false); // the rejection already stands
-    if (asked) return done("Rejected. Atlas asks in Ask Atlas whether to follow your reason from now on");
-    return done("Rejected");
+    if (asked) return done("Deleted. Atlas asks in Ask Atlas whether to follow your reason from now on");
+    return done("Deleted");
   });
 }
 /** The checks an email gets when the owner changes it, so an edit and a restored version are judged the same way. */
