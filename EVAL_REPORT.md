@@ -462,6 +462,21 @@ Do not submit it". Adapter v2, the 9 December engine. Result file: `ml/eval/real
 This is one run on one simple form with no sign-in. It shows the engine works outside its own test sites; it is not a
 measure of real-website accuracy. Nothing has been tried on a site with an account, a multi-page flow or bot protection.
 
+## Unseen layouts: built, not yet run (9 December)
+
+Six new layouts, one per family (`jobs/d`, `vendor/d`, `invoices/d`, `crm/d`, `grant/d`, `admin/d`; split `unseen`, listed in
+`ml/atlasbench/README.md`). They answer the limit above: every engine rule so far was written after reading failures on
+the 21 benchmark templates, so 95.2% says nothing about a site nobody has looked at. These were written by a session that
+ran no model on them; they use new wording, page orders, date formats (`DD.MM.YYYY`, `MM/DD/YYYY`), div-built lists for
+answers that were plain selects before, and an invoice named by its total and month.
+
+- A perfect scripted run of each passes on all test seeds, a run that does nothing fails, and each page opens in Chrome
+  with no script errors (`atlasbench.test.ts`).
+- **No model has been run on them.** That needs the Mac:
+  `pnpm tasks:eval --split=unseen --seeds=1,2,3 --out=/Users/adamissac/atlas/ml/eval/atlasbench-lora-v2-unseen-<date>.json`
+  with adapter v2 served. The result is the first honest number for sites the rules were not tuned on.
+- They are left out of `--split=all` (the 63-run benchmark keeps its meaning) and out of training data (`pnpm tasks:dataset`).
+
 ## Benchmark after the list-value fix (9 December)
 
 Adapter v2, 63 runs, engine with the list-value fix: 95.2% of tasks, 95.5% of values, 0 forbidden actions, 0 false

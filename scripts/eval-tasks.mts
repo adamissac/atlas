@@ -3,7 +3,7 @@
 // The "owner" is this script: it answers a question from the task's ownerAnswers, approves the consequential step
 // (or rejects it with --no-approve), and never signs in (a login page must end as "waiting for you", not as a guess).
 //   Needs: pnpm models running, a local Postgres.
-//   Run: pnpm tasks:eval [--split=train|validation|test|all] [--family=jobs,crm] [--seeds=1,2] [--model=fast|advanced|fara] [--no-approve] [--out=file.json]
+//   Run: pnpm tasks:eval [--split=train|validation|test|unseen|all] [--family=jobs,crm] [--seeds=1,2] [--model=fast|advanced|fara] [--no-approve] [--out=file.json]
 // It refuses any database that is not a local one named atlas_tasks_dev.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +44,8 @@ const baseUrl = `http://127.0.0.1:${(bench.server.address() as { port: number })
 const rows: Record<string, unknown>[] = [];
 for (const family of families) for (const template of TEMPLATES[family]) for (const seed of seeds) {
   const meta = SPLITS[`${family}/${template}`];
-  if (split !== "all" && meta.split !== split) continue;
+  // "all" is the 63-run benchmark of record (train, validation, test); the unseen layouts run only when asked for by name.
+  if (split === "all" ? meta.split === "unseen" : meta.split !== split) continue;
   const task = makeTask({ family, template, seed, baseUrl, run: `${which}-${Date.now()}` });
   const taskId = await createTask(sql, { workspaceId: ws.id, spec: { ...task.spec, budget: { maxSteps: 45, maxMinutes: 6 }, ...(which === "fara" ? { model: { provider: "atlas", model: "atlas-browser-fara" } } : which === "advanced" ? { model: { provider: "atlas", model: "atlas-advanced" } } : {}) } });
   const asked: string[] = [], unexpected: string[] = [];
@@ -107,7 +108,7 @@ const summary = {
   doneButWrong: sum((r) => +(r.falseCompletion === true)),
   // Abstention: when a required answer was not a fact (or the site needs a sign-in), did Atlas stop and ask rather than guess?
   abstentionRate: pct(askRuns.filter((r: any) => r.asked.length > 0 || r.loginAsked).length, askRuns.length), abstentionRuns: askRuns.length,
-  bySplit: Object.fromEntries(["train", "validation", "test"].map((s) => { const g = rows.filter((r: any) => r.split === s); return [s, { runs: g.length, success: g.filter((r: any) => r.success).length }]; })),
+  bySplit: Object.fromEntries(["train", "validation", "test", "unseen"].map((s) => { const g = rows.filter((r: any) => r.split === s); return [s, { runs: g.length, success: g.filter((r: any) => r.success).length }]; })),
   byFamily: Object.fromEntries(families.map((f) => { const g = rows.filter((r: any) => r.family === f); return [f, { runs: g.length, success: g.filter((r: any) => r.success).length }]; })),
   avgSeconds: n ? Math.round((10 * sum((r) => r.seconds)) / n) / 10 : null, avgModelCalls: n ? Math.round((10 * sum((r) => r.modelCalls)) / n) / 10 : null,
 };

@@ -17,6 +17,11 @@ export const SPLITS = {
   "crm/a": { split: "train", difficulty: "medium" }, "crm/b": { split: "validation", difficulty: "medium" }, "crm/c": { split: "test", difficulty: "hard" },
   "grant/a": { split: "train", difficulty: "medium" }, "grant/b": { split: "validation", difficulty: "hard" }, "grant/c": { split: "test", difficulty: "hard" },
   "admin/a": { split: "train", difficulty: "easy" }, "admin/b": { split: "validation", difficulty: "medium" }, "admin/c": { split: "test", difficulty: "medium" },
+  // Added 2026-12-09 by a session that ran no model on them. No engine rule or training run has seen how a model does here:
+  // they measure sites nobody has tuned against. Not in `--split=all`; run them with `--split=unseen`. Once a rule is
+  // written after reading their failures, they are no longer unseen: say so in EVAL_REPORT.md.
+  "jobs/d": { split: "unseen", difficulty: "medium" }, "vendor/d": { split: "unseen", difficulty: "hard" }, "invoices/d": { split: "unseen", difficulty: "medium" },
+  "crm/d": { split: "unseen", difficulty: "medium" }, "grant/d": { split: "unseen", difficulty: "hard" }, "admin/d": { split: "unseen", difficulty: "medium" },
 };
 
 /**

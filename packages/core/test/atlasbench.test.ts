@@ -236,7 +236,7 @@ describe("AtlasBench: records, splits, isolation, and nothing given away", () =>
     for (const family of FAMILIES) {
       const splits = TEMPLATES[family].map((t) => SPLITS[`${family}/${t}`]);
       expect(TEMPLATES[family].length).toBeGreaterThanOrEqual(3);
-      expect(splits.every((s) => ["train", "validation", "test"].includes(s.split) && ["easy", "medium", "hard"].includes(s.difficulty))).toBe(true);
+      expect(splits.every((s) => ["train", "validation", "test", "unseen"].includes(s.split) && ["easy", "medium", "hard"].includes(s.difficulty))).toBe(true);
       expect(splits.some((s) => s.split === "test")).toBe(true);
       expect(splits.some((s) => s.split === "train")).toBe(true);
     }

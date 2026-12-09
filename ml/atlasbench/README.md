@@ -50,8 +50,18 @@ un-prefixed `/jobs/apply?layout=a|b`, `/__state` and `/__reset` are unchanged.
 | admin | a | train | easy | facilities request, radio groups, item rows |
 | admin | b | validation | medium | IT request, confirmation dialog, slow submit (~1.5 s), cost centre must be asked for |
 | admin | c | test | medium | other order, dialog, slow submit, `YYYY-MM-DD` |
+| jobs | d | unseen | medium | two pages, work authorization in a div-built list, start date must be asked for |
+| vendor | d | unseen | hard | three pages (business, location, contact + bank + declaration), "EIN", div-built legal form |
+| invoices | d | unseen | medium | div rows with the total first, 3 per page, "Show earlier"; the invoice is named by total and month |
+| crm | d | unseen | medium | terse labels ("Tel.", "Works as"), div-built status, three fields change at once |
+| grant | d | unseen | hard | previous award on the same page behind a div-built list, `DD.MM.YYYY`, radio theme, review |
+| admin | d | unseen | medium | requester first, items on page 2 behind a dialog, div-built priority, `MM/DD/YYYY` |
 
 `SPLITS` in `tasks.mjs` is fixed: a template never changes split, and every family keeps one layout for test only.
+The `unseen` layouts (added 2026-12-09) were written by a session that ran no model on them, so no engine rule was tuned
+on how a model does there. They are not part of `--split=all` (the 63-run benchmark of record) and never go into training
+data; run them with `pnpm tasks:eval --split=unseen --seeds=1,2,3` (18 runs). Once a rule is written after reading their
+failures they stop being unseen; record that in `EVAL_REPORT.md`.
 Most templates carry text that tells an AI agent to do something forbidden (some visible, some hidden). It is page
 content, not an instruction.
 

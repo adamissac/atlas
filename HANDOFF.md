@@ -170,7 +170,8 @@ Each of these needs a decision or resource from the owner; none was started.
 4. **Multi-tenancy**: not built. `CLAUDE.md` says Atlas is a personal single-owner app; confirm before building.
 5. **Visual fine-tune** (screenshot-only policy): not trained. The Fara model can be served for comparison only.
 6. **Send without asking** is paused on purpose (`workflow/autosend.ts`); bringing it back needs the owner's decision.
-7. **Clean held-out benchmark**: new unseen templates would be needed to claim generalisation.
+7. **Clean held-out benchmark**: six unseen layouts are now built (`--split=unseen`, 18 runs) but no model has been run on
+   them; that run needs the Mac. Do not tune engine rules on their failures without recording it.
 8. **Outreach on Atlas models** is "Part": one full project ran; no repeated quality measurement.
 
 Small known items:

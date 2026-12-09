@@ -188,7 +188,7 @@ from the real model are only in `EVAL_REPORT.md`.
 
 1. **Accuracy.** Adapter v2 on the engine of 9 December: 84 to 87% of tasks (gate 80%, met), 88 to 90% of values (gate 95%, not met), no wrong result reported as done in the latest run (their two causes were fixed). What is left is the model's: picking a record by description, repeating line items, paging. A third adapter with two-page layouts added scored 52% (worse on every unseen layout) and is not used; more variants of the same nine templates is not the way. The engine is no longer
    the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
-   more templates, and new held-out templates nobody has looked at.
+   more templates, and new held-out templates nobody has looked at. Six such layouts now exist (`--split=unseen`, 9 December); not yet run with a model.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
 3. **Autosave sites** (a site that sends as you type) are not tested.
 4. Reinforcement learning beyond the one filtered round (it did not help; the owner does not need it unless it makes the product much better); a visual fine-tune; MolmoWeb in its own format.
