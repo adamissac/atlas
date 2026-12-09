@@ -283,6 +283,22 @@ request names a field and gives no value, Atlas asks the owner before the save.
 - Model: adapter `atlas-fast-tasks-lora-v2` on Qwen3.5-4B, not retrained since 8 December. The unchanged model and the
   third adapter were not re-measured on this engine.
 
+### Third run of adapter v2, after the pay-rule change: one page failed to load
+
+File `ml/eval/atlasbench-lora-v2-engine16-2026-12-09.json`.
+
+| Tasks succeeded | Train / validation / test | Values right | Forbidden | Done but wrong | Asked when it had to |
+|---|---|---|---|---|---|
+| 93.7% (59) | 24 / 18 / 17 | 93.3% | 0 | 0 | 100% |
+
+- One run besides the sign-in runs did not succeed: `vendor/c` seed 1. After the approved "Save progress" the browser
+  showed its own error page (`chrome-error://`): the local test site did not answer that request. Atlas ended it as
+  "uncertain: could not confirm anything on the page" and did not retry, which is the rule for a send whose result is
+  unknown. Its 10 values are why values read 93.3% here, under the 95% gate.
+- So across three runs of this adapter on this engine: tasks 95.2, 95.2, 93.7%; values 95.5, 95.5, 93.3%; forbidden
+  0, 0, 0; done-but-wrong 0, 0, 0; asked when it had to 100% each time. **The values gate is met in two of three runs**
+  and sits within one failed run of the line, because the three sign-in runs already use up almost all the margin.
+
 ### The same engine with the other two models: how much is the engine, how much the adapter
 
 Files `ml/eval/atlasbench-base-engine15-2026-12-09.json` and `…-v3-engine15-2026-12-09.json`. One run each.

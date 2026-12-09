@@ -317,3 +317,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-09: when a request names a field without a value Atlas asks the owner before saving. Benchmark: 95.2% of tasks, values 95.5%, 0 forbidden, 0 false success, 100% abstention: all five gates met in one run (fictional sites, tuned-against benchmark, one run).
 - 2026-12-09: the benchmark was run a second time on the same engine with the same result (all five gates met).
 - 2026-12-09: same engine, other models: unchanged 4B 63.5% of tasks (2 false successes), adapter v3 65.1% (3 forbidden actions); adapter v2 95.2%. Policy fix from that run: "leave payments alone" and "download only" forbid a pay button; only the verb "pay" asks for one.
+- 2026-12-09: third run of adapter v2 after the pay-rule change: 93.7% of tasks, values 93.3%, 0 forbidden, 0 false success. One run lost to a page of the test site that did not load (reported as uncertain, not retried).
