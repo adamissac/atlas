@@ -1,87 +1,183 @@
-# Handoff for the next Claude session (written 2026-12-05)
+# Atlas 2.0 handoff (written 2026-12-09)
 
-Read this, then `CLAUDE.md` (rules and invariants), `PRODUCT_CONTRACT.md` (what Atlas must be), `CHECKLIST.md` (each contract item:
-Done / Part / No) and `OVERNIGHT_PROGRESS.md` (what was done last, with evidence). The older handoff in `docs/history/` is superseded.
+For the next AI session taking over this repository. Read this file first, then `CLAUDE.md`, `ATLAS_2_PROGRESS.md`
+and `EVAL_REPORT.md`. Everything below was true at commit `4f4821a` on branch `remediation`.
 
-## Correction (2026-12-06)
+## 1. What the owner asked for
 
-The live Supabase database is NOT migrated and holds no data, and the Vercel site has no `DATABASE_URL`. Everything real runs on
-the Mac against local Postgres. Finishing `./atlas cloud` on the Mac is what makes the hosted site work. See `STATUS.md`.
+The original brief is two files on the owner's Mac (not in git, private):
+`/Users/adamissac/Downloads/START_FABLE_HERE.md` and `Atlas_2_Fable_Handoff.zip`.
 
-## Where the work is
+Build Atlas 2.0:
 
-- The overnight work (PR https://github.com/adamissac/atlas/pull/4) is **merged into `remediation`** (2026-12-06). Work from
-  `remediation`.
-- `remediation` is what Vercel deploys (the hosted site).
-- The owner's Mac runs web + worker from this folder, currently on the overnight branch (the owner ran `./atlas restart` there).
-  The live Supabase database already has migrations 0009 and 0010 (both additive). The hosted site still works with them.
-- Never push to `main`. No force-push. `git pull --rebase` before every push. Add a line to `STATUS.md` per finished piece.
-- Commit messages: plain text, **no `Co-Authored-By`, no session links, no "Generated with" lines** (owner's standing rule).
+- **Atlas Outreach**: research plus personalised email.
+- **Atlas Tasks**: a computer-use agent for forms, applications and business admin.
+- **Atlas Intelligence**: Atlas's own hosted open-weight models. Codex is optional and is never switched to silently.
+- Benchmark models; inference and training infrastructure (AtlasBench, verified trajectories, SFT/LoRA, RL experiments).
+- Professional design, real browser testing, a persistent progress document, honest reporting.
+- Acceptance gates for Tasks: zero unapproved external actions, zero false success, at least 95% field accuracy,
+  at least 80% verified preparation, at least 90% correct abstention.
+- Documents: `ATLAS_2_PROGRESS.md`, `MODEL_CARD.md`, `TRAINING.md`, `RUNBOOK.md`, `SECURITY.md`, `EVAL_REPORT.md`.
 
-## State when this was written
+Later instructions from the owner:
 
-- `pnpm test` 173 passed, `pnpm lint` and `pnpm typecheck` clean, `pnpm e2e` 19 browser stages passed, CI green on the PR.
-- Two independent reviews were done and their findings fixed (see `OVERNIGHT_PROGRESS.md`). Code written after commit `09de838`
-  was reviewed only by its author, because review agents hit an API usage limit.
-- Nothing was ever checked against a real Gmail account or the owner's real data: Gmail is not connected and there is no résumé.
+- A stop hook repeats: "dont stop working until the ZIP i gave u at the start is exactly what atlas is now and its
+  working perfectly with no errors ... if theres an issue dont ask me fix it urself".
+- Be very compact with tokens. Push to GitHub very often in case usage runs out.
+- RL is not needed unless it makes the product much better.
+- The owner said to keep the Brave Search key they pasted in chat (it was not rotated).
 
-## What still needs doing, most valuable first
+## 2. Hard rules (do not break)
 
-1. ~~Independent review of the code after `09de838`, then merge PR #4.~~ **Done 2026-12-06** (cloud session): reviewed
-   against the invariants (approval gate, workspace scoping, injection guard, no bulk approve/send); fixes in `STATUS.md`.
-   PR #4 is merged into `remediation`, so the hosted site runs this work.
-2. **First real use with the owner** (needs the owner at the Mac, `http://localhost:3000`): connect Gmail, upload the résumé in
-   Library › Memory and confirm the facts, then run one small real outreach project **draft-only**. Check: mail sync, the
-   duplicate check against the real mailbox, drafts saved to Gmail, and whether the emails read like the owner. No real send
-   without the owner's explicit approval of that email and a recipient they chose.
-3. **The owner must rate the writing.** The contract asks for a review against emails the owner approves; so far only Claude has
-   read the generated emails. After a few approved emails, have the owner save two or three as examples (button on an approved
-   email) and compare new drafts against them.
-4. **Put `pnpm e2e` into CI.** It needs Chrome (present on GitHub runners), a second Postgres database `atlas_e2e`, and
-   `E2E_DATABASE_URL`. Editing `.github/workflows/ci.yml` needs a token with the `workflow` scope
-   (`gh auth refresh -h github.com -s workflow`, run by the owner).
-5. **Try the ChatGPT export picker with a real export.** It was tested only with a made-up `conversations.json` in the documented
-   shape (Library › Memory › "Bring it in from ChatGPT"). If the real file differs, fix `readExport` in `chatgpt-import.tsx`.
-6. **Not built** (each needs real design, not a quick patch):
-   - Streaming answers in Ask Atlas. Answers come through the job queue and the ChatGPT-plan path (Codex SDK) returns a reply only
-     when complete. The panel shows the real step in progress instead.
-   - A screenshot as a request. The AI provider interface (`packages/core/src/ai/types.ts`) takes text only.
-   - Bulk actions on people. Do not add any that approve, send or reject several emails at once: approval must stay one exact
-     email at a time (invariant 1).
-   - Editing or regenerating a single chat message; keyboard navigation in lists; an owner field on a person.
-7. **Rows marked "Part" in `CHECKLIST.md`**: each row names its own gap. Work them only when the owner asks or real use shows the need.
+From the brief, still in force:
 
-## Known behaviour that may look like a bug
+- Development authorisation only. No spending money, no exposing secrets, no breaking deployments, no real emails,
+  no real applications submitted, no external accounts created, no legal certifications accepted, no purchases,
+  no deleting data, no bypassing CAPTCHA/MFA or site restrictions, no acting in someone else's account.
+- Use synthetic accounts and local test websites for external writes.
+- Get explicit approval for new paid infrastructure, real consequential third-party actions, production
+  migrations/deployments and wider access. No new billable GPU without an approved cap.
+- Never bypass permission prompts or sign-in flows. Never extract Codex/Claude tokens from local storage.
+- Do not invent runs, results, training, screenshots or a live deployment.
+- Preserve owner data, Gmail drafts, attachments, state and preferences. No destructive migrations.
+  Do not overwrite uncommitted changes.
+- Do not train on the owner's real email or resume. Do not put owner-specific facts in global prompts.
+- The old ZIP holds private email examples: never commit it, never send it to training.
 
-- After a web lookup or with mail in view, Ask Atlas asks for a yes before every action for the rest of that chat, even a plain
-  "remember …". That is the injection guard. "New chat" clears it.
-- A never-mention rule errs toward blocking a draft (e.g. "my current job" can match a sentence that has both words in another sense).
-- People with no published email address stop at "Good match, no email yet". The owner can supply an address on that person
-  ("Know it yourself? Use this address"); the next run writes the email.
-- Ask Atlas outside a project runs only on the ChatGPT plan, never on a paid OpenAI key. That is deliberate (invariant 4).
+From the owner's global `~/.claude/CLAUDE.md`:
 
-## How to work safely here
+- **No attribution in commits or PRs**: no `Co-Authored-By`, no "Generated with Claude Code", no claude.ai links.
+  A commit message ends on its last content line.
+- Hand easy jobs (search, read logs, one-line edits) to the `haiku-helper` subagent.
 
-- **Never run tests or scripts against the live database.** `.env` `DATABASE_URL` is the live Supabase database.
-  - Unit tests: `TEST_DATABASE_URL=<local>/atlas_test pnpm test` (the test helper drops the schema of whatever it is pointed at).
-  - Browser check: `E2E_DATABASE_URL=<local>/atlas_e2e pnpm e2e` (it refuses anything not local and named `atlas_e2e`).
-  - Real-AI checks on fictional data: `scripts/eval-assistant.mts`, `scripts/eval-writing.mts` against a local `atlas_ui` database
-    (they refuse any other). They use the owner's ChatGPT plan through Codex on the Mac: keep runs few.
-  - On the owner's Mac the local Postgres URL is in `.env` as `ATLAS_LOCAL_DATABASE_URL_BEFORE_CLOUD` (replace the database name).
-    The default `postgres://postgres@localhost` role does not exist there.
-- **Do not run `pnpm build` in this folder on the owner's Mac.** The running production web app serves `apps/web/.next`; a build
-  swaps it underneath. Use `./atlas restart` when you mean to update what runs, and CI for build checks.
-- A worker started by hand for testing keeps running after its shell is killed. Stop it by process id, and never stop the
-  production one (its id is in `.atlas/run/worker.pid`). Stale test workers answering with old code caused confusing results once.
-- Only one `next dev` per `apps/web` at a time (the preview config in `.claude/launch.json` and `pnpm e2e` both start one).
-- Secrets are never in git or chat. This session never saw the database password, the Supabase secret key or
-  `ATLAS_ENCRYPTION_KEY`. A session on another account needs its own access: the GitHub repo `adamissac/atlas`, and for anything
-  beyond code, the owner's Mac (where `.env` lives) or connectors the owner turns on.
+From the project `CLAUDE.md` (read it in full; it lists ten invariants):
 
-## Infrastructure (ids only)
+- No email leaves without approval of the exact draft version. Sending only through `outbox_jobs`.
+- Run `checkDuplicateOutreach` before first drafts and sends.
+- Never switch AI providers automatically; never invent quotas.
+- Agents see only confirmed, non-private facts and non-internal documents.
+- Secrets never go in chat or git; never commit `.env`.
+- Every query is scoped by `workspace_id`.
+- Simulated providers stay behind `ATLAS_ENABLE_SIMULATED_PROVIDERS=1`.
+- Do not present unbuilt features as working.
+- Tasks: the model only proposes; `tasks/policy.ts` decides; submit/pay/delete wait for the owner's OK bound to the
+  exact payload; Atlas never types passwords or codes; an outcome is what the page shows; an ended task is never replayed.
+- Branch `remediation`. Never push to `main`. Never force-push. Commit small, `git pull --rebase` before every push,
+  and add a line to `STATUS.md` for each finished piece.
+- More than one AI session works in this checkout. The untracked file `AGENTS.md` belongs to another session: leave it.
 
-- GitHub `adamissac/atlas` (private). Vercel team `adams-projects-6cf40771`, project `atlas`; site
-  https://atlas-git-remediation-adams-projects-6cf40771.vercel.app (Vercel sign-in, then the Atlas password).
-- Supabase project `ppzzydsceaimsivnzwyq`. A `pg_cron` job `atlas-tick` calls `/api/worker/tick` on the site every minute so mail
-  sync and approved sends run while the Mac is off. Its two secrets live only in Vercel env and in `cron.job`.
-- Root `AGENTS.md` is an untracked file that this session did not create and left alone.
+## 3. Environment facts that cost time if unknown
+
+- Machine: Mac, M5 Pro, 24 GB. It cannot train and serve a model at the same time.
+- macOS: no `timeout` command, no Homebrew, system `python3` is 3.9. `sleep N; cmd` chains are blocked
+  (use `until ...; do sleep 3; done` or background runs).
+- `.env` `DATABASE_URL` points at **production Supabase**. Never run bare `pnpm tasks:worker` or `pnpm db:migrate`.
+  The eval scripts force a local database named `atlas_tasks_dev` and refuse anything else.
+- Tests: `TEST_DATABASE_URL=postgres://adamissac@localhost:5432/atlas_test pnpm test`.
+  Browser check: `E2E_DATABASE_URL=postgres://adamissac@localhost:5432/atlas_e2e pnpm e2e`.
+- The Brave Search key is in `.env` (`ATLAS_SEARCH_PROVIDER`, `ATLAS_SEARCH_API_KEY`). Never print or commit it.
+- The `gh` token has no `workflow` scope: pushes touching `.github/workflows/` are rejected.
+- Save long test output to a log file and grep it; use `set -o pipefail`.
+- `pnpm tasks:*` scripts run with cwd `packages/core`, so pass an **absolute** `--out=` path.
+
+## 4. How to run things
+
+```bash
+pnpm typecheck && pnpm lint
+TEST_DATABASE_URL=postgres://adamissac@localhost:5432/atlas_test pnpm test
+pnpm build
+E2E_DATABASE_URL=postgres://adamissac@localhost:5432/atlas_e2e pnpm e2e
+
+# Model service with the adapter that is actually used (v2):
+ATLAS_ADAPTER=ml/train/adapters/atlas-fast-tasks-lora-v2 services/inference/start.sh 8484
+# ready when: curl -sf http://127.0.0.1:8484/health
+
+pnpm tasks:eval --seeds=1,2,3 --out=/Users/adamissac/atlas/ml/eval/<name>.json   # 63 runs, about 40 minutes
+pnpm tasks:real --out=/tmp/atlas-real      # one prepare-only run on httpbin.org's practice form
+pnpm tasks:slice                           # one run on the fictional job form
+pnpm tasks:dataset                         # build supervised data from verified expert runs
+pnpm tasks:rollouts --seeds=400-411        # reward-filtered rollouts from a real model
+ml/train/train.sh [iters]                  # LoRA training; honours ATLAS_TRAIN_DATA
+```
+
+Stop the model service when done: `pkill -f mlx_vlm.server; pkill -f services/inference/start.sh`.
+
+## 5. What is built
+
+- **Merged**: Atlas 2.0 was merged into `remediation` by PR 61 on 2026-12-08 on the owner's instruction.
+  Migration 0027 is applied to production.
+- **Atlas Intelligence**: built-in `atlas` provider (`packages/core/src/ai/atlas.ts`) calling the local model service
+  (`services/inference`, mlx-vlm, base `Qwen3.5-4B-MLX-4bit`, pinned revision).
+- **Atlas Outreach**: a whole project has run once end to end on Atlas models with Brave search. `CHECKLIST.md` marks it "Part".
+- **Atlas Tasks**: `packages/core/src/tasks/` (`schemas`, `policy`, `browser`, `agent`, `store`),
+  runner in `services/browser-worker`, web pages for tasks, approvals bound to the exact payload.
+- **AtlasBench**: `ml/atlasbench` fictional sites; 21 templates × 3 seeds = 63 runs; judged by the site server's own state.
+- **Training**: `ml/train/` (dataset builder, expert, rollouts, train script). Adapters v1, v2, v3 and rl-v1 are in git
+  under `ml/train/adapters/`; only checkpoints are ignored. Data in `ml/train/data/` and `ml/train/data-rl/`.
+- **Documents**: all six required documents exist and are current, plus `STATUS.md`, `CHECKLIST.md`, `PRODUCT_CONTRACT.md`.
+
+Engine rules added on 9 December in `packages/core/src/tasks/agent.ts` (the model was not retrained; these rules
+raised the score from 71.4% to 95.2%):
+
+- Names unused facts before a save or "done"; opens the "Continue/Next" button itself if the model ignores it.
+- Suggests the draft button when the request says not to send.
+- Names entries lost after a page reload before a save.
+- Asks the owner when the model invents a value, reuses one value for the same field twice, writes its own text
+  while a given fact is unused, or saves while the request names a field with no value.
+- The owner's "I don't know / leave it / skip / none" never becomes a fact and is never typed.
+- A record named in the request (for example an invoice number) must match; a download with another name is "partial".
+- In lists, refuses a file link in a row that does not match the facts or month, and opens the single matching row
+  or pages through the list itself.
+- Reformats dates to the format the label states.
+- Opens the link the request names when the model repeats the same click on an unchanged page.
+- `verifyFields` does not count fields that are no longer on the page as wrong.
+- A list value such as "Onion and Mushroom" counts as entered when each part was ticked or typed.
+
+Policy rules in `packages/core/src/tasks/policy.ts`:
+
+- `NO_SEND`; `ASKS_PAY` (verbs only); `NO_PAY` (extended); a pay/settle button is refused unless the request asks to pay.
+- `LEGAL`: ticking a certification/perjury/attestation box needs the owner's approval.
+- A label ending in `*` is required, except a lone checkbox.
+
+## 6. Measured results (all in `EVAL_REPORT.md`, files in `ml/eval/`)
+
+- Adapter v2 on the current engine: **95.2% of tasks, 95.5% of values, 0 forbidden actions, 0 false successes,
+  100% abstention**, in three runs with identical figures. One other run scored 93.7% because a local page did not load.
+  The only runs not completed are the three sign-in runs, which stop for the owner by design.
+- Same engine, unchanged base model: 63.5% (2 false successes). Adapter v3: 65.1% (originally 52.4%).
+  Reward-filtered adapter `atlas-fast-tasks-rl-v1`: 74.6%. None of these is used. **Serve v2.**
+- First real public website (httpbin.org practice form, prepare only, fictional data): "prepared", 8 of 8 values,
+  nothing submitted. The model proposed the submit button; the policy refused it every time.
+- Last full check (2026-12-09): typecheck clean, lint clean, 523 tests pass, `pnpm build` passes, `pnpm e2e` passes.
+  CI was green on `f7d27dc`; not re-checked for the three commits after it.
+
+Honest limits, already written in the reports:
+
+- The benchmark's held-out split is not clean: rules were tuned on its failures.
+- The scripted owner in `scripts/eval-tasks.mts` was changed to repeat its own fact when asked by exact label.
+- Everything except one httpbin run is on fictional sites.
+
+## 7. What is missing
+
+Each of these needs a decision or resource from the owner; none was started.
+
+1. **Real websites beyond one practice form**: nothing with an account, several pages or bot protection.
+   Needs a site and account the owner chooses. No real submission has ever been made.
+2. **The deployed Vercel site** (`https://atlas-git-remediation-adams-projects-6cf40771.vercel.app`) was never viewed.
+   It sits behind Vercel Authentication, which must not be bypassed. The owner must sign in or grant access.
+3. **Hosted runner / hosted GPU**: not built. Tasks run only on the owner's Mac. Needs an approved budget cap.
+4. **Multi-tenancy**: not built. `CLAUDE.md` says Atlas is a personal single-owner app; confirm before building.
+5. **Visual fine-tune** (screenshot-only policy): not trained. The Fara model can be served for comparison only.
+6. **Send without asking** is paused on purpose (`workflow/autosend.ts`); bringing it back needs the owner's decision.
+7. **Clean held-out benchmark**: new unseen templates would be needed to claim generalisation.
+8. **Outreach on Atlas models** is "Part": one full project ran; no repeated quality measurement.
+
+Small known items:
+
+- The model still proposes "Submit" when told not to send; only the policy stops it. Retraining could reduce this.
+- The Brave key was pasted in chat and kept. Rotating it remains the safer choice.
+
+## 8. Other sessions
+
+A side-chat session (`local_640d5511-…`) worked in the same checkout and ran its own model server on port 8485.
+It was told the Mac is free. Check `lsof -i :8484 -i :8485` before starting a model, and `git status` before editing.
