@@ -391,6 +391,16 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(await sql`select 1 from task_steps where task_id = ${id} and proposal->'step'->>'text' ilike 'I don%'`).toHaveLength(0);
   }, 60_000);
 
+  it("a date typed as the owner wrote it goes in the format the field's label states", async () => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<form><label>Needed by (DD/MM/YYYY) <input name="d"></label></form>`); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: "Enter the date.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: [{ key: "needed_by", label: "Needed by", value: "26 August 2027", source: "test" }], budget: { maxSteps: 5, maxMinutes: 1 } });
+    await runTask(sql, task, { model: scripted((f) => [{ action: "fill", ref: f(/Needed by/), text: "26 August 2027" }, ...Array.from({ length: 4 }, () => ({ action: "done" as const, summary: "stopped" }))]), pollMs: 100 });
+    srv.close();
+    expect((await sql`select receipt from task_steps where task_id = ${id} and receipt->>'valueAfter' is not null limit 1`)[0].receipt).toMatchObject({ ok: true, valueAfter: "26/08/2027", source: "needed_by" });
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;

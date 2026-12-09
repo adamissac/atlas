@@ -131,6 +131,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const ids = (t: string): string[] => t.match(/\b[A-Z]{2,}-\d[\w-]*\b/g) ?? [];
   const wantIds = ids(spec.goal);
   const MONTH = /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}\b/;
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
   const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
@@ -372,6 +373,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         history.push(`Refused: "${label}" is in a row that does not say "${miss.value}" (${miss.label}). Pick the row that matches every value in FACTS; if it is not on this page, go to another page of the list (older, newer, next).`);
         continue;
       }
+      const drafted = [...entered].find(([field, e]) => e.source === "drafted" && e.value.trim().length >= 12 && !engineAsked.has(field) && engineAsked.size < 4 && obs.elements.some((x) => x.name === field && x.tag === "textarea"));
       // The request names a change whose value nobody gave, the model made one up (refused) and now saves without it: the owner is asked.
       if (invented && !engineAsked.has(invented) && (a.action === "done" || (a.action === "click" && SAVES.test(label))) && obs.elements.some((e) => e.name === invented) && !entered.has(invented)) {
         engineAsked.add(invented);
@@ -379,6 +381,14 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         forcedAsk = true;
         parsed.data.why = "The model made up a value for this field and then went on without one. Atlas asks the owner.";
         a = { action: "ask_user", question: `What should go in "${invented.replace(/\s*\*\s*$/, "")}"? The request does not give a value.` };
+        label = "";
+      } else if (toldUnused && unused.length && drafted && a.action === "click" && SAVES.test(label)) {
+        // Told once and it still goes out: text Atlas's model wrote itself sits in a field while a value the owner gave is entered nowhere. The owner decides.
+        engineAsked.add(drafted[0]);
+        askedField = drafted[0];
+        forcedAsk = true;
+        parsed.data.why = "The model wrote this field's text itself while a value the owner gave is unused. Atlas asks the owner.";
+        a = { action: "ask_user", question: `What should go in "${drafted[0].replace(/\s*\*\s*$/, "")}"? Atlas's model wrote "${drafted[1].value.slice(0, 120)}" itself. Not used yet: ${unused.slice(0, 4).map((f) => `${f.label}: "${f.value.slice(0, 80)}"`).join("; ")}. Answer with the text to use, or "keep it".` };
         label = "";
       } else if (!toldUnused && unused.length && !onward && a.action === "click" && SAVES.test(label)) {
         toldUnused = true;
@@ -414,6 +424,14 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       }
       if (seen.get(k)! >= 3 && a.action !== "ask_user") return await conclude("blocked", `Atlas kept trying the same thing ("${a.action} ${label}") without the page changing.`);
 
+      // The field's own label states the date format and the model typed the owner's date as written ("26 August 2027"): Atlas writes the same day in that format.
+      const fmt = a.action === "fill" ? /\b(DD\/MM\/YYYY|MM\/DD\/YYYY|YYYY-MM-DD)\b/.exec(label)?.[1] : undefined;
+      const dm = fmt && a.action === "fill" ? /^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/.exec(a.text.trim()) ?? /^()([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(a.text.trim()) : null;
+      if (fmt && dm && a.action === "fill") {
+        const [day, mon, year] = dm[1] ? [dm[1], dm[2], dm[3]] : [dm[3], dm[2], dm[4]];
+        const m = MONTHS.indexOf(mon.toLowerCase().slice(0, 3)) + 1;
+        if (m) a = { ...a, text: fmt.replace("DD", day.padStart(2, "0")).replace("MM", String(m).padStart(2, "0")).replace("YYYY", year) };
+      }
       let d = decide(a, obs, spec, { hosted: config.isHosted });
       if (d.decision === "deny" && a.action === "fill" && /is not one of the owner's facts/.test(d.reason)) invented = label;
       if (forcedAsk && a.action === "ask_user") d = { decision: "pause", risk: "read", reason: a.question, status: "waiting_for_input" };
@@ -460,7 +478,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           if (w === "cancel") return await finish(sql, task, "cancelled", "You cancelled this task.", undefined, seq);
           if (w === "timeout" || w === "lost") return await conclude("partial", `Atlas needs an answer from you: ${d.reason}`, { question: d.reason });
           // "I don't know" is an answer to the question, never a value: it is not a fact and is typed nowhere.
-          const known = !/^(i don'?t know|leave it|skip|none|n\/a)\b/i.test(w.trim());
+          const known = !/^(i don'?t know|leave it|keep it|skip|none|n\/a)\b/i.test(w.trim());
           if (known) spec.facts.push({ key: `answer_${spec.facts.length + 1}`, label: d.reason, value: w, source: "owner (answered in this task)" });
           else history.push(`The owner does not know the answer to "${d.reason}". Do not type their reply anywhere; leave that field empty unless FACTS has its value.`);
           if (a.action === "ask_user") answers.set(a.question, w);
