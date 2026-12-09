@@ -217,7 +217,7 @@ the ChatGPT plan on the owner's Mac, the public web, and a simulated mailbox tha
 | Atlas Advanced (9B) | No | Pinned, shown as "Not installed yet" |
 | Ask Atlas, rewrites, memory import on an Atlas model | Part | Provider path tested; quality with the real 4B model not rated |
 | Research on an Atlas model through a separate search service | Part | Off unless `ATLAS_SEARCH_PROVIDER` is set; OpenAlex/Crossref only: finds people and papers, no email addresses; 4 real runs in the search agent's eval |
-| A whole Outreach project on Atlas models, start to draft | No | Needs a web search provider with a key (not created) to find addresses |
+| A whole Outreach project on Atlas models, start to draft | Part | Ran once on 9 December with Brave search (owner's key in `.env`), local trial database, simulated mailbox: 3 emails written, all waiting for approval, nothing sent. The 4B model's emails still have errors (wrong year, claims an attachment, double sign-off); quality not rated |
 | Tasks: say what to do and give a link; Atlas fills the form in its own browser and prepares | Yes (fictional sites) | `tasks.test.ts`; `pnpm tasks:eval` |
 | Nothing is submitted, paid, deleted or uploaded without your OK for exactly what is shown | Yes | `tasks.test.ts` (approval tests), `tasks-product.test.ts` |
 | Passwords, codes and CAPTCHAs are yours: Atlas stops and waits | Yes (rule); sign-in only on your own computer's visible browser | `tasks.test.ts`; AtlasBench login template |
