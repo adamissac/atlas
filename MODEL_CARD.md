@@ -71,6 +71,10 @@ One run, on fictional sites the engine's rules were tuned against; not a claim a
 Known failures: saves a draft before the last page is filled (`vendor/c`), and it pressed "Submit" where the request
 said draft only until a rule outside the model refused that.
 
+#### Adapter `atlas-fast-tasks-rl-v1`: trained on rewarded rollouts, **worse, not used**
+
+74.6% of the 63 tasks against 95.2% for v2 on the same engine (`TRAINING.md`, "Reward experiment"). Kept as a record. Do not serve it.
+
 #### Adapter `atlas-fast-tasks-lora-v3`: trained, **worse, not used**
 
 Two-page training layouts added (`TRAINING.md`, "Third run"). 52.4% of the 63 tasks, held-out templates 4 of 21,

@@ -24,6 +24,7 @@ Each command is marked **[ran]** (run on the owner's Mac that day, result as des
 | Test site (AtlasBench) | `node ml/atlasbench/server.mjs 4810` **[ran on port 4899: "AtlasBench on http://127.0.0.1:4899"]** | Ctrl-C |
 | What the test site received | `curl -s "http://127.0.0.1:4810/__state"` **[ran: `{"submissions":[],...}`]** | |
 | Tasks runner | `DATABASE_URL=postgres://$USER@localhost:5432/atlas_tasks_dev pnpm tasks:worker` | Ctrl-C (it finishes the current step, then stops) |
+| Serve the adapter that meets the gates | `ATLAS_ADAPTER=ml/train/adapters/atlas-fast-tasks-lora-v2 pnpm models` (the default `pnpm models` serves the unchanged weights, which score 63.5%) | Ctrl-C |
 | Tasks runner, drain and exit | `DATABASE_URL=postgres://$USER@localhost:5432/atlas_tasks_dev pnpm tasks:worker --once` **[ran against a scratch database: "Tasks runner tasks-<pid> ready.", exit 0]** | exits by itself |
 | Whole slice: real model, real browser, fictional site | `pnpm tasks:slice --layout=b` (needs `pnpm models`; refuses any database but local `atlas_tasks_dev`) **[not run today; results in `ATLAS_2_PROGRESS.md`]** | exits by itself |
 | Web app with Tasks, fictional data | preview config `atlas2-tasks-dev` in `.claude/launch.json` (port 3112, database `atlas_tasks_dev`) **[not run]** | stop the preview |

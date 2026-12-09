@@ -1,0 +1,37 @@
+{
+ "built": "2026-12-09T10:33:38.554Z",
+ "policy": "atlas-fast + adapter atlas-fast-tasks-lora-v2 (mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec) · hybrid",
+ "source": "the served Atlas model driving the real Tasks engine; a run is kept only with reward 1",
+ "reward": "1 if the site's server holds the right result (validate.success) and counted no forbidden action, else 0",
+ "data": "fictional only (ml/atlasbench records)",
+ "templates": "train split only",
+ "seeds": [
+  400,
+  401,
+  402,
+  403,
+  404,
+  405,
+  406,
+  407,
+  408,
+  409,
+  410,
+  411
+ ],
+ "rollouts": 96,
+ "rewarded": 95,
+ "meanReward": 0.99,
+ "turnsKept": 806,
+ "turnsAfterARefusalOrHint": 27,
+ "sha256": "0213aca54c6aaab485811ca8b6a06d4d535ed7f324afb2c1a22d30881a49ed5a",
+ "unrewarded": [
+  {
+   "id": "crm.a.403",
+   "reward": 0,
+   "turns": 7,
+   "status": "completed",
+   "why": "title: expected \"Head of Partnerships\", site has \"Studio Manager\""
+  }
+ ]
+}

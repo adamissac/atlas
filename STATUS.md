@@ -318,3 +318,4 @@ Newest first. One line per change of direction or finished piece of work; say wh
 - 2026-12-09: the benchmark was run a second time on the same engine with the same result (all five gates met).
 - 2026-12-09: same engine, other models: unchanged 4B 63.5% of tasks (2 false successes), adapter v3 65.1% (3 forbidden actions); adapter v2 95.2%. Policy fix from that run: "leave payments alone" and "download only" forbid a pay button; only the verb "pay" asks for one.
 - 2026-12-09: third run of adapter v2 after the pay-rule change: 93.7% of tasks, values 93.3%, 0 forbidden, 0 false success. One run lost to a page of the test site that did not load (reported as uncertain, not retried).
+- 2026-12-09: first reward experiment (`pnpm tasks:rollouts`): an adapter trained only on adapter v2's rewarded runs scores 74.6% against 95.2%, so it is not used and v2 stays the one to serve. Final checks: typecheck, lint, 522 tests, build and the browser check all pass.

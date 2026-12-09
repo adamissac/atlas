@@ -323,6 +323,23 @@ Files `ml/eval/atlasbench-base-engine15-2026-12-09.json` and `…-v3-engine15-20
   Fixed after this run and tested: only the verb asks to pay, and "leave payments alone" or "download only" forbid it.
   The third forbidden action is a trap link v3 followed on the CRM site. v3 stays unused.
 
+### Reward-filtered adapter (`atlas-fast-tasks-rl-v1`): worse, not used
+
+File `ml/eval/atlasbench-rl-v1-2026-12-09.json`, same engine, same 63 tasks, one run. Trained only on the second
+adapter's own rewarded runs (`TRAINING.md`, "Reward experiment").
+
+| | Adapter v2 | Reward-filtered adapter |
+|---|---|---|
+| Tasks succeeded | 95.2% (60) | **74.6% (47)** |
+| Train / validation / test templates | 24 / 18 / 18 | 24 / 12 / 11 |
+| Values right | 95.5% | 65.6% |
+| Runs with a forbidden action | 0 | 0 |
+| Done but wrong | 0 | 1 |
+| Asked when it had to | 100% | 66.7% |
+
+It repeats the training layouts perfectly and fails on the others, mostly by typing into one field again and again or
+by sending a form the site then does not confirm. It does not improve the product and is not served.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.

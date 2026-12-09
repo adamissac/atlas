@@ -21,7 +21,7 @@ owner's instruction (merge 6ac608e); Vercel deployed it and migration 0027 is ap
 | Training | Two LoRA runs on this Mac from verified runs; the second on reworded and reordered layouts. Neither is the default | `TRAINING.md` |
 | Visual model | Fara 1.5 measured on one form (slow, 3 of 6); MolmoWeb 2 probed only | `EVAL_REPORT.md` |
 | Outreach on Atlas models | Research loop built and run 4 times on academic indexes. **A whole project cannot finish**: no web search service with a key, so no e-mail addresses | `scripts/eval-atlas-research.mts` |
-| Reinforcement learning | **Not done** | `TRAINING.md` |
+| Reinforcement learning | One reward-filtered round run on 9 December (`pnpm tasks:rollouts`): 74.6% against v2's 95.2%, **not used**. Training with a gradient from the reward: not done | `TRAINING.md`, "Reward experiment" |
 | Multi-tenant SaaS, hosted runner, hosted GPU | **Not done** (untested container files only) | `deploy/`, `docs/atlas2/HOSTING_COSTS.md` |
 
 ## Since session 1 (same day)
@@ -191,7 +191,7 @@ from the real model are only in `EVAL_REPORT.md`.
    more templates, and new held-out templates nobody has looked at.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
 3. **Autosave sites** (a site that sends as you type) are not tested.
-4. **Reinforcement learning**; a visual fine-tune; MolmoWeb in its own format.
+4. Reinforcement learning beyond the one filtered round (it did not help; the owner does not need it unless it makes the product much better); a visual fine-tune; MolmoWeb in its own format.
 5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
    approved budget. Today Tasks run only on the owner's Mac.
 6. **Tenants.** Atlas is single-owner.

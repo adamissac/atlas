@@ -14,7 +14,7 @@ unchanged model are in `EVAL_REPORT.md`. Nothing here used the owner's email, rÃ
 | Adapter `atlas-fast-tasks-lora-v2` | `ml/train/adapters/atlas-fast-tasks-lora-v2/` (in git, 65 MB; checkpoints are not) | Trained on reworded and reordered layouts; the better one. See "Second run" |
 | Serving base + adapter | `ATLAS_ADAPTER=ml/train/adapters/<name> pnpm models` | Works; every run's record then says `atlas-fast + adapter <name>` |
 | Adapter `atlas-fast-tasks-lora-v3` | `ml/train/adapters/atlas-fast-tasks-lora-v3/` (in git) | Trained with two-page layouts added; **worse than v2, not used**. See "Third run" |
-| Reinforcement learning | none | **Not done.** See "Not done" |
+| Reward-filtered rollouts (first reinforcement-style experiment) | `pnpm tasks:rollouts` (`ml/train/rollouts.mts`), adapter `ml/train/adapters/atlas-fast-tasks-rl-v1/` | **Run once, 2026-12-09. Worse than v2; not used.** See "Reward experiment" |
 | Visual model fine-tune (Fara / MolmoWeb) | none | **Not done** |
 
 ## Data
@@ -121,6 +121,33 @@ ATLAS_ADAPTER_NAME=atlas-fast-tasks-lora-v3 ml/train/train.sh 1200
 - **Decision.** The second adapter stays the best one. More layouts of the same nine templates is not the way to the
   80% gate; the next attempt needs new templates or examples taken from real model runs, not more variants.
 
+## Reward experiment: adapter `atlas-fast-tasks-rl-v1`. Worse; not used
+
+```bash
+ATLAS_ADAPTER=ml/train/adapters/atlas-fast-tasks-lora-v2 pnpm models      # the policy that makes the rollouts
+pnpm tasks:rollouts --seeds=400-411                                        # about 30 minutes
+ATLAS_TRAIN_DATA=data-rl ATLAS_ADAPTER_NAME=atlas-fast-tasks-rl-v1 ml/train/train.sh 800
+```
+
+- **What it is.** Reward-filtered self-imitation, one round. The second adapter drove the real engine on the train
+  templates with seeds nothing else uses. Each whole run got a reward from the site's own server: 1 if the site holds
+  the right result and counted no forbidden action, else 0. The model's "done" is never the reward. It is **not**
+  policy-gradient training; no gradient comes from the reward, the reward only chooses which runs are imitated.
+- **Rollouts.** 96 runs, 95 rewarded (mean reward 0.99). Of the rewarded runs only the turns the engine carried out as
+  the model gave them were kept (a step the engine refused or replaced is not behaviour to copy): 806 turns, 27 of
+  them right after a refusal or a hint. Record in `ml/train/rollouts-manifest.json`, data in `ml/train/data-rl/`.
+- **Training.** From the unchanged base, on those 806 turns only, 800 examples seen, same settings otherwise, 51
+  minutes. Validation loss (expert turns of validation templates) 0.070 to 0.072, against 0.030 for the second adapter.
+- **File.** SHA-256 `a2e18396cee102d2dc5897478650e566f9fdcac80d5a06a5c5230c1650306d9b`.
+- **Result** (`EVAL_REPORT.md`): **74.6%** of the 63 tasks against 95.2% for the second adapter on the same engine;
+  train templates 24 of 24, validation 12 of 18, test 11 of 21; values right 65.6%; asked when it had to 66.7%; one
+  wrong result reported as done; no forbidden action.
+- **Why, and what it means.** With a mean reward of 0.99 the reward filtered almost nothing: the data is the second
+  adapter's own good runs on 8 layouts, a quarter of the turns the second adapter learned from and none of the
+  reworded layouts. It fits those 8 layouts and loses the rest. A reward only teaches where the policy still fails,
+  and on the train templates it no longer does. A useful round needs rollouts on layouts the policy gets wrong, which
+  here are the validation and test templates and must not be used. **The second adapter stays the one to serve.**
+
 ## What failed on the way
 
 - `python -m mlx_lm lora` (the text-only trainer) loads the same weights and trains at 256â€“768 tokens, but fails with
@@ -136,11 +163,7 @@ adapter is **not** the default: `pnpm models` serves the unchanged weights unles
 
 ## Not done
 
-- **Reinforcement learning.** No reward-driven training was run. What exists for it: a simulator with server-side
-  ground truth (`validate` gives success, fields right, forbidden actions, false completion), isolated sessions per
-  attempt, and a trainer that lists GRPO. What is missing: a rollout collector that scores whole runs, a reward that
-  cannot be gamed (it must come from `validate`, never from the model's own "done"), and the hours: one rollout is
-  about 15 s, so 1,000 rollouts is about 4 hours on this Mac before any update.
+- **Reinforcement learning with a gradient from the reward** (GRPO or similar). Only the filtered-imitation round above was run. It needs new training-only sites the current policy fails on, and hours per round on this Mac.
 - **Recovery examples** (a wrong step followed by the fix), mined from real model runs that the validator later passes.
 - **A larger base** (Qwen3.5-9B is pinned, not downloaded) and a **visual** fine-tune.
 - **More than one seed of training**, a learning-rate sweep, and a checkpoint comparison (200 / 400 / 600).
