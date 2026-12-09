@@ -132,6 +132,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const wantIds = ids(spec.goal);
   const MONTH = /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}\b/;
   const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const FILE = /\b(download|pdf|statement|invoice|receipt)\b/i;
+  const paged = new Set<string>();
   const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
@@ -357,15 +359,37 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         continue;
       }
       // Same for a row picked from a list: a value the owner gave is in some other row and not in this one.
+      // A list of files and the model asks the owner instead of looking, or keeps reaching for a row that does not match. Atlas looks:
+      // it opens the one row that matches what the owner gave, or, with no such row here, another page of the list. The policy still decides the click.
+      const search = () => {
+        const files = obs.elements.filter((e) => e.role === "link" && FILE.test(e.name) && !/\b(pay|settle|bank)\b/i.test(e.name));
+        const vals = spec.facts.map((f) => f.value.trim().toLowerCase()).filter((v) => v.length >= 4);
+        if (!files.length || !(wantIds.length || vals.length)) return false;
+        const inRow = (v: string) => files.some((e) => e.row?.toLowerCase().includes(v));
+        const hits = files.filter((e) => wantIds.length ? ids(e.name).some((i) => wantIds.includes(i))
+          : !!e.row && vals.some((v) => e.row!.toLowerCase().includes(v)) && vals.every((v) => e.row!.toLowerCase().includes(v) || (!MONTH.test(v) && !inRow(v))));
+        const pagers = obs.elements.filter((e) => e.role === "link" && !!e.href && !paged.has(e.href) && e.href !== obs.url);
+        const pager = hits.length || paged.size >= 12 ? undefined
+          : ["older", "next", "more", "earlier", "previous", "newer", "later"].map((w) => pagers.find((e) => new RegExp(`\\b${w}\\b`, "i").test(e.name))).find(Boolean) ?? pagers.find((e) => /^(page\s*)?\d{1,3}$/i.test(e.name.trim()));
+        const go = hits.length === 1 ? hits[0] : pager;
+        if (!go) return false;
+        paged.add(obs.url);
+        if (go === pager) paged.add(go.href!);
+        parsed.data.why = go === pager ? `Nothing on this page matches what the owner gave, so Atlas looks on another page of the list ("${go.name}").` : `One row matches what the owner gave. Atlas opens "${go.name}".`;
+        a = { action: "click", ref: go.ref };
+        label = go.name;
+        return true;
+      };
+      if (a.action === "ask_user" && !requiredEmpty(obs).length) search();
       // shortcut: only links that fetch a file are checked (a value to be changed, like a new status, is in other rows by chance); widen when rows are opened for editing by description.
-      const row = a.action === "click" && /\b(download|pdf|statement|invoice|receipt)\b/i.test(label) ? obs.elements.find((e) => e.ref === aRef)?.row?.toLowerCase() : undefined;
+      const row = a.action === "click" && FILE.test(label) ? obs.elements.find((e) => e.ref === ("ref" in a ? a.ref : ""))?.row?.toLowerCase() : undefined;
       const miss = row ? spec.facts.find((f) => {
         const v = f.value.trim().toLowerCase();
         if (v.length < 4 || row.includes(v)) return false;
         // Another row says it, or it is a month and this row names a different month.
         return obs.elements.some((e) => e.row?.toLowerCase().includes(v)) || (MONTH.test(v) && (row.match(new RegExp(MONTH.source, "g")) ?? []).length > 0);
       }) : undefined;
-      if (miss) {
+      if (miss && !search()) {
         const k = loopKey(a, obs);
         seen.set(k, (seen.get(k) ?? 0) + 1);
         if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas kept picking a row that is not the one for "${miss.value}".`);
@@ -439,8 +463,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       // One fact answers one question. The same value going into a second, differently named field is usually a model
       // filling a gap with whatever it has (a graduation date as a start date), so it is refused and the model must ask.
       if (d.decision === "allow" && a.action === "fill" && a.text.trim()) {
-        const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
-        const other = [...entered].find(([field, e]) => field !== label && e.value.trim().toLowerCase() === a.text.trim().toLowerCase() && e.source !== "drafted"
+        const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []), typed = a.text.trim().toLowerCase();
+        const other = [...entered].find(([field, e]) => field !== label && e.value.trim().toLowerCase() === typed && e.source !== "drafted"
           && !/\b(confirm|again|repeat|re-?enter|verify)\b/i.test(`${label} ${field}`) && ![...words(label)].some((w) => words(field).has(w)));
         if (other) reused = label;
         if (other) d = { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is already the answer to "${other[0]}". If "${label}" needs something else, ${unused.length ? `it may be one of the FACTS entered nowhere yet (${unused.slice(0, 6).map((f) => `${f.label}: ${JSON.stringify(f.value.slice(0, 80))}`).join("; ")}); if none fits, ask the owner` : "ask the owner"}; if it is optional, leave it empty.` };

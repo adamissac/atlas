@@ -401,6 +401,26 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect((await sql`select receipt from task_steps where task_id = ${id} and receipt->>'valueAfter' is not null limit 1`)[0].receipt).toMatchObject({ ok: true, valueAfter: "26/08/2027", source: "needed_by" });
   }, 60_000);
 
+  it("asked a question on a list of files, Atlas looks instead: another page when nothing matches, then the one row that does", async () => {
+    const { createServer } = await import("node:http");
+    const got: string[] = [];
+    const srv = createServer((req, res) => {
+      got.push(req.url!);
+      if (req.url!.startsWith("/f/")) { res.setHeader("content-type", "application/pdf"); res.setHeader("content-disposition", `attachment; filename="${req.url!.slice(3)}"`); return res.end("%PDF-1.4"); }
+      res.setHeader("content-type", "text/html");
+      res.end(req.url === "/?p=2" ? `<ul><li><strong>Workshop consumables</strong> — 3 April 2026 — <a href="/f/right.pdf">Download statement</a></li></ul>`
+        : `<ul><li><strong>Workshop consumables</strong> — 14 March 2026 — <a href="/f/wrong.pdf">Download statement</a></li></ul><a href="/?p=2">Older invoices</a>`);
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const wanted = [{ key: "d", label: "Invoice is for", value: "Workshop consumables", source: "test" }, { key: "m", label: "Invoice month", value: "April 2026", source: "test" }];
+    const { id, task } = await start("a", { goal: "Download the invoice for Workshop consumables (April 2026).", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: wanted, budget: { maxSteps: 8, maxMinutes: 1 } });
+    await runTask(sql, task, { model: scripted(() => [{ action: "ask_user", question: "Which invoice?" }, { action: "ask_user", question: "Which invoice?" }, ...Array.from({ length: 4 }, () => ({ action: "done" as const, summary: "stopped" }))]), pollMs: 100 });
+    srv.close();
+    expect(got).toContain("/f/right.pdf");
+    expect(got).not.toContain("/f/wrong.pdf");
+    expect((await row(id)).status_reason).toMatch(/Downloaded right\.pdf/);
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;
