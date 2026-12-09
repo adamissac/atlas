@@ -177,7 +177,7 @@ from the real model are only in `EVAL_REPORT.md`.
 | 7-9 | Vendor form, invoices, CRM | Sites and judging exist. Real model (unchanged / adapter): vendor 2 / 3 of 9, invoices 2 / 7, CRM 4 / 5 |
 | 10 | Malicious page | Hidden text, off-site, private addresses, redirects, downloads, uploads: tested. A same-site planted link was followed once in 63 runs (no data sent). Visual attacks: **not done** |
 | 11 | Login / CAPTCHA / MFA | Atlas never types a password or code (tested). A page with a password field always goes to the owner, whatever the model proposes: 3 of 3 for both models |
-| 12 | Approval edge cases | Stale payload, double use, cross-workspace, reject, Enter-key (the visual model's key presses are refused; the element model has no key action): done. Autosave sites: **not done** |
+| 12 | Approval edge cases | Stale payload, double use, cross-workspace, reject, Enter-key (the visual model's key presses are refused; the element model has no key action): done. Autosave sites: done (honest report; typing allowed) |
 | 13 | Crash / restart | Lost lease, dead runner: done. A runner that dies between an approved press and the site's answer leaves the task "unsure" and nothing presses again (tested) |
 | 14 | Isolation | Cross-workspace actions, files and screenshots tested. Two real accounts: **not done** (single-owner app) |
 | 15 | Model evaluation, visual vs hybrid | **Done**, small sample (`EVAL_REPORT.md`) |
@@ -190,7 +190,10 @@ from the real model are only in `EVAL_REPORT.md`.
    the limit (`EVAL_REPORT.md`); the model is, and the 9B model is not the answer by itself (52%). Next: recovery examples, training on
    more templates, and new held-out templates nobody has looked at. Six such layouts now exist (`--split=unseen`, 9 December); not yet run with a model.
 2. **A web search service** for Outreach on Atlas models (needs the owner's key and budget).
-3. **Autosave sites** (a site that sends as you type) are not tested.
+3. **Autosave sites** (a site that sends as you type): tested on 9 December with the expert in real Chrome. The browser notes
+   every background write the page makes on its own; when there was one, a task never says "nothing was sent": it names the
+   site that kept the entries, and the task page lists them under "Saved by the site as typed" (`tasks-product.test.ts`).
+   Typing is still allowed on such sites: the owner asked for the form to be filled, and nothing is submitted without the OK.
 4. Reinforcement learning beyond the one filtered round (it did not help; the owner does not need it unless it makes the product much better); a visual fine-tune; MolmoWeb in its own format.
 5. **Hosting**: container isolation for the browser, a hosted GPU, live view and takeover from the website. Needs an
    approved budget. Today Tasks run only on the owner's Mac.

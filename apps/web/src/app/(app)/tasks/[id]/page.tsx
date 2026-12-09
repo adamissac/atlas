@@ -154,6 +154,7 @@ export default async function Task({ params }: { params: Promise<{ id: string }>
               <dt>May do by itself</dt><dd>{t.spec.allow.includes("external_write") ? "Read, fill in, save" : "Read and fill in only"}</dd>
               <dt>Limits</dt><dd>{t.steps_used} of {t.spec.budget.maxSteps} steps · {t.spec.budget.maxMinutes} min</dd>
               <dt>Facts given</dt><dd>{t.spec.facts.length}</dd>
+              {(t.result?.siteSaved?.length ?? 0) > 0 && <><dt>Saved by the site as typed</dt><dd>{t.result!.siteSaved!.join("; ")}</dd></>}
               {(t.result?.blocked?.length ?? 0) > 0 && <><dt>Blocked</dt><dd>{t.result!.blocked!.join("; ")}</dd></>}
             </dl>
           </details>

@@ -221,7 +221,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         await setStatus("paused", "Paused. Atlas does nothing until you resume.");
         const w = await waitFor(async () => ((await sql`select 1 from tasks where id = ${task.id} and control = 'run'`).length ? true : null));
         if (w === "cancel") return await finish(sql, task, "cancelled", "You cancelled this task.", undefined, seq);
-        if (w !== true) return await finish(sql, task, "blocked", "Paused for too long; the browser session ended. Nothing was sent.", undefined, seq);
+        if (w !== true) return await finish(sql, task, "blocked", unsent("Paused for too long; the browser session ended. Nothing was sent."), siteSaved().length ? { siteSaved: siteSaved() } : undefined, seq);
         await setStatus("running", null); // the owner may have changed the page: fall through and look again
       }
       if (seq >= spec.budget.maxSteps || Date.now() > deadline) return await conclude("partial", "Atlas reached this task's step or time limit.");
@@ -595,7 +595,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         if (w !== "approved") {
           await sql`update task_approvals set status = 'expired' where id = ${ap.id} and status = 'pending'`;
           // Not approved: the work stays prepared on the page's side as far as it got. Nothing was sent.
-          return await conclude(check.outcome === "verified" ? "prepared" : "partial", w === "rejected" ? "You said no to the last step. Nothing was sent." : "Prepared and waiting for your OK; the OK was not given in time. Nothing was sent.");
+          return await conclude(check.outcome === "verified" ? "prepared" : "partial", unsent(w === "rejected" ? "You said no to the last step. Nothing was sent." : "Prepared and waiting for your OK; the OK was not given in time. Nothing was sent."));
         }
         // Approved. Look again: the OK only stands if the page and the form are exactly what was approved.
         const now = await session.observe({ screenshot: false });
@@ -662,13 +662,22 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       if (receipt.ok) bad = 0;
     }
 
+    /** Where the page saved entries by itself (autosave), as host/path. */
+    function siteSaved(): string[] { return (session?.events ?? []).filter((e) => e.kind === "site_saved").map((e) => e.detail).slice(0, 10); }
+    /** "Nothing was sent" is only true when the site did not save entries by itself as they were typed. */
+    function unsent(text: string): string {
+      const hosts = [...new Set(siteSaved().map((d) => d.split("/")[0]))];
+      return hosts.length ? text.replace(/Nothing was (sent|submitted)\./, `Nothing was submitted, but ${hosts.join(", ")} saved what was entered by itself as it was typed, so the site already holds those entries.`) : text;
+    }
+
     /** End the run from what the page shows now. `force` sets the status; otherwise the check decides. */
     async function conclude(force: TaskStatus | null, summary: string, extra: TaskResult = {}): Promise<TaskStatus> {
       await setStatus("verifying", null);
       const obs = await session!.observe();
       const verification = verifyFields(entered, obs);
       await record(obs, { decision: "allow", risk: "read", reason: "Checked the page against what was entered." });
-      const blocked = session!.events.map((e) => `${e.kind.replace(/_/g, " ")}: ${e.detail}`).slice(0, 20);
+      const blocked = session!.events.filter((e) => e.kind !== "site_saved").map((e) => `${e.kind.replace(/_/g, " ")}: ${e.detail}`).slice(0, 20);
+      if (siteSaved().length) extra = { ...extra, siteSaved: siteSaved() };
       await collect();
       // An approved irreversible button was pressed earlier in a several-step ending: only the site's confirmation makes it done.
       if (!force && submitted) {
@@ -686,7 +695,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         return finish(sql, task, "completed", `Downloaded ${got.map((f) => f.name).join(", ")}. Kept with this task; Atlas did not open ${got.length > 1 ? "them" : "it"}.`, { summary, verification, blocked, submitted, downloads: got, ...extra }, seq);
       }
       const status: TaskStatus = force ?? (verification.outcome === "verified" ? "prepared" : verification.outcome === "partial" ? "partial" : "uncertain");
-      const reason = force ? summary : verification.outcome === "verified" ? "Everything Atlas entered is on the page as intended. Nothing was submitted." : verification.outcome === "partial" ? "Some of it is in place; see what is missing." : "Atlas could not confirm anything on the page.";
+      const reason = force ? summary : verification.outcome === "verified" ? unsent("Everything Atlas entered is on the page as intended. Nothing was submitted.") : verification.outcome === "partial" ? "Some of it is in place; see what is missing." : "Atlas could not confirm anything on the page.";
       return finish(sql, task, status, reason, { summary, verification, blocked, submitted, ...extra }, seq);
     }
   } catch (e) {
