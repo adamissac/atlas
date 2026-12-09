@@ -46,6 +46,8 @@ export const ElementZ = z.object({
   required: z.boolean().optional(), disabled: z.boolean().optional(), checked: z.boolean().optional(), options: z.array(z.string()).optional(), href: z.string().optional(),
   /** Inside a <form> that sends its data when submitted. */
   inForm: z.boolean().optional(),
+  /** Text of the list or table row the element sits in. */
+  row: z.string().optional(),
 });
 export type PageElement = z.infer<typeof ElementZ>;
 

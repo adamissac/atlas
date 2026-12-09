@@ -57,6 +57,9 @@ function scanPage(): { elements: unknown[]; text: string } {
       if (h.disabled || el.getAttribute("aria-disabled") === "true") e.disabled = true;
       if (tag === "a") e.href = (el as HTMLAnchorElement).href;
       if (el.closest("form")) e.inForm = true;
+      // The row of a list or table a link sits in: what tells one "Download" from the next. For the engine's checks; the model is not shown it.
+      const rowEl = el.matches("a[href],button,[role=button]") ? el.closest("tr,li,[role=row]") : null;
+      if (rowEl) e.row = clean(rowEl.textContent).slice(0, 300);
       out.push(e);
       if (n >= 150) return;
     }

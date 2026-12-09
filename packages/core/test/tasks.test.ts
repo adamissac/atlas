@@ -358,6 +358,23 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect((await row(id)).status_reason).toMatch(/could not find INV-2026-0001/);
   }, 60_000);
 
+  it("a file link in a row that does not match what the owner gave (other month, other description) is refused", async () => {
+    const { createServer } = await import("node:http");
+    let fetched = 0;
+    const srv = createServer((req, res) => {
+      if (req.url !== "/") fetched++;
+      res.setHeader("content-type", "text/html");
+      res.end(`<ul><li><strong>Workshop consumables</strong> — 14 March 2026 — <a href="/f/1.pdf">Download statement A</a></li><li><strong>Calibration service</strong> — 2 April 2026 — <a href="/f/2.pdf">Download statement B</a></li></ul>`);
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const wanted = [{ key: "d", label: "Invoice is for", value: "Workshop consumables", source: "test" }, { key: "m", label: "Invoice month", value: "April 2026", source: "test" }];
+    const { id, task } = await start("a", { goal: "Download the invoice for Workshop consumables (April 2026).", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: wanted, budget: { maxSteps: 8, maxMinutes: 1 } });
+    await runTask(sql, task, { model: scripted((f) => [{ action: "click", ref: f(/statement A/) }, { action: "click", ref: f(/statement B/) }, ...Array.from({ length: 4 }, () => ({ action: "done" as const, summary: "stopped" }))]), pollMs: 100 });
+    srv.close();
+    expect(fetched).toBe(0);
+    expect((await sql`select decision_reason from task_steps where task_id = ${id} and decision = 'deny' order by seq limit 2`).map((r) => r.decision_reason)).toEqual(['This row is not the one for Invoice month: "April 2026".', 'This row is not the one for Invoice is for: "Workshop consumables".']);
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;

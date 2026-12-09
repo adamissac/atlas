@@ -130,6 +130,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   let toldUnused = false, toldDraft = false, wentOn = false, invented = "";
   const ids = (t: string): string[] => t.match(/\b[A-Z]{2,}-\d[\w-]*\b/g) ?? [];
   const wantIds = ids(spec.goal);
+  const MONTH = /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}\b/;
   const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
@@ -352,6 +353,23 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas could not find ${wantIds.join(", ")} on the site.`);
         await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `The request names ${wantIds.join(", ")}; this is ${other}.`, ai });
         history.push(`Refused: the request names ${wantIds.join(", ")} and "${label}" is ${other}, a different one. Do not open or download it. Look for ${wantIds.join(", ")}: another page of the list (older, newer, next), a filter or a search.`);
+        continue;
+      }
+      // Same for a row picked from a list: a value the owner gave is in some other row and not in this one.
+      // shortcut: only links that fetch a file are checked (a value to be changed, like a new status, is in other rows by chance); widen when rows are opened for editing by description.
+      const row = a.action === "click" && /\b(download|pdf|statement|invoice|receipt)\b/i.test(label) ? obs.elements.find((e) => e.ref === aRef)?.row?.toLowerCase() : undefined;
+      const miss = row ? spec.facts.find((f) => {
+        const v = f.value.trim().toLowerCase();
+        if (v.length < 4 || row.includes(v)) return false;
+        // Another row says it, or it is a month and this row names a different month.
+        return obs.elements.some((e) => e.row?.toLowerCase().includes(v)) || (MONTH.test(v) && (row.match(new RegExp(MONTH.source, "g")) ?? []).length > 0);
+      }) : undefined;
+      if (miss) {
+        const k = loopKey(a, obs);
+        seen.set(k, (seen.get(k) ?? 0) + 1);
+        if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas kept picking a row that is not the one for "${miss.value}".`);
+        await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `This row is not the one for ${miss.label}: "${miss.value}".`.slice(0, 300), ai });
+        history.push(`Refused: "${label}" is in a row that does not say "${miss.value}" (${miss.label}). Pick the row that matches every value in FACTS; if it is not on this page, go to another page of the list (older, newer, next).`);
         continue;
       }
       // The request names a change whose value nobody gave, the model made one up (refused) and now saves without it: the owner is asked.
