@@ -106,6 +106,13 @@ start() {
   fi
   if alive worker; then echo "• Worker already running"
   else (cd apps/worker; ATLAS_LAUNCHER=1 ATLAS_GIT_SHA="$(git rev-parse HEAD 2>/dev/null || true)" nohup node --import tsx src/index.ts >>"$LOGS/worker.log" 2>&1 & echo $! >"$RUN/worker.pid"); fi
+  # Atlas's own models (adapter v2 by default, see RUNBOOK.md) and the Tasks runner. ATLAS_NO_MODELS=1 skips both.
+  if [[ -z "${ATLAS_NO_MODELS:-$(envval ATLAS_NO_MODELS)}" ]]; then
+    if alive models || curl -fs -m 2 http://127.0.0.1:8484/health >/dev/null 2>&1; then echo "• Models already running"
+    else (ATLAS_ADAPTER="${ATLAS_ADAPTER:-$(envval ATLAS_ADAPTER)}"; ATLAS_ADAPTER="${ATLAS_ADAPTER:-$ROOT/ml/train/adapters/atlas-fast-tasks-lora-v2}" nohup services/inference/start.sh 8484 >>"$LOGS/models.log" 2>&1 & echo $! >"$RUN/models.pid"); echo "• Models starting (first run downloads about 3 GB; see .atlas/logs/models.log)"; fi
+    if alive tasks; then echo "• Tasks runner already running"
+    else (cd packages/core && nohup node --import tsx ../../services/browser-worker/run.mts >>"$LOGS/tasks.log" 2>&1 & echo $! >"$RUN/tasks.pid"); fi
+  fi
   local h=""
   for _ in $(seq 1 45); do
     h="$(curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
@@ -122,7 +129,7 @@ start() {
 }
 
 stop() {
-  for n in web worker; do
+  for n in web worker tasks models; do
     if alive "$n"; then
       pid="$(cat "$RUN/$n.pid")"
       kill -TERM "$pid" 2>/dev/null || true
@@ -136,7 +143,7 @@ stop() {
 
 status() {
   echo "Installation: $(install_id || true)  ·  folder: $ROOT"
-  for n in web worker; do alive "$n" && echo "• $n: running (pid $(cat "$RUN/$n.pid"))" || echo "• $n: stopped"; done
+  for n in web worker tasks models; do alive "$n" && echo "• $n: running (pid $(cat "$RUN/$n.pid"))" || echo "• $n: stopped"; done
   curl -fs "http://127.0.0.1:$PORT/api/health" 2>/dev/null && echo || true
 }
 

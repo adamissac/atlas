@@ -160,3 +160,11 @@ node deploy/check.mjs
 It parses `deploy/compose.yml`, checks that every path the compose file and the two Dockerfiles name exists, that the
 required limits are present on the runner, and that the two pinned image tags still exist with the pinned digests
 (read-only registry queries).
+
+## One command runs everything on the Mac (9 December)
+
+`./atlas start` now also starts Atlas's own models (`services/inference/start.sh 8484`, adapter v2 unless
+`ATLAS_ADAPTER` is set in `.env`) and the Tasks runner (`services/browser-worker/run.mts`). `./atlas stop` and
+`./atlas status` cover all four processes: web, worker, tasks, models. Logs: `.atlas/logs/models.log`, `.atlas/logs/tasks.log`.
+Set `ATLAS_NO_MODELS=1` in `.env` to run without the models and Tasks runner (for example while training).
+The Tasks runner uses the database in `.env`, so on the owner's Mac it picks up the owner's real queued tasks.

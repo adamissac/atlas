@@ -165,7 +165,8 @@ Each of these needs a decision or resource from the owner; none was started.
    Needs a site and account the owner chooses. No real submission has ever been made.
 2. **The deployed Vercel site** (`https://atlas-git-remediation-adams-projects-6cf40771.vercel.app`) was never viewed.
    It sits behind Vercel Authentication, which must not be bypassed. The owner must sign in or grant access.
-3. **Hosted runner / hosted GPU**: not built. Tasks run only on the owner's Mac. Needs an approved budget cap.
+3. **Hosted runner / hosted GPU**: not built. Tasks run only on the owner's Mac. Since 9 December `./atlas start`
+   starts the models (adapter v2) and the Tasks runner too, so the Mac setup is one command; the deployed site reaches them through the database. Needs an approved budget cap.
 4. **Multi-tenancy**: not built. `CLAUDE.md` says Atlas is a personal single-owner app; confirm before building.
 5. **Visual fine-tune** (screenshot-only policy): not trained. The Fara model can be served for comparison only.
 6. **Send without asking** is paused on purpose (`workflow/autosend.ts`); bringing it back needs the owner's decision.
