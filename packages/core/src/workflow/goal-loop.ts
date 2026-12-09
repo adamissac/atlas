@@ -19,7 +19,7 @@ import { isWorkspacePaused, PolicyError } from "../domain/policy";
 import { assembleContext, emailGuide, resolveSignature, SECURITY_POLICY, signOff } from "../domain/prompt";
 import { getAgentProfileContext } from "../domain/profile";
 import { getEmailAccount, listEmailAccounts, providerFor } from "../email/accounts";
-import { verifyEmailOnPage, verifyFinding, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
+import { findEmailOnPage, verifyEmailOnPage, verifyFinding, verifyPerson, verifyPublication, type VerificationResult } from "../research/verify";
 import { enqueue, RetryLater, type Job } from "./queue";
 import { stopRun } from "./runs";
 
@@ -30,11 +30,13 @@ import { stopRun } from "./runs";
 export interface Verifier {
   person(c: { fullName: string; organization: string; profileUrl: string; email?: string | null; interests?: string[] }): Promise<VerificationResult>;
   email(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult>;
+  /** The address written on the person's own page, when the model reported none. Absent for simulated runs. */
+  findEmail?(fullName: string, profileUrl: string, organization?: string): Promise<{ email: string; url: string } | null>;
   publication(p: { title: string; url: string; summary?: string }, authorName: string): Promise<VerificationResult>;
   /** Research / Opportunities results: the quoted evidence must be on the cited page. */
   finding?(f: { url: string; title: string; evidence: string }): Promise<VerificationResult>;
 }
-export const webVerifier: Verifier = { person: verifyPerson, email: verifyEmailOnPage, publication: verifyPublication, finding: verifyFinding };
+export const webVerifier: Verifier = { person: verifyPerson, email: verifyEmailOnPage, findEmail: findEmailOnPage, publication: verifyPublication, finding: verifyFinding };
 /** Used only with the simulated provider, whose example.edu pages do not exist. Clearly labelled. */
 const sim: VerificationResult = { status: "verified", detail: "Simulated verification (test data)" };
 export const simulatedVerifier: Verifier = { person: async () => sim, email: async () => sim, publication: async () => sim, finding: async () => sim };
@@ -466,6 +468,11 @@ async function processCandidate(
     const person = await o.verifier.person({ fullName: cand.full_name, organization: cand.organization, profileUrl: cand.profile_url, email: cand.email, interests: cand.research_interests });
     // A page that didn't load says nothing about the person: fail the candidate so a later step retries it.
     if (person.unreachable) throw new Error(person.detail);
+    if (!cand.email && o.verifier.findEmail) {
+      // A small model often reports no address although the person's own page shows one. Atlas reads it there itself.
+      const found = await o.verifier.findEmail(cand.full_name, cand.profile_url, cand.organization);
+      if (found) cand = { ...cand, email: found.email, email_source_url: found.url };
+    }
     const email = cand.email ? await o.verifier.email(cand.email, cand.email_source_url, cand.profile_url) : { status: "unverified" as const, detail: "No published address found." };
     const publications: Verification["publications"] = [];
     for (const p of cand.publications.slice(0, 3)) publications.push({ ...(await o.verifier.publication(p, cand.full_name)), title: p.title, url: p.url, summary: p.summary });

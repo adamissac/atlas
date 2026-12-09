@@ -6,7 +6,7 @@ import { createSql, setDb } from "../packages/core/src/db/client";
 import { createProjectFromBrief } from "../packages/core/src/domain/interpret";
 import { startProject } from "../packages/core/src/workflow/runs";
 
-if (!/localhost.*\/atlas_ui$/.test(process.env.DATABASE_URL ?? "")) throw new Error("refusing: this is not the preview database");
+if (!/localhost.*\/atlas_(ui|outreach_dev)$/.test(process.env.DATABASE_URL ?? "")) throw new Error("refusing: this is not the preview database");
 const sql = createSql(process.env.DATABASE_URL!, 3);
 setDb(sql);
 const [{ ws, usr }] = await sql`select w.id as ws, u.id as usr from workspaces w, users u limit 1`;

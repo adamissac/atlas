@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { normalizeName, normalizeOrg } from "../domain/normalize";
 import { support } from "../domain/quality";
+import { defaultSearchProviders, scrubQuery } from "./search";
 
 /**
  * Independent, deterministic verification of AI-reported facts. Atlas fetches the cited pages itself and checks
@@ -215,6 +216,43 @@ export async function verifyPerson(c: { fullName: string; organization: string; 
 }
 
 /** Email verification: the address must be published on the cited page (or on the profile page). */
+/**
+ * The one address written on a page that is plainly this person's: its part before the @ holds their first or last name.
+ * Two different such addresses, or none, give null: Atlas never guesses between addresses or builds one from a name.
+ */
+export function emailOnPageFor(html: string, fullName: string): string | null {
+  const raw = html.toLowerCase().replace(/&#64;|&#x40;|&commat;/g, "@").replace(/&#46;|&#x2e;|&period;/g, ".");
+  // Tags are scanned too (mailto: links), then the visible text with its obfuscations undone.
+  const text = raw.replace(/mailto:/g, " ") + " " + raw.replace(/<[^>]+>/g, " ")
+    .replace(/\s*(?:\[at\]|\(at\)|\{at\})\s*/g, "@").replace(/\s*(?:\[dot\]|\(dot\)|\{dot\})\s*/g, ".");
+  const names = fullName.toLowerCase().normalize("NFD").replace(/[^a-z\s-]/g, "").split(/[\s-]+/).filter((w) => w.length >= 3 && !["dr", "prof", "professor", "iii"].includes(w));
+  const mine = new Set((text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((e) => e.replace(/\.$/, "")).filter((e) => names.some((n) => e.split("@")[0].includes(n))));
+  return mine.size === 1 ? [...mine][0] : null;
+}
+
+/** Pages opened from the one contact search. */
+const CONTACT_PAGES = 4;
+/**
+ * Finds the person's published address when the model reported none: first on their own page, then (only if Atlas has its
+ * own web search) on the first results of one search for them. A search result counts only if the page names the person
+ * in full. The caller still verifies the address on the returned page.
+ */
+export async function findEmailOnPage(fullName: string, profileUrl: string, organization = ""): Promise<{ email: string; url: string } | null> {
+  const own = await fetchPublicPage(profileUrl);
+  const first = own.text ? emailOnPageFor(own.text, fullName) : null;
+  if (first) return { email: first, url: profileUrl };
+  const web = defaultSearchProviders().find((p) => p.id === "brave");
+  if (!web) return null;
+  const hits = await web.search(scrubQuery(`${fullName} ${organization} email contact`), { limit: CONTACT_PAGES }).catch(() => []);
+  for (const h of hits.slice(0, CONTACT_PAGES)) {
+    const p = await fetchPublicPage(h.url);
+    if (!p.text || !p.text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase().includes(fullName.toLowerCase())) continue;
+    const e = emailOnPageFor(p.text, fullName);
+    if (e) return { email: e, url: h.url };
+  }
+  return null;
+}
+
 export async function verifyEmailOnPage(email: string, url: string | null, profileUrl?: string | null): Promise<VerificationResult> {
   const urls = [...new Set([url, profileUrl].filter(Boolean) as string[])];
   if (!urls.length) return { status: "unverified", detail: "No source URL provided for the email address." };

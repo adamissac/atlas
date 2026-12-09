@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Sql } from "../src/db/client";
 import { createOwner } from "../src/domain/auth";
 import { addDraftVersion, validateDraftContent } from "../src/domain/drafts";
-import { createProjectFromBrief, interpretBriefRules, interpretProject, readUnderstanding } from "../src/domain/interpret";
+import { CandidateZ } from "../src/ai/schemas";
+import { asksForEmails, createProjectFromBrief, interpretBriefRules, interpretProject, readUnderstanding } from "../src/domain/interpret";
 import { listMemory, remember, retrieveMemory } from "../src/domain/memory";
 import { addFact } from "../src/domain/profile";
 import { createProject, getCurrentPrompt, getProject, normalizeProjectBrief } from "../src/domain/projects";
@@ -243,6 +244,10 @@ describe("rough requests", () => {
   it("reads the kind of work from informal wording", () => {
     expect(interpretBriefRules("find more profs like the ones we did before and be hella nice").workflow).toBe("outreach");
     expect(interpretBriefRules("find more profs like the ones we did before and be hella nice").tone).toMatch(/warm/);
+    expect(asksForEmails("find 2 profs n draft emails asking about undergrad research")).toBe(true);
+    expect(asksForEmails("email 2 professors who work on robot grasping")).toBe(true);
+    expect(asksForEmails("summarize research on email phishing, with sources")).toBe(false);
+    expect(CandidateZ.shape.relevance_score.parse(0.91)).toBe(91);
     expect(interpretBriefRules("summer internships in ML with deadlines").workflow).toBe("opportunities");
     expect(interpretBriefRules("what are people saying about solid state batteries").workflow).toBe("research");
     expect(interpretBriefRules("pls find companies that might need our startup").title).toBe("Find companies that might need our startup");

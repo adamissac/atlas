@@ -74,6 +74,9 @@ const CONTACT = /\b(e-?mails?|reach(ing)? out|outreach|contact|cold|intros?|intr
 const LISTING = /\b(internships?|scholarships?|fellowships?|jobs?|postings?|openings?|grants?|apartments?|housing|deadlines?|apply|applications?|programs?|competitions?|hackathons?|listings?|rentals?)\b/i;
 const WRITING = /\b(e-?mails?|reach(ing)? out|outreach|contact|pitch|intros?)\b/i;
 
+/** The request itself says to write or send emails. Then the project drafts emails, whatever a model files it under. */
+export const asksForEmails = (brief: string) => /^\s*e-?mail\b|\b(draft|write|send)\b[^.!?\n]*\be-?mails?\b|\breach(ing)? out to\b/i.test(brief);
+
 /** A first reading with no AI: good enough to save the project and show something true at once. */
 export function interpretBriefRules(brief: string): { workflow: Workflow; title: string; tone: string | null; understanding: Understanding } {
   const text = brief.replace(/\s+/g, " ").trim();
@@ -175,6 +178,8 @@ You turn a rough request into a project plan. The user writes the way they text:
       input, schema: BriefSchemaJson, schemaName: "project_brief", model: p.execution_config.model || undefined, reasoningEffort: "low", webSearch: /https?:\/\/\S+/.test(p.brief),
     });
     b = BriefZ.parse(r.output);
+    // A small model files "email professors about research" under research; the user asked for emails.
+    if (b.workflow === "research" && asksForEmails(p.brief)) b.workflow = "outreach";
   } catch (e) {
     // The first reading stays; say plainly that the AI one is missing. Limits and sign-in problems are not worth retrying in a loop.
     const u = { ...(p.understanding as unknown as Understanding), note: `The AI could not read this yet (${(e as Error).message.slice(0, 160)}). This is a first guess; you can edit it.` };

@@ -60,7 +60,8 @@ export const CandidateZ = z.object({
   research_interests: z.array(z.string()),
   publications: validItems(Publication),
   claims: validItems(Claim),
-  relevance_score: z.number().min(0).max(100),
+  // A small model sometimes answers on a 0-1 scale (0.91 for 91); read that as a percentage.
+  relevance_score: z.number().min(0).max(100).transform((n) => (n > 0 && n <= 1 ? n * 100 : n)),
   alignment_rationale: z.string(),
   eligibility_notes: z.string().nullable(),
   remote_notes: z.string().nullable(),
@@ -157,7 +158,7 @@ export type GeneratedEmail = z.infer<typeof EmailZ>;
 /** What Atlas makes of a rough request. */
 export const BriefSchemaJson = obj({
   title: { ...str, description: "short plain name for the project, 3-7 words, no quotes" },
-  workflow: { type: "string", enum: ["outreach", "research", "opportunities"], description: "outreach = find people and draft emails to them; opportunities = find open postings/listings with deadlines or availability; research = collect sourced findings" },
+  workflow: { type: "string", enum: ["outreach", "research", "opportunities"], description: "outreach = find people and draft emails to them; opportunities = find open postings/listings with deadlines or availability; research = collect sourced findings. If the user wants emails written or people contacted, it is outreach, even when the emails are about research" },
   objective: { ...str, description: "one or two plain sentences saying what the user wants, in their intent, without adding goals" },
   looking_for: { ...nstr, description: "who or what kind of thing to find" },
   where: { ...nstr, description: "places, organizations or sources to look in" },
@@ -185,7 +186,7 @@ export const BriefZ = z.object({
   email_purpose: z.enum(["research_position", "discussion", "job", "networking", "other"]).nullable().optional().catch(null), instructions: z.string().max(20000), based_on_project_id: z.string().nullable(),
   audience: z.string().max(300).nullable().optional().catch(null), relationship: z.enum(["first_contact", "met_before", "referred", "existing"]).nullable().optional().catch(null),
   desired_result: z.string().max(300).nullable().optional().catch(null), soft_ask: z.string().max(300).nullable().optional().catch(null),
-  assumptions: z.array(z.string()).max(12), question: z.string().nullable(),
+  assumptions: z.array(z.string()).transform((a) => a.slice(0, 12)), question: z.string().nullable(),
   attach_resume: z.boolean().optional().default(false), start_now: z.boolean().optional().default(false),
 });
 

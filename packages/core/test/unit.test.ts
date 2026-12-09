@@ -5,7 +5,7 @@ import { assertTransition, canTransition, DraftTransitions, OutboxTransitions, P
 import { contentHash, validateDraftContent, parseLengthRange } from "../src/domain/drafts";
 import { classifyMessage, stripQuoted } from "../src/email/classify";
 import { buildMime } from "../src/email/mime";
-import { fetchPublicPage, isPrivateAddress, pageContainsEmail } from "../src/research/verify";
+import { emailOnPageFor, fetchPublicPage, isPrivateAddress, pageContainsEmail } from "../src/research/verify";
 import { createServer } from "node:http";
 import { toCsv } from "../src/domain/tracker";
 import { parseResumeText } from "../src/domain/profile";
@@ -142,6 +142,10 @@ describe("source verification", () => {
   it("finds plain and obfuscated emails", () => {
     expect(pageContainsEmail("<a href='mailto:jdoe@cs.mit.edu'>email</a>", "jdoe@cs.mit.edu")).toBe(true);
     expect(pageContainsEmail("jdoe [at] cs [dot] mit [dot] edu", "jdoe@cs.mit.edu")).toBe(true);
+    expect(emailOnPageFor("<a href='mailto:Jane.Doe@cs.mit.edu'>mail</a> webmaster@mit.edu", "Jane Doe")).toBe("jane.doe@cs.mit.edu");
+    expect(emailOnPageFor("jdoe [at] cs [dot] mit [dot] edu", "Jane Doe")).toBe("jdoe@cs.mit.edu");
+    expect(emailOnPageFor("doe@mit.edu and jane@other.edu", "Jane Doe")).toBeNull(); // two candidates: no guess
+    expect(emailOnPageFor("webmaster@mit.edu", "Jane Doe")).toBeNull();
     expect(pageContainsEmail("jdoe&#64;cs.mit.edu", "jdoe@cs.mit.edu")).toBe(true);
     expect(pageContainsEmail("contact: someone@cs.mit.edu", "jdoe@cs.mit.edu")).toBe(false);
   });
