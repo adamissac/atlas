@@ -37,7 +37,7 @@ function scanPage(): { elements: unknown[]; text: string } {
   const walk = (root: Document | ShadowRoot) => {
     for (const el of Array.from(root.querySelectorAll("*"))) {
       if (el.shadowRoot) walk(el.shadowRoot);
-      if (!el.matches("input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=checkbox],[role=radio],[role=option],[role=combobox],[role=textbox],[contenteditable=true],summary")) continue;
+      if (!el.matches("input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=checkbox],[role=radio],[role=option],[role=combobox],[role=textbox],[contenteditable=true],summary,.kix-appview-editor")) continue;
       if (!visible(el)) { el.removeAttribute("data-atlas-ref"); continue; }
       const h = el as HTMLInputElement;
       const tag = el.tagName.toLowerCase();
@@ -46,13 +46,16 @@ function scanPage(): { elements: unknown[]; text: string } {
       el.setAttribute("data-atlas-ref", ref);
       const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "select" ? "combobox" : tag === "textarea" ? "textbox"
         : tag === "button" || type === "submit" || type === "button" ? "button" : type === "checkbox" ? "checkbox" : type === "radio" ? "radio" : type === "file" ? "file" : "textbox");
-      const e: Record<string, unknown> = { ref, tag, role, name: nameOf(el) };
+      // Google Docs draws its page itself: the editor surface is where typing goes.
+      const kix = el.classList.contains("kix-appview-editor");
+      const e: Record<string, unknown> = { ref, tag, role: kix ? "textbox" : role, name: kix ? "Document body" : nameOf(el) };
       if (type) e.type = type;
       // A password's value never leaves the page.
       if (tag === "select") { const s = el as HTMLSelectElement; e.value = clean(s.selectedOptions[0]?.textContent); e.options = Array.from(s.options).slice(0, 40).map((o) => clean(o.textContent)); }
       else if (type === "checkbox" || type === "radio") e.checked = h.checked;
       else if (type === "file") e.value = Array.from(h.files ?? []).map((f) => f.name).join(", ");
       else if ((tag === "input" || tag === "textarea") && type !== "password") e.value = String(h.value ?? "").slice(0, 300);
+      else if ((el as HTMLElement).isContentEditable) e.value = clean((el as HTMLElement).innerText).slice(0, 300);
       if (h.required || el.getAttribute("aria-required") === "true") e.required = true;
       if (h.disabled || el.getAttribute("aria-disabled") === "true") e.disabled = true;
       if (tag === "a") e.href = (el as HTMLAnchorElement).href;
@@ -246,6 +249,21 @@ export class BrowserSession {
           return { ok: true, observed: list ? "The list of choices is showing." : "The cursor is in the field." };
         }
         case "fill": {
+          const kind = await el(a.ref).evaluate((x) => x.classList.contains("kix-appview-editor") ? "docs" : (x as HTMLElement).isContentEditable && !/^(INPUT|TEXTAREA)$/.test(x.tagName) ? "rich" : "plain");
+          if (kind === "docs") {
+            // Google Docs takes keys through its own hidden frame after a click; the text is drawn, so it cannot be read back here.
+            await el(a.ref).click(T);
+            await this.page.keyboard.press("Meta+ArrowDown");
+            await this.page.keyboard.insertText(a.text);
+            return { ok: true, observed: "Typed into the Google Docs page. Docs draws its text, so Atlas cannot read it back; look at the screenshot." };
+          }
+          if (kind === "rich") {
+            await el(a.ref).click(T);
+            await el(a.ref).evaluate((x) => { const r = document.createRange(); r.selectNodeContents(x); const sel = getSelection(); sel?.removeAllRanges(); sel?.addRange(r); });
+            await this.page.keyboard.insertText(a.text);
+            const after = (await el(a.ref).innerText(T)).trim();
+            return { ok: after === a.text.trim(), observed: after === a.text.trim() ? "The editor now holds the text." : "The editor shows something different from what was typed.", valueAfter: after };
+          }
           await el(a.ref).fill(a.text, T);
           const valueAfter = await el(a.ref).inputValue(T);
           return { ok: valueAfter === a.text, observed: valueAfter === a.text ? "The field now holds the value." : "The field shows something different from what was typed.", valueAfter, source: factSource(a.text, this.spec) };

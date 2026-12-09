@@ -35,8 +35,12 @@ export function createSql(rawUrl: string, max = 10): Sql {
   const url = cleanUrl(rawUrl);
   const isPooler = /pooler\.supabase\.com|:6543\//.test(url);
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url) || url.includes("host=/");
+  // Supabase's session pooler (port 5432) allows 15 clients for everything together: web, worker, Tasks runner and
+  // Vercel. Each process keeps at most 3 there, or the last one to start gets "max clients reached".
+  const session = /pooler\.supabase\.com:5432\//.test(url);
   return postgres(url, {
-    max,
+    max: session ? Math.min(max, 3) : max,
+    idle_timeout: session ? 20 : undefined,
     prepare: !isPooler, // transaction poolers do not support prepared statements
     onnotice: () => {},
     transform: { undefined: null },

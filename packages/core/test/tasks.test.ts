@@ -330,6 +330,19 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(bench.state.submissions).toHaveLength(0);
   }, 60_000);
 
+  it("types into a rich editor (contenteditable) and reads the text back", async () => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<h1>Notes</h1><div contenteditable="true" aria-label="Note body" style="min-height:40px">old</div>`); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: "Write a short note about birds.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: [], budget: { maxSteps: 4, maxMinutes: 1 } });
+    const stop = owner(id, true);
+    await runTask(sql, task, { model: scripted((f) => [{ action: "fill", ref: f(/Note body/), text: "Birds are feathered animals." }, ...Array.from({ length: 3 }, () => ({ action: "done" as const, summary: "written" }))]), pollMs: 100 });
+    stop();
+    srv.close();
+    const [st] = await sql`select receipt from task_steps where task_id = ${id} and proposal->'step'->>'action' = 'fill'`;
+    expect(st.receipt).toMatchObject({ ok: true, valueAfter: "Birds are feathered animals." });
+  }, 60_000);
+
   it("a list value ticked as separate boxes counts as entered: no 'Not entered yet' for it", async () => {
     const { createServer } = await import("node:http");
     const srv = createServer((_req, res) => { res.setHeader("content-type", "text/html"); res.end(`<form><fieldset><legend>Toppings</legend><label><input type="checkbox" name="t" value="o"> Onion</label><label><input type="checkbox" name="t" value="m"> Mushroom</label></fieldset><button type="button">Save</button></form>`); });

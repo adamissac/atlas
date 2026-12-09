@@ -139,7 +139,8 @@ export function decide(a: Action, obs: Observation, spec: TaskSpec, o: { hosted?
     case "fill":
       // A short field takes a fact exactly as the owner confirmed it (or words from the goal itself). A value the model
       // made up or reformatted is refused: the model can ask the owner or leave the field empty. Long text may be drafted.
-      if (el.tag !== "textarea" && a.text.trim() && factSource(a.text, spec) === "drafted" && !norm(spec.goal).includes(norm(a.text)))
+      // Long text is any field that is not a one-line input: a text area, a rich editor, a Google Docs page.
+      if (el.tag === "input" && a.text.trim() && factSource(a.text, spec) === "drafted" && !norm(spec.goal).includes(norm(a.text)))
         return { decision: "deny", risk: "prepare", reason: `"${a.text.slice(0, 60)}" is not one of the owner's facts as written. Use a fact exactly, ask the owner, or leave "${el.name}" empty.` };
       return allowed("prepare", "Fills in the page. Nothing is sent until a button is pressed.");
     case "check":

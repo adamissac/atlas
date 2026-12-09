@@ -39,6 +39,12 @@ describe("hosted single-user safety", () => {
     expect(await login(sql, "me@example.com", "correct horse battery")).toBeTruthy();
   });
 
+  it("keeps at most 3 connections per process on Supabase's session pooler", () => {
+    const o = (u: string) => (createSql(u, 10) as unknown as { options: { max: number } }).options.max;
+    expect(o("postgres://u:p@aws-2-us-east-1.pooler.supabase.com:5432/postgres")).toBe(3);
+    expect(o("postgres://u:p@aws-2-us-east-1.pooler.supabase.com:6543/postgres")).toBe(10);
+  });
+
   it("accepts a Supabase pooler URL with its extra query parameters", async () => {
     const s = createSql("postgres://u:p@aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x", 1);
     const o = (s as unknown as { options: { prepare: boolean; connection?: Record<string, unknown> } }).options;
