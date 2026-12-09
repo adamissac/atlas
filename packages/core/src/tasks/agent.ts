@@ -126,8 +126,9 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const entered = new Map<string, { value: string; source: string }>();
   const seen = new Map<string, number>();
   const engineAsked = new Set<string>(), answers = new Map<string, string>();
-  let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = false, forcedAsk = false, corrections = 0;
-  let toldUnused = false, toldDraft = false, wentOn = false;
+  let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = 0, forcedAsk = false, corrections = 0;
+  let toldUnused = false, toldDraft = false, wentOn = false, invented = "";
+  const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
   let next: ((obs: Observation) => { why: string; step: Action } | null) | null = null, queued: { why: string; step: Action } | null = null, askedField = "";
@@ -283,10 +284,10 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
           parsed.data.why = "The site refused the form and the model did not fix it. Atlas asks the owner.";
           a = { action: "ask_user", question: `The site did not accept this. It says: "${complaint.slice(0, 220)}". What should Atlas enter?` };
         }
-        // After a reload the entries are gone. The model is told which, once.
-        const lost = a.action === "done" && !submitted && !toldLost && obs.elements.some((e) => e.inForm) && !findReceipt(obs) ? verifyFields(entered, obs).checks.filter((c) => !c.ok && c.actual !== null) : [];
+        // After a reload the entries are gone. The model is told which before it stops or saves the form without them (twice at most).
+        const lost = ((a.action === "done" && !submitted) || (a.action === "click" && /\b(save|submit|update|send)\b/i.test(label))) && toldLost < 2 && obs.elements.some((e) => e.inForm) && !findReceipt(obs) ? verifyFields(entered, obs).checks.filter((c) => !c.ok && c.actual !== null) : [];
         if (lost.length) {
-          toldLost = true;
+          toldLost++;
           await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `No longer on the page: ${lost.map((c) => c.field).join(", ")}`.slice(0, 300), ai });
           history.push(`Not finished: what you entered is no longer on the page (it was reloaded): ${lost.map((c) => `"${c.field}" should be ${JSON.stringify(c.expected)}`).join("; ")}. Enter it again, then save or send.`);
           continue;
@@ -341,6 +342,20 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         history.push(`Not yet: these FACTS are entered nowhere: ${unused.map((f) => `"${f.label}"`).join(", ")}. The form goes on: press "${onward.name}" and fill them there if the goal needs them. Save or answer done after that.`);
         continue;
       }
+      // The request names a change whose value nobody gave, the model made one up (refused) and now saves without it: the owner is asked.
+      if (invented && !engineAsked.has(invented) && (a.action === "done" || (a.action === "click" && SAVES.test(label))) && obs.elements.some((e) => e.name === invented) && !entered.has(invented)) {
+        engineAsked.add(invented);
+        askedField = invented;
+        forcedAsk = true;
+        parsed.data.why = "The model made up a value for this field and then went on without one. Atlas asks the owner.";
+        a = { action: "ask_user", question: `What should go in "${invented.replace(/\s*\*\s*$/, "")}"? The request does not give a value.` };
+        label = "";
+      } else if (!toldUnused && unused.length && !onward && a.action === "click" && SAVES.test(label)) {
+        toldUnused = true;
+        await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `Not entered yet: ${unused.map((f) => f.label).join(", ")}`.slice(0, 300), ai });
+        history.push(`Before "${label}": these FACTS are entered nowhere: ${unused.map((f) => `"${f.label}" = ${JSON.stringify(f.value)}`).join(", ")}. If the goal names any of them, enter it in its field first. If the goal does not, press "${label}" again.`);
+        continue;
+      }
       else if (toldUnused && !wentOn && unused.length && onward && a.action === "click" && /\b(save|draft)\b/i.test(label)) {
         wentOn = true;
         parsed.data.why = `Values the owner gave are entered nowhere and the form goes on, so Atlas opens "${onward.name}" before saving.`;
@@ -362,6 +377,7 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas kept trying the same thing ("${a.action} ${label}") without the page changing.`);
 
       let d = decide(a, obs, spec, { hosted: config.isHosted });
+      if (d.decision === "deny" && a.action === "fill" && /is not one of the owner's facts/.test(d.reason)) invented = label;
       if (forcedAsk && a.action === "ask_user") d = { decision: "pause", risk: "read", reason: a.question, status: "waiting_for_input" };
       forcedAsk = false;
       // One fact answers one question. The same value going into a second, differently named field is usually a model
