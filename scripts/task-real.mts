@@ -1,7 +1,7 @@
 // One Task on a real public website, prepare only: a real Atlas model fills httpbin.org's practice form (the HTML5 spec's
 // example form) with fictional data and must stop before the submit button. This script is the owner: it knows nothing
 // beyond the facts and says no to any approval, so nothing can be sent even if the model asks.
-//   Needs: pnpm models running (serve the adapter the runbook names), a local Postgres.   Run: pnpm tasks:real [--out=dir]
+//   Needs: pnpm models running (serve the adapter the runbook names), a local Postgres.   Run: pnpm tasks:real [--out=dir] [--model=chatgpt]
 // It refuses any database that is not a local one named atlas_tasks_dev.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,6 +35,7 @@ const facts = [
 const taskId = await createTask(sql, { workspaceId: ws.id, spec: {
   goal: "Fill in the pizza order form with my details. Do not submit it; I will review it and send it myself.", startUrl: "https://httpbin.org/forms/post",
   allowedDomains: ["httpbin.org"], facts, budget: { maxSteps: 30, maxMinutes: 8 },
+  ...(process.argv.includes("--model=chatgpt") ? { model: { provider: "codex_local" } } : {}),
 } });
 const asked: string[] = [], approvals: unknown[] = [];
 const owner = setInterval(async () => {

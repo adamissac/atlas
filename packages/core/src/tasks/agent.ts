@@ -12,6 +12,7 @@ import { AtlasProvider, type AtlasImage } from "../ai/atlas";
 import { AIProviderError, type ExecuteRequest, type ExecuteResult } from "../ai/types";
 import { BrowserSession } from "./browser";
 import { FARA, FaraTaskModel } from "./visual";
+import { getProvider } from "../ai/registry";
 import { actionHash, decide, NO_SEND, loopKey, requiredEmpty } from "./policy";
 import type { TaskResult, TaskRow } from "./store";
 import { PROPOSAL_JSON_SCHEMA, ProposalZ, TASK_FINAL, TaskSpecZ, type Action, type FieldCheck, type Observation, type Receipt, type TaskSpec, type TaskStatus, type TaskVerification } from "./schemas";
@@ -119,8 +120,9 @@ export interface RunDeps { model?: TaskModel; headless?: boolean; pollMs?: numbe
  */
 export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Promise<TaskStatus> {
   const spec = TaskSpecZ.parse(task.spec);
-  if (spec.model.provider !== "atlas" && !deps.model) return finish(sql, task, "blocked", `Tasks run on Atlas's own models for now; "${spec.model.provider}" can't drive the browser.`);
-  const model: TaskModel = deps.model ?? (spec.model.model === FARA.id ? new FaraTaskModel() : new AtlasProvider());
+  // Atlas's own models, or ChatGPT through Codex when the owner picked it for this task (never switched to on its own).
+  if (!["atlas", "codex_local"].includes(spec.model.provider) && !deps.model) return finish(sql, task, "blocked", `"${spec.model.provider}" can't drive the browser. Pick Atlas's models or ChatGPT.`);
+  const model: TaskModel = deps.model ?? (spec.model.provider === "codex_local" ? Object.assign(await getProvider(sql, task.workspace_id, "codex_local"), { id: "codex_local" }) : spec.model.model === FARA.id ? new FaraTaskModel() : new AtlasProvider());
   const visual = model.mode === "visual";
   const deadline = Date.now() + spec.budget.maxMinutes * 60_000;
   const history: string[] = [];

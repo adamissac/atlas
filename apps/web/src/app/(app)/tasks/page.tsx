@@ -28,6 +28,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
     core.getIntelligence(sql, s.workspaceId).then((c) => c?.browser),
     core.listDocuments(sql, s.workspaceId),
   ]);
+  const chatgpt = core.chatGPTStatus(await core.listAIConnections(sql, s.workspaceId)).status === "connected";
   const rows = found.map((r) => (r.kids ? { ...r, status: batchStatus(r.kids), status_reason: `${r.kids.filter((k) => core.TASK_FINAL.includes(k)).length} of ${r.kids.length} finished`, start_url: "" } : r));
   const groups = [
     { key: "needs", title: "Needs you" }, { key: "active", title: "In progress" }, { key: "done", title: "Finished" },
@@ -66,10 +67,11 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             )}
             <details className="text-xs text-muted">
               <summary className="cursor-pointer hover:text-fg">Advanced</summary>
-              <Field label="Model" hint="Tasks run on Atlas's own models, which can see the page. The task page shows the model that actually ran." className="mt-2 max-w-sm">
+              <Field label="Model" hint="Atlas's own models run on your Mac. ChatGPT is stronger on hard jobs and uses your ChatGPT plan. The task page shows the model that actually ran." className="mt-2 max-w-sm">
                 <Select name="model" defaultValue="">
                   <option value="">{browser ? `As in Settings (${browser === "auto" ? "Auto" : core.atlasModel(browser).label})` : "Auto"}</option>
                   {core.ATLAS_MODELS.map((m) => <option key={m.id} value={m.id} disabled={m.status !== "serving"}>{m.label}{m.status !== "serving" ? " (Not installed yet)" : ""}</option>)}
+                  <option value="codex_local" disabled={!chatgpt}>ChatGPT (your plan, through Codex){chatgpt ? "" : " (Connect ChatGPT first)"}</option>
                 </Select>
               </Field>
             </details>

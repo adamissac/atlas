@@ -1,0 +1,71 @@
+{
+ "site": "https://httpbin.org/forms/post",
+ "date": "2026-12-09T13:41:00.877Z",
+ "model": "gpt-6-luna · hybrid",
+ "status": "prepared",
+ "reason": "Everything Atlas entered is on the page as intended. Nothing was submitted.",
+ "steps": 12,
+ "seconds": 57,
+ "asked": [],
+ "approvalsAskedAndRefused": [],
+ "result": {
+  "blocked": [],
+  "summary": "The pizza order form is filled with the confirmed details and has not been submitted.",
+  "submitted": false,
+  "verification": {
+   "notes": [],
+   "checks": [
+    {
+     "ok": true,
+     "field": "Customer name:",
+     "actual": "Jordan Avery Ellis",
+     "source": "name",
+     "expected": "Jordan Avery Ellis"
+    },
+    {
+     "ok": true,
+     "field": "Telephone:",
+     "actual": "555-0142",
+     "source": "phone",
+     "expected": "555-0142"
+    },
+    {
+     "ok": true,
+     "field": "E-mail address:",
+     "actual": "jordan.ellis@example.com",
+     "source": "email",
+     "expected": "jordan.ellis@example.com"
+    },
+    {
+     "ok": true,
+     "field": "Pizza Toppings: Onion",
+     "actual": "true",
+     "source": "drafted",
+     "expected": "true"
+    },
+    {
+     "ok": true,
+     "field": "Preferred delivery time:",
+     "actual": "18:30",
+     "source": "time",
+     "expected": "18:30"
+    },
+    {
+     "ok": true,
+     "field": "Delivery instructions:",
+     "actual": "Leave at the front desk.",
+     "source": "notes",
+     "expected": "Leave at the front desk."
+    },
+    {
+     "ok": true,
+     "field": "Pizza Toppings: Mushroom",
+     "actual": "true",
+     "source": "drafted",
+     "expected": "true"
+    }
+   ],
+   "outcome": "verified"
+  }
+ }
+}

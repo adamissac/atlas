@@ -32,7 +32,7 @@ export async function createTaskAction(_: ActionState, fd: FormData): Promise<Ac
   try {
     // The model picked on the form, else the browser model from Settings › Intelligence. Neither set: as before (the task's own default).
     const pick = s(fd, "model") || (await core.getIntelligence(sql, ctx.workspaceId))?.browser;
-    const model = pick ? { model: { provider: "atlas", model: core.atlasPick(pick).id } } : {};
+    const model = pick === "codex_local" ? { model: { provider: "codex_local" } } : pick ? { model: { provider: "atlas", model: core.atlasPick(pick).id } } : {};
     const specs = urls.map((url) => ({ goal, startUrl: url.toString(), allowedDomains: [url.hostname], allowLoopback: /^(localhost|127\.0\.0\.1)$/.test(url.hostname) && !core.config.isHosted, facts, uploads, ...model }));
     id = specs.length === 1 ? await core.createTask(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, spec: specs[0] }) : await core.createTaskBatch(sql, { workspaceId: ctx.workspaceId, userId: ctx.userId, specs });
   } catch (e) { return fail((e as Error).message); }
