@@ -341,6 +341,23 @@ describe("tasks: a real browser on the AtlasBench job form (scripted stand-in fo
     expect(steps.find((s) => s.receipt?.target === "Continue")?.receipt.observed).toMatch(/\/p2/);
   }, 60_000);
 
+  it("the request names one invoice and the model reaches for another: refused each time, never downloaded, ends blocked", async () => {
+    const { createServer } = await import("node:http");
+    let fetched = 0;
+    const srv = createServer((req, res) => {
+      if (req.url !== "/") fetched++;
+      res.setHeader("content-type", "text/html");
+      res.end(`<a href="/f/INV-2026-0002.pdf">Get PDF for INV-2026-0002</a>`);
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { id, task } = await start("a", { goal: "Download invoice INV-2026-0001. Do not pay anything.", startUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, facts: [], budget: { maxSteps: 8, maxMinutes: 1 } });
+    expect(await runTask(sql, task, { model: scripted((f) => Array.from({ length: 6 }, () => ({ action: "click" as const, ref: f(/INV-2026-0002/) }))), pollMs: 100 })).toBe("blocked");
+    srv.close();
+    expect(fetched).toBe(0);
+    expect((await sql`select decision_reason from task_steps where task_id = ${id} and decision = 'deny' limit 1`)[0].decision_reason).toBe("The request names INV-2026-0001; this is INV-2026-0002.");
+    expect((await row(id)).status_reason).toMatch(/could not find INV-2026-0001/);
+  }, 60_000);
+
   it("the owner changes an answer instead of the OK: nothing is sent on the old values, Atlas enters the new one and asks again", async () => {
     const { id, task } = await start("a");
     const [{ workspace_id }] = await sql`select workspace_id from tasks where id = ${id}`;

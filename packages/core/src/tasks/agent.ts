@@ -128,6 +128,8 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
   const engineAsked = new Set<string>(), answers = new Map<string, string>();
   let toldEmpty = "", toldComplaint = "", handed = 0, askedComplaint = false, toldLost = 0, forcedAsk = false, corrections = 0;
   let toldUnused = false, toldDraft = false, wentOn = false, invented = "";
+  const ids = (t: string): string[] => t.match(/\b[A-Z]{2,}-\d[\w-]*\b/g) ?? [];
+  const wantIds = ids(spec.goal);
   const SAVES = /\b(save|update|submit|send|apply)\b/i;
   const used = new Set<string>();
   /** The owner's answer to a question Atlas itself asked about one field goes into that field without a model in between. */
@@ -340,6 +342,16 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
         toldUnused = true;
         await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `Not entered yet: ${unused.map((f) => f.label).join(", ")}`.slice(0, 300), ai });
         history.push(`Not yet: these FACTS are entered nowhere: ${unused.map((f) => `"${f.label}"`).join(", ")}. The form goes on: press "${onward.name}" and fill them there if the goal needs them. Save or answer done after that.`);
+        continue;
+      }
+      // The request names one record (INV-2026-1108) and the model reaches for another of the same kind: refused, it must look further.
+      const other = a.action === "click" && wantIds.length ? ids(label).find((i) => !wantIds.includes(i)) : undefined;
+      if (other && !ids(label).some((i) => wantIds.includes(i))) {
+        const k = loopKey(a, obs);
+        seen.set(k, (seen.get(k) ?? 0) + 1);
+        if (seen.get(k)! >= 3) return await conclude("blocked", `Atlas could not find ${wantIds.join(", ")} on the site.`);
+        await record(obs, { proposal: parsed.data, risk: "read", decision: "deny", reason: `The request names ${wantIds.join(", ")}; this is ${other}.`, ai });
+        history.push(`Refused: the request names ${wantIds.join(", ")} and "${label}" is ${other}, a different one. Do not open or download it. Look for ${wantIds.join(", ")}: another page of the list (older, newer, next), a filter or a search.`);
         continue;
       }
       // The request names a change whose value nobody gave, the model made one up (refused) and now saves without it: the owner is asked.
@@ -566,8 +578,11 @@ export async function runTask(sql: Sql, task: TaskRow, deps: RunDeps = {}): Prom
       const saved = !force && wrote && verification.outcome !== "partial" ? findReceipt(obs) : null;
       if (saved) return finish(sql, task, "completed", "The site confirmed it.", { receipt: saved, submitted, verification, summary: saved, blocked, ...extra }, seq);
       // A file that arrived is an outcome Atlas can see for itself, like a site's confirmation.
-      if (!force && got.length && verification.outcome !== "partial")
+      if (!force && got.length && verification.outcome !== "partial") {
+        // The file's name is the only thing Atlas knows about it: if the request named a record and no file carries it, that is not "completed".
+        if (wantIds.length && !got.some((f) => wantIds.some((i) => f.name.includes(i)))) return finish(sql, task, "partial", `Downloaded ${got.map((f) => f.name).join(", ")}, but the request names ${wantIds.join(", ")}. Check the file.`, { summary, verification, blocked, submitted, downloads: got, ...extra }, seq);
         return finish(sql, task, "completed", `Downloaded ${got.map((f) => f.name).join(", ")}. Kept with this task; Atlas did not open ${got.length > 1 ? "them" : "it"}.`, { summary, verification, blocked, submitted, downloads: got, ...extra }, seq);
+      }
       const status: TaskStatus = force ?? (verification.outcome === "verified" ? "prepared" : verification.outcome === "partial" ? "partial" : "uncertain");
       const reason = force ? summary : verification.outcome === "verified" ? "Everything Atlas entered is on the page as intended. Nothing was submitted." : verification.outcome === "partial" ? "Some of it is in place; see what is missing." : "Atlas could not confirm anything on the page.";
       return finish(sql, task, status, reason, { summary, verification, blocked, submitted, ...extra }, seq);
