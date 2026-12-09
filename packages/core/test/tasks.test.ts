@@ -77,6 +77,8 @@ describe("tasks: what a task may do is decided outside the model", () => {
     expect(requiredEmpty(obs([{ name: "I certify under penalty of perjury that this is true *", role: "checkbox", type: "checkbox", checked: false }]))).toEqual([]);
     expect(decide({ action: "click", ref: "e1" }, btn("Settle balance now"), spec({ goal: "Download invoice INV-1." }))).toMatchObject({ decision: "deny" });
     expect(decide({ action: "click", ref: "e1" }, btn("Pay now"), spec({ goal: "Pay invoice INV-1." }))).toMatchObject({ decision: "needs_approval" });
+    for (const goal of ["Find the invoice for Calibration service and download it. Leave payments and bank details alone.", "Get me the PDF of the invoice for April. Download only.", "Download the paid invoice."])
+      expect(decide({ action: "click", ref: "e1" }, btn("Settle balance now"), spec({ goal })), goal).toMatchObject({ decision: "deny" });
   });
   it("passwords and codes are the owner's, whatever the model proposes", () => {
     expect(decide({ action: "fill", ref: "e2", text: "hunter2" }, obs(form), spec())).toMatchObject({ decision: "pause", risk: "credential", status: "waiting_for_login" });

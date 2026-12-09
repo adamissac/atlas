@@ -19,8 +19,9 @@ const CONSEQUENTIAL = /\b(submit|apply( now)?|send|pay|purchase|buy|place order|
 const WRITES = /\b(save|next|continue|proceed|update|upload|add|create|post|review)\b/i;
 /** Words on a button that only look something up. Nothing the owner entered is kept by the site. */
 export const NO_SEND = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(send|submit|file|apply)\w*\b|\bnot\s+(be\s+)?(sent|submitted)\b/i;
-const ASKS_PAY = /\b(pay|settle|purchas|buy|order|checkout)\w*\b/i;
-const NO_PAY = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(pay|purchas|buy)\w*\b/i;
+// The verb itself: "pay the invoice" asks to pay; "leave payments alone" and "the paid invoice" do not.
+const ASKS_PAY = /\b(pay|settle|purchase|buy|order|check ?out)\b/i;
+const NO_PAY = /\b(do not|don'?t|never|without)\s+(\w+\s+){0,2}(pay|purchas|buy)\w*\b|\b(leave|no|avoid|skip)\s+(\w+\s+){0,3}pay(ment|ments|ing)?\b|\bdownload only\b/i;
 const LOOKS_UP = /^\s*(search|find|filter|look ?up|show|view)\b/i;
 /** Words too common to show that a question is about something the goal names. */
 const GENERIC = new Set("what which when where your their this that with from have will would should could please application form fill fills filled submit apply details information record page site website field fields value answer answers enter update number name need needs want like does about into them they there here also just make sure using used mine".split(" "));

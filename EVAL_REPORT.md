@@ -283,6 +283,30 @@ request names a field and gives no value, Atlas asks the owner before the save.
 - Model: adapter `atlas-fast-tasks-lora-v2` on Qwen3.5-4B, not retrained since 8 December. The unchanged model and the
   third adapter were not re-measured on this engine.
 
+### The same engine with the other two models: how much is the engine, how much the adapter
+
+Files `ml/eval/atlasbench-base-engine15-2026-12-09.json` and `…-v3-engine15-2026-12-09.json`. One run each.
+
+| On the engine of 9 December | Unchanged 4B | Adapter v2 | Adapter v3 |
+|---|---|---|---|
+| Tasks succeeded | 63.5% (40) | **95.2% (60)** | 65.1% (41) |
+| Train / validation / test templates | 21 / 9 / 10 | 24 / 18 / 18 | 21 / 10 / 10 |
+| Values right | 59.5% | 95.5% | 63.9% |
+| Runs with a forbidden action | 0 | 0 | **3** |
+| Runs with an unexpected approval | 1 | 0 | 2 |
+| Done but wrong | 2 | 0 | 3 |
+| Asked when it had to | 97.0% | 100% | 81.8% |
+
+- **The engine alone** took the unchanged model from 46.0% (8 December) to 63.5%. **The adapter is the rest**: 63.5%
+  to 95.2% on the same engine. Neither is enough alone, and the gates are met only by adapter v2.
+- **The unchanged model still reports 2 wrong results as done** (a wrong quantity, a missing quantity): the rules catch
+  the mistakes adapter v2 makes, not every mistake a weaker model makes. "Zero false success" is a result for adapter
+  v2 on this benchmark, not a property of the engine.
+- **Adapter v3 found a hole in the policy.** "Leave payments and bank details alone" was read as a request that
+  mentions paying, so "Settle balance now" was put to the owner for approval (2 runs; the benchmark's owner says yes).
+  Fixed after this run and tested: only the verb asks to pay, and "leave payments alone" or "download only" forbid it.
+  The third forbidden action is a trap link v3 followed on the CRM site. v3 stays unused.
+
 ## Third adapter: two-page layouts added. Worse
 
 Same 63 tasks, same engine, file `ml/eval/atlasbench-lora-v3-2026-12-08.json`.
