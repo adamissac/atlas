@@ -24,7 +24,7 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": [
         "-c",
-        "D=/var/folders/17/k5n40hsj0p3fy8zx_5dr76540000gn/T//atlas-e2e-xqJ19f; cd apps/web && DATABASE_URL=\"postgres://$USER@localhost:5432/atlas_e2e\" ATLAS_DATA_DIR=$D ATLAS_STORAGE_DRIVER=local ATLAS_STORAGE_DIR=$D/storage ATLAS_APP_URL=http://localhost:3113 ATLAS_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= ATLAS_ENABLE_SIMULATED_PROVIDERS=1 ATLAS_HOSTED= VERCEL= exec npx next dev -p 3113"
+        "D=/tmp/atlas-e2e-ui; mkdir -p $D; [ -f $D/key ] || head -c 32 /dev/urandom | base64 > $D/key; cd apps/web && DATABASE_URL=\"postgres://$USER@localhost:5432/atlas_e2e\" ATLAS_DATA_DIR=$D ATLAS_STORAGE_DRIVER=local ATLAS_STORAGE_DIR=$D/storage ATLAS_APP_URL=http://localhost:3113 ATLAS_ENCRYPTION_KEY=$(cat $D/key) ATLAS_ENABLE_SIMULATED_PROVIDERS=1 ATLAS_HOSTED= VERCEL= exec npx next dev -p 3113"
       ],
       "port": 3113
     }
